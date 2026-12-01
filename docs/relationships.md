@@ -114,6 +114,14 @@ GET /api/users/1?include=playlists.owner
   `['playlists.tracks']` also refuses `playlists.tracks.album`. It composes with the
   whitelist, checks only requested paths so a default include still renders, and drops the
   excluded paths from the OpenAPI `include` parameter.
+- **Loops in the OpenAPI document.** The OpenAPI `include` parameter follows relation loops
+  within the depth cap. It walks into the same type at most twice after the root, and lists
+  the hop after that without walking it. A `runs` type with a `retryOf` relation back to
+  `runs` lists `retryOf`, `retryOf.retryOf` and `retryOf.startedBy` under a cap of 2, and a
+  self-referencing `friends` lists `friends.friends.friends` but nothing deeper, however
+  high the cap. Each relation back to the same type multiplies the list, so for a type with
+  several of them, or a loop between two types, exclude the paths clients don't need with
+  `getExcludedIncludePaths()` or lower `maxIncludeDepth()` to keep the enum small.
 - **Relationship endpoints** — `GET /api/albums/1/relationships/artist` renders linkage only,
   never an `included` member, but it still checks `?include`. Its paths start at the parent,
   as in the spec's `GET /articles/1/relationships/comments?include=comments.author`, and a
