@@ -1028,3 +1028,38 @@ served in memory on every provider: each read loads all of a parent's rows throu
 sorts, a default order or a count, or is paged. Its writes still go through `fillUsing()`, and
 once the hook has run, each member's `meta.pivot` values are written onto its row: an Eloquent
 row is saved, and any other row is set in place.
+
+#### Members a closure queries with `queriedBy()`
+
+When the members are computed, such as the values a setting may hold, and the application
+already filters and pages them in SQL, declare `queriedBy()`. Its closure receives the parent,
+core's `LinkRowQuery` and the request, and returns the page as a `CollectionResult` of
+`IdentifiedMember` values:
+
+```php
+MorphToMany::make('options', ['publishers', 'countries', 'categories'])
+    ->countable()
+    ->queriedBy(static fn(Target $target, LinkRowQuery $query): CollectionResult => $options->page($target, $query))
+    ->fields(Str::make('label')->readOnly())
+    ->withFilters(Where::make('search'), Where::make('advertiser')->integer())
+    ->withSorts(SortByField::make('label'))
+    ->defaultSort(new SortDirective(SortByField::make('label'), false))
+    ->withoutRelatedEndpoint(),
+```
+
+`GET /targets/{id}/relationships/options` hands the closure the request's filters and sorts,
+every one the relation declares and none it doesn't, with the endpoint's page and whether
+`?withCount=_self_` counts it, and renders the page it returns, each member's row as its
+`meta.pivot`. Nothing loads all of a parent's members, and nothing narrows the query first: the
+closure decides which members the caller sees, scoped types included, and breaks ties so pages
+don't overlap. The related endpoint, when it is exposed, pages through the closure the same way
+and loads only that page's rows, one read per type. `?withCount=options` on a parent asks the
+closure for a counted empty page.
+
+A parent's document renders the relationship's links and meta only, never `data`, and the
+closure doesn't run for it; `?include=options` is a `400`. Declare `withoutRelatedEndpoint()`
+when the member types are related-only, so only the relationship endpoint is routed. Writes go
+through `fillUsing()`; a replace that has to keep the members a scope hides reads every member
+through the closure first, and a relationship write's response renders its linkage through the
+closure, unpaged. `jsonapi:optimize` logs no in-memory notice for such a relation, and the
+Eloquent and in-memory providers serve it alike, since neither queries it.

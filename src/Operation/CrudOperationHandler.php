@@ -2665,7 +2665,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // A write-only relation echoes nothing (core answers 204), so there is no linkage to
         // read back and no pivot map to fetch.
         $writeOnly = $relation->isWriteOnlyFor($request);
-        $scopeEcho = !$writeOnly && $relation->isToMany() && ($this->foreignKeys()->reads($relation) || $this->providers->relatesToScopedType($type, $relation));
+        // A queried relation's echo comes from its closure, which decides what the caller sees.
+        $queriedEcho = IdentifiedMorphMembers::identifies($relation) && $relation->isQueried();
+        $scopeEcho = !$writeOnly && !$queriedEcho && $relation->isToMany() && ($this->foreignKeys()->reads($relation) || $this->providers->relatesToScopedType($type, $relation));
 
         // From the before-relationship-mutate lifecycle gate (a throw aborts before the
         // persister applies the change) through the storage-correct apply, everything runs in

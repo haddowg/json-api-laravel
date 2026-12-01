@@ -9,9 +9,12 @@ use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorphMany\IdentifiedMorphManyServiceProvider;
+use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorphMany\OptionCatalog;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -50,6 +53,14 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
         'relationship-sort' => ['/users/1/relationships/companies?sort=name', null, 400],
         'related-sort' => ['/users/1/companies?sort=name', null, 400],
         'related-filter' => ['/users/1/companies?filter[name]=Agency', null, 400],
+        'queried-parent' => ['/targets/1', null, 200],
+        'queried-with-count' => ['/targets/1?withCount=options', self::COUNTS_ACCEPT, 200],
+        'queried-include' => ['/targets/1?include=options', null, 400],
+        'queried-relationship' => ['/targets/1/relationships/options', null, 200],
+        'queried-relationship-query' => ['/targets/1/relationships/options?filter[search]=north&filter[advertiser]=42&sort=-label&page[number]=1&page[size]=1&withCount=_self_', self::COUNTS_ACCEPT, 200],
+        'queried-relationship-filter' => ['/targets/1/relationships/options?filter[name]=North', null, 400],
+        'queried-relationship-sort' => ['/targets/1/relationships/options?sort=name', null, 400],
+        'queried-related' => ['/targets/1/options', null, 404],
     ];
 
     private const array USER_ONE = ['agencies:1', 'advertisers:1', 'publishers:1', 'agencies:2', 'advertisers:2', 'agencies:3'];
@@ -249,6 +260,105 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
 
         self::assertSame(['agencies:1', 'publishers:1', 'advertisers:1'], $this->storedCompanies(3));
         self::assertSame(['agencies:1', 'publishers:1', 'advertisers:1'], $this->keys($this->read('/users/3/companies')->json('data')));
+    }
+
+    #[Test]
+    public function aQueriedRelationRendersOnlyLinksOnItsParentAndNeverRunsTheClosure(): void
+    {
+        OptionCatalog::reset();
+
+        foreach (['/targets' => 'data.0', '/targets/1' => 'data'] as $path => $at) {
+            $parent = $this->read($path)->json($at);
+            self::assertIsArray($parent);
+            self::assertIsString($parent['id'] ?? null);
+            self::assertSame(['links' => ['self' => ['href' => 'https://example.test/targets/' . $parent['id'] . '/relationships/options']]], $this->dig($parent, 'relationships', 'options'), $path);
+        }
+        self::assertSame(0, OptionCatalog::$queries);
+    }
+
+    #[Test]
+    public function warmUpReportsNoInMemoryQueryForAQueriedRelation(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $notices = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->notices[] = (string) $message;
+            }
+        };
+        $this->app?->instance(LoggerInterface::class, $logger);
+        $warmer = $this->app?->make(ServableResourceWarmer::class);
+        self::assertInstanceOf(ServableResourceWarmer::class, $warmer);
+        $warmer->warm();
+
+        self::assertNotSame([], $logger->notices);
+        foreach ($logger->notices as $notice) {
+            self::assertStringNotContainsString('"options"', $notice);
+        }
+    }
+
+    #[Test]
+    public function aQueriedRelationshipEndpointPagesThroughTheClosure(): void
+    {
+        OptionCatalog::reset();
+
+        $all = ['agencies:1', 'agencies:3', 'publishers:1', 'advertisers:2', 'advertisers:1'];
+        foreach ([1, 2, 3] as $number) {
+            $document = $this->read('/targets/1/relationships/options?withCount=_self_&page[size]=2&page[number]=' . $number, self::COUNTS_ACCEPT);
+            self::assertSame(\array_slice($all, ($number - 1) * 2, 2), $this->keys($document->json('data')), 'page ' . $number);
+            self::assertSame(5, $document->json('meta.total'));
+        }
+        self::assertSame(3, OptionCatalog::$queries);
+
+        $filtered = $this->read('/targets/1/relationships/options?filter[search]=north&filter[advertiser]=42');
+        self::assertSame(['advertisers:2', 'advertisers:1'], $this->keys($filtered->json('data')));
+        self::assertSame(['label' => 'Northern Lights'], $filtered->json('data.0.meta.pivot'));
+    }
+
+    #[Test]
+    public function aQueriedRelationsRelatedEndpointPagesThroughTheClosureAndLoadsThePage(): void
+    {
+        OptionCatalog::reset();
+
+        $document = $this->read('/targets/1/reachableOptions?filter[advertiser]=42&sort=-label&page[size]=2');
+
+        self::assertSame(['advertisers:1', 'advertisers:2'], $this->keys($document->json('data')));
+        self::assertSame(['Advertiser One', 'Advertiser Two'], [$document->json('data.0.attributes.name'), $document->json('data.1.attributes.name')]);
+        self::assertSame(1, OptionCatalog::$queries);
+    }
+
+    #[Test]
+    public function aQueriedRelationsWriteRunsFillUsingAndRendersTheLinkageThroughTheClosure(): void
+    {
+        OptionCatalog::reset();
+
+        $response = $this->patchJson('/targets/3/relationships/options', ['data' => [
+            ['type' => 'publishers', 'id' => '1'],
+            ['type' => 'agencies', 'id' => '1'],
+        ]], ['Accept' => self::MEDIA_TYPE, 'Content-Type' => self::MEDIA_TYPE]);
+        $response->assertOk();
+
+        self::assertSame([['publishers:1', 'agencies:1']], OptionCatalog::$writes);
+        self::assertSame(['agencies:1', 'agencies:3', 'publishers:1', 'advertisers:2', 'advertisers:1'], $this->keys($response->json('data')));
+    }
+
+    #[Test]
+    public function aQueriedRelationsProjectedEndpointTakesItsFiltersSortsAndPage(): void
+    {
+        $factory = $this->app?->make(DocumentFactory::class);
+        self::assertInstanceOf(DocumentFactory::class, $factory);
+        $document = \json_decode((string) \json_encode($factory->forServer()->toArray()), true);
+
+        $parameters = $this->dig($document, 'paths', '/targets/{id}/relationships/options', 'get', 'parameters');
+        $names = \array_map(
+            static fn(mixed $parameter): mixed => \is_array($parameter) ? $parameter['name'] ?? null : null,
+            \is_array($parameters) ? $parameters : [],
+        );
+        self::assertSame(['filter[search]', 'filter[advertiser]', 'sort', 'page', 'withCount'], $names);
+        self::assertNull($this->dig($document, 'paths', '/targets/{id}/options'));
+        self::assertNull($this->dig($document, 'components', 'schemas', 'TargetsOptionsRelationship', 'examples'));
     }
 
     /**
