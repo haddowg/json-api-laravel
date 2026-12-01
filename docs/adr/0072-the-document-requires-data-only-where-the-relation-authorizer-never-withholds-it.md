@@ -1,0 +1,3 @@
+# The document requires data only where the relation authorizer never withholds it
+
+The adapter answers core's `DeclaresRelationDataWithholding` from the same rules `RelationAuthorizer` applies, so its documents match the Symfony bundle's for the same declarations: a string read permission or a defined `view{Relation}` ability can withhold a relationship's data, a bool permission never does, and otherwise a to-many is withheld when a related type checks `viewAny`. A related type's `view` is left out, unlike the through-filter check, because a list shows what its query returns and is never withheld row by row; without security facts the answer is yes, so no relationship object claims data it can't vouch for.

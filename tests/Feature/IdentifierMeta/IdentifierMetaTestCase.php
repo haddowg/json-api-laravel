@@ -9,6 +9,7 @@ use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifierMeta\IdentifierMetaServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Support\InteractsWithOpenApiDocument;
+use haddowg\JsonApiLaravel\Tests\Support\RenderedLinkageAssertions;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -27,6 +28,8 @@ use PHPUnit\Framework\Attributes\Test;
  */
 abstract class IdentifierMetaTestCase extends Orchestra
 {
+    use RenderedLinkageAssertions;
+
     use InteractsWithOpenApiDocument;
 
     public const string MEDIA_TYPE = 'application/vnd.api+json';
@@ -139,7 +142,7 @@ abstract class IdentifierMetaTestCase extends Orchestra
     {
         $doc = $this->resolve(DocumentFactory::class)->forServer()->toArray();
 
-        self::assertSame(GeneratorContract::BASELINE, $this->at($doc, 'info', 'x-generator', 'contract'));
+        self::assertSame(\max(GeneratorContract::BASELINE, $this->linkageTier()), $this->at($doc, 'info', 'x-generator', 'contract'));
         self::assertSame(['role'], \array_keys($this->arrayAt($doc, 'components', 'schemas', 'ShelvesCuratorIdentifierMeta', 'properties')));
         // The declared object is closed, so on the pivot relation `pivot` is one of its own properties.
         self::assertSame(['slot', 'featured', 'pivot'], \array_keys($this->arrayAt($doc, 'components', 'schemas', 'ShelvesBooksIdentifierMeta', 'properties')));

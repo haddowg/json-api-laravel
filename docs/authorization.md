@@ -207,6 +207,14 @@ refuses, the relationship renders only its `links`, its related and relationship
 
 See [permission or scope?](#permission-or-scope) for both cases worked through.
 
+The OpenAPI document follows these rules. A to-many that always renders its linkage, one
+declared `withData()` or a `MorphToMany` identified by stored pairs, lists `data` as required
+on its relationship object only when no caller can be refused it: its read permission is `true`
+or `false`, or it declares none, its parent type defines no `view{Relation}` ability, and no
+type it relates to checks `viewAny`. Any of those leaves `data` optional, since a refused caller
+gets the `links` alone. A related type's `view` never does, because a to-many isn't checked
+row by row.
+
 ## Scoping access per user
 
 A scope decides which rows of a type exist for the current user. Write it once, on the type,
