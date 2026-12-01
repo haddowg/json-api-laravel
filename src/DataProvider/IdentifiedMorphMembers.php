@@ -100,7 +100,7 @@ final class IdentifiedMorphMembers
      */
     public function load(array $parents, MorphToMany $relation, JsonApiRequestInterface $request, bool $rows, ?string $parentType = null): array
     {
-        // A queried relation renders no linkage in a document that holds its parent.
+        // A queried relation's linkage is what its closure returns, which no scope narrows.
         if ($this->server === null || $parents === [] || $relation->isQueried() || (!$rows && $this->guardedTypes($relation) === [])) {
             return [];
         }
@@ -240,7 +240,7 @@ final class IdentifiedMorphMembers
      */
     public function linkageFor(mixed $model, RelationInterface $relation, JsonApiRequestInterface $request): ?RelationshipLinkage
     {
-        if (!\is_object($model) || !self::identifies($relation) || $relation->isQueried()) {
+        if (!\is_object($model) || !self::identifies($relation)) {
             return null;
         }
 
