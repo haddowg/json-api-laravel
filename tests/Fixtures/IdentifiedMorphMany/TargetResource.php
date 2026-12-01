@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorphMany;
 use haddowg\JsonApi\Collection\CollectionResult;
 use haddowg\JsonApi\Collection\LinkRows\LinkRowQuery;
 use haddowg\JsonApi\Hydrator\Relationship\ToManyRelationship;
+use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
@@ -29,10 +30,16 @@ final class TargetResource extends AbstractResource
 
     public function fields(): array
     {
+        // With `mtm.cursor`, `options` pages by its own cursor paginator, which fails the build.
+        $options = MorphToMany::make('options', ['agencies', 'advertisers', 'publishers']);
+        if (config('mtm.cursor') === true) {
+            $options->paginate(CursorPaginator::make());
+        }
+
         return [
             Id::make(),
             Str::make('name'),
-            MorphToMany::make('options', ['agencies', 'advertisers', 'publishers'])
+            $options
                 ->countable()
                 ->queriedBy(static fn(mixed $target, LinkRowQuery $query): CollectionResult => OptionCatalog::page($query))
                 ->fields(Str::make('label')->readOnly())

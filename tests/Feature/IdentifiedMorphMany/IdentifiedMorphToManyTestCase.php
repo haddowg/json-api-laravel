@@ -63,6 +63,11 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
         'queried-related' => ['/targets/1/options', null, 404],
     ];
 
+    /**
+     * The refusal of a queried relation paged by cursor, word for word the bundle's.
+     */
+    private const string CURSOR_REFUSAL = 'MorphToMany relation "options" declares queriedBy() and is paged by a cursor paginator, but its closure only ever receives an offset window. Give the relation an offset paginator with paginate(), such as PagePaginator or OffsetPaginator.';
+
     private const array USER_ONE = ['agencies:1', 'advertisers:1', 'publishers:1', 'agencies:2', 'advertisers:2', 'agencies:3'];
 
     /**
@@ -297,6 +302,28 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
         foreach ($logger->notices as $notice) {
             self::assertStringNotContainsString('"options"', $notice);
         }
+    }
+
+    #[Test]
+    public function itsOwnCursorPaginatorFailsWarmUp(): void
+    {
+        config(['mtm.cursor' => true]);
+        $warmer = $this->app?->make(ServableResourceWarmer::class);
+        self::assertInstanceOf(ServableResourceWarmer::class, $warmer);
+
+        // The relation fails as it builds, as it does in the bundle.
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage(self::CURSOR_REFUSAL);
+        $warmer->warm();
+    }
+
+    #[Test]
+    public function anOffsetPagedQueriedRelationWarmsUpClean(): void
+    {
+        $warmer = $this->app?->make(ServableResourceWarmer::class);
+        self::assertInstanceOf(ServableResourceWarmer::class, $warmer);
+
+        self::assertSame([], \array_values(\array_filter($warmer->warm(), static fn(string $problem): bool => \str_contains($problem, '"targets"'))));
     }
 
     #[Test]

@@ -1034,12 +1034,18 @@ row is saved, and any other row is set in place.
 When the members are computed, such as the values a setting may hold, and the application
 already filters and pages them in SQL, declare `queriedBy()`. Its closure receives the parent,
 core's `LinkRowQuery` and the request, and returns the page as a `CollectionResult` of
-`IdentifiedMember` values:
+`IdentifiedMember` values.
+
+> **Scoping is the closure's job.** The adapter doesn't narrow a queried relation by the
+> scopes of its member types: no Eloquent global scope or scoping provider on a member type
+> narrows its pages. A member the caller mustn't see still shows up if the closure returns
+> it. The closure receives the request, so apply the caller's scope in its own query.
 
 ```php
 MorphToMany::make('options', ['publishers', 'countries', 'categories'])
     ->countable()
-    ->queriedBy(static fn(Target $target, LinkRowQuery $query): CollectionResult => $options->page($target, $query))
+    ->queriedBy(static fn(Target $target, LinkRowQuery $query, JsonApiRequestInterface $request): CollectionResult
+        => $options->page($target, $query, Auth::user()))
     ->fields(Str::make('label')->readOnly())
     ->withFilters(Where::make('search'), Where::make('advertiser')->integer())
     ->withSorts(SortByField::make('label'))
@@ -1050,16 +1056,24 @@ MorphToMany::make('options', ['publishers', 'countries', 'categories'])
 `GET /targets/{id}/relationships/options` hands the closure the request's filters and sorts,
 every one the relation declares and none it doesn't, with the endpoint's page and whether
 `?withCount=_self_` counts it, and renders the page it returns, each member's row as its
-`meta.pivot`. Nothing loads all of a parent's members, and nothing narrows the query first: the
-closure decides which members the caller sees, scoped types included, and breaks ties so pages
-don't overlap. The related endpoint, when it is exposed, pages through the closure the same way
+`meta.pivot`. Nothing loads all of a parent's members, and nothing narrows the query first, as
+the warning above says. The closure breaks ties so pages don't overlap. The related endpoint, when it is exposed, pages through the closure the same way
 and loads only that page's rows, one read per type. `?withCount=options` on a parent asks the
 closure for a counted empty page.
 
 A parent's document renders the relationship's links and meta only, never `data`, and the
 closure doesn't run for it; `?include=options` is a `400`. Declare `withoutRelatedEndpoint()`
-when the member types are related-only, so only the relationship endpoint is routed. Writes go
-through `fillUsing()`; a replace that has to keep the members a scope hides reads every member
-through the closure first, and a relationship write's response renders its linkage through the
-closure, unpaged. `jsonapi:optimize` logs no in-memory notice for such a relation, and the
+when the member types are related-only, so only the relationship endpoint is routed.
+
+Writes go through `fillUsing()`. A write that needs the current members reads every one through
+the closure, with no filters and no window: a replace that keeps the members a scope hides, a
+write of pivot fields, and the relationship write's response, whose linkage echo lists every
+member. Keep that cost in mind when a parent has many members.
+
+The closure only ever receives an `OffsetWindow` or no window. A relation whose own paginator
+pages by cursor fails as it builds, and `jsonapi:optimize` reports the same for a server
+default that would, with `MorphToMany relation "options" declares queriedBy() and is paged by a
+cursor paginator, but its closure only ever receives an offset window. Give the relation an
+offset paginator with paginate(), such as PagePaginator or OffsetPaginator.` A relation declared
+this way needs no relation method on its Eloquent model. `jsonapi:optimize` logs no in-memory notice for such a relation, and the
 Eloquent and in-memory providers serve it alike, since neither queries it.
