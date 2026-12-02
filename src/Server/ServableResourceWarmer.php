@@ -181,6 +181,7 @@ final class ServableResourceWarmer
                 $this->guardSortableFilterableColumns($serverName, $type, $problems);
                 $this->guardActionLinks($serverName, $type, $problems);
                 $this->guardRelationOrder($serverName, $type, $problems);
+                $this->guardQueriedPaging($serverName, $type, $problems);
                 $this->guardRelationFilterDefaults($serverName, $type, $problems);
                 $this->guardForeignKeys($serverName, $type, $descriptor->exposes(Operation::Update), $problems);
                 $this->guardFilterPaths($serverName, $type, $problems);
@@ -628,7 +629,8 @@ final class ServableResourceWarmer
         }
 
         foreach ($this->types->relationsFor($server, $type) as $relation) {
-            if (!$relation->isToMany()) {
+            // A queried relation that pages by cursor is refused by guardQueriedPaging().
+            if (!$relation->isToMany() || ($relation instanceof MorphToMany && $relation->isQueried())) {
                 continue;
             }
 
@@ -696,6 +698,28 @@ final class ServableResourceWarmer
         }
 
         return $paginator instanceof CursorPaginator;
+    }
+
+    /**
+     * A queried `MorphToMany`'s closure only ever pages by offset, so neither its own
+     * paginator nor the server's fallback may be a cursor one.
+     *
+     * @param list<string> $problems
+     */
+    private function guardQueriedPaging(string $serverName, string $type, array &$problems): void
+    {
+        $server = $this->servers->get($serverName);
+        foreach ($this->types->relationsFor($server, $type) as $relation) {
+            if (!$relation instanceof MorphToMany) {
+                continue;
+            }
+
+            try {
+                LinkRowQuery::assertOffsetPaginated($relation, $server->defaultPaginator());
+            } catch (\LogicException $e) {
+                $problems[] = $e->getMessage();
+            }
+        }
     }
 
     /**
@@ -819,6 +843,11 @@ final class ServableResourceWarmer
         foreach ($this->types->relationsFor($server, $type) as $relation) {
             if ($this->hasValueClosure($relation)) {
                 continue; // extractUsing/serializeUsing supplies the value — no model method needed
+            }
+
+            // A queried relation's closure reads its members; the model never holds them.
+            if ($relation instanceof MorphToMany && $relation->isQueried()) {
+                continue;
             }
 
             // The related type's own provider reads it for the parent, so it is never read off the model.

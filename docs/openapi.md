@@ -281,8 +281,19 @@ final class ClientResource extends AbstractResource { /* ... */ }
 [`@haddowg/json-api-mcp`](https://github.com/haddowg/json-api-ts/blob/main/docs/mcp.md) reads
 `x-mcp` when it turns the document into tools. `x-mcp: false` leaves that operation's tool
 out, and an object with `name`, `title` or `description` overrides those parts of the tool.
-Relationship endpoints never become tools, so it ignores `x-mcp` on one. Here
-`GET /clients/{id}/agencies` gets no tool and every other operation of the type keeps its own.
+It applies to every operation that becomes a tool: the CRUD operations, custom actions, the
+related reads, and the relationship read of a relation with no related endpoint, which becomes
+a `<type>_<relation>_linkage` tool keyed `fetchRelationship.<relation>`. Relationship writes,
+and the relationship read of a relation that has a related endpoint, never become tools, so
+`x-mcp` on them is ignored. Here `GET /clients/{id}/agencies` gets no tool and every other
+operation of the type keeps its own.
+
+The relationship read of a [`queriedBy()`](relationships.md#members-a-closure-queries-with-queriedby)
+relation, and its related read when it has one, carry `x-mcp: {"parentLinkage": false}`, which
+tells the MCP server the relation's linkage is read from those operations, since a parent's
+document never renders it. An `x-mcp` you declare for `fetchRelationship.<relation>` or
+`fetchRelated.<relation>` merges with it: an object keeps its members and gains
+`parentLinkage: false` unless it sets `parentLinkage` itself, and `x-mcp: false` stays as it is.
 
 The two spellings of a CRUD operation, `Create` and `create`, name the same operation, so a
 map may use only one of them for it. Each operation's set is built in layers, a later one

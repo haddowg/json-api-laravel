@@ -153,9 +153,9 @@ final class OpenApiDocumentTest extends TestCase
     {
         $include = $this->includeParameter($this->document(), '/albums');
 
-        // albums → artist, then artist → albums (cycle-guarded, depth-capped): the walk
-        // yields the finite dotted prefix set.
-        $this->assertSame(['artist', 'artist.albums'], $this->arrayAt($include, 'schema', 'items', 'enum'));
+        // albums → artist → albums → artist: the loop re-enters `albums` once inside the
+        // depth cap of 3, and the last hop is advertised without being walked.
+        $this->assertSame(['artist', 'artist.albums', 'artist.albums.artist'], $this->arrayAt($include, 'schema', 'items', 'enum'));
     }
 
     #[Test]

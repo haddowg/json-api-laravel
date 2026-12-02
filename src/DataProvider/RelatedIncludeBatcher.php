@@ -365,7 +365,8 @@ final class RelatedIncludeBatcher
             // every member's row, one read per type, when it is included. One with a paginator
             // renders its first page.
             if ($this->members !== null && IdentifiedMorphMembers::identifies($relation)) {
-                if (!$included && !self::rendersField($request, $type, $relation)) {
+                // A queried relation renders no linkage here and can't be included.
+                if ($relation->isQueried() || (!$included && !self::rendersField($request, $type, $relation))) {
                     continue;
                 }
 

@@ -111,6 +111,36 @@ final class OperationSecurityFacts
     }
 
     /**
+     * Whether some caller can be refused `$relation`'s data on a `$parentType` parent's
+     * document, as {@see RelationAuthorizer::canReadRelationship()} decides at runtime: by the
+     * relation's read permission when it declares one, a `security(read:)` ability or a defined
+     * `view{Relation}` ability refusing and a bool one allowing, else, for a to-many, by any
+     * related type's `viewAny` check. A related type's `view` check never withholds the
+     * relationship, since a list shows what its query returns.
+     */
+    public function canWithholdRelationData(string $server, string $parentType, RelationMetadataInterface $relation): bool
+    {
+        $read = $relation->securityRead();
+        if ($read !== null) {
+            return \is_string($read);
+        }
+        if ($this->definesReadAbilityNamed($server, $parentType, $relation->name())) {
+            return true;
+        }
+        if (!$relation->isToMany()) {
+            return false;
+        }
+
+        foreach ($relation->relatedTypes() as $related) {
+            if ($this->enforces($server, $related, Operation::FetchCollection)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param list<TypeMetadataInterface> $types
      */
     private function gated(string $server, array $types, ?TypeMetadataInterface $type, OperationKey $operation): bool

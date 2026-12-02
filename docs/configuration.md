@@ -135,7 +135,7 @@ it in `Accept`. Set `false` for the tolerant (silent-ignore) behaviour.
 ```
 
 The default cap on `?include` depth (hops from the primary resource). A non-positive value
-means unlimited; a resource overrides it with `getMaxIncludeDepth()`. A request exceeding the
+means unlimited; a resource overrides it with `maxIncludeDepth()`. A request exceeding the
 cap is a `400`.
 
 ## `pagination`

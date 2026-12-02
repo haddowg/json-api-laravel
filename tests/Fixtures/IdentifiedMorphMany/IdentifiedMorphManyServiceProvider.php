@@ -12,9 +12,10 @@ use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Wires `users`, whose `companies` MorphToMany is identified by join rows, over the store named
- * by `mtm.store`: `eloquent` or `memory`. With `mtm.hides`, agency 2 is hidden by the
- * {@see HidesHiddenAgencies} global scope on Eloquent, or by {@see VisibleAgenciesOnly} in memory.
+ * Wires `users`, whose `companies` MorphToMany is identified by join rows, and `targets`, whose
+ * `options` are queried through a closure, over the store named by `mtm.store`: `eloquent` or
+ * `memory`. With `mtm.hides`, agency 2 is hidden by the {@see HidesHiddenAgencies} global scope
+ * on Eloquent, or by {@see VisibleAgenciesOnly} in memory.
  *
  * The seed is the Symfony bundle's twin suite's, so both render the same documents: agencies 1
  * Agency One, 2 Hidden Agency and 3 Agency Three; advertisers 1 and 2; publisher 1; and users 1
@@ -45,7 +46,7 @@ final class IdentifiedMorphManyServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        JsonApi::register([UserResource::class, AgencyResource::class, AdvertiserResource::class, PublisherResource::class]);
+        JsonApi::register([UserResource::class, TargetResource::class, AgencyResource::class, AdvertiserResource::class, PublisherResource::class]);
 
         $hides = (bool) config('mtm.hides');
 
@@ -71,6 +72,10 @@ final class IdentifiedMorphManyServiceProvider extends ServiceProvider
             $this->app->instance('mtm.users', $userProvider);
             JsonApi::provider($userProvider);
             JsonApi::persister(new InMemoryDataPersister('users', $userProvider->store(), static fn(): UserRecord => new UserRecord()));
+            // The targets are the users under a second type, the same records.
+            $targetProvider = new InMemoryDataProvider('targets', $users, identify: $identify);
+            JsonApi::provider($targetProvider);
+            JsonApi::persister(new InMemoryDataPersister('targets', $targetProvider->store(), static fn(): UserRecord => new UserRecord()));
             JsonApi::provider($hides ? new VisibleAgenciesOnly($companies['agencies']) : new InMemoryDataProvider('agencies', $companies['agencies'], identify: $identify));
             JsonApi::provider(new InMemoryDataProvider('advertisers', $companies['advertisers'], identify: $identify));
             JsonApi::provider(new InMemoryDataProvider('publishers', $companies['publishers'], identify: $identify));
@@ -80,6 +85,7 @@ final class IdentifiedMorphManyServiceProvider extends ServiceProvider
 
         $models = [
             'users' => MtmUser::class,
+            'targets' => MtmUser::class,
             'agencies' => $hides ? MtmHiddenAgency::class : MtmAgency::class,
             'advertisers' => MtmAdvertiser::class,
             'publishers' => MtmPublisher::class,

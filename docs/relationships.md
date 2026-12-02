@@ -114,6 +114,14 @@ GET /api/users/1?include=playlists.owner
   `['playlists.tracks']` also refuses `playlists.tracks.album`. It composes with the
   whitelist, checks only requested paths so a default include still renders, and drops the
   excluded paths from the OpenAPI `include` parameter.
+- **Loops in the OpenAPI document.** The OpenAPI `include` parameter follows relation loops
+  within the depth cap. It walks into the same type at most twice after the root, and lists
+  the hop after that without walking it. A `runs` type with a `retryOf` relation back to
+  `runs` lists `retryOf`, `retryOf.retryOf` and `retryOf.startedBy` under a cap of 2, and a
+  self-referencing `friends` lists `friends.friends.friends` but nothing deeper, however
+  high the cap. Each relation back to the same type multiplies the list, so for a type with
+  several of them, or a loop between two types, exclude the paths clients don't need with
+  `getExcludedIncludePaths()` or lower `maxIncludeDepth()` to keep the enum small.
 - **Relationship endpoints** — `GET /api/albums/1/relationships/artist` renders linkage only,
   never an `included` member, but it still checks `?include`. Its paths start at the parent,
   as in the spec's `GET /articles/1/relationships/comments?include=comments.author`, and a
@@ -1020,3 +1028,52 @@ served in memory on every provider: each read loads all of a parent's rows throu
 sorts, a default order or a count, or is paged. Its writes still go through `fillUsing()`, and
 once the hook has run, each member's `meta.pivot` values are written onto its row: an Eloquent
 row is saved, and any other row is set in place.
+
+#### Members a closure queries with `queriedBy()`
+
+When the members are computed, such as the values a setting may hold, and the application
+already filters and pages them in SQL, declare `queriedBy()`. Its closure receives the parent,
+core's `LinkRowQuery` and the request, and returns the page as a `CollectionResult` of
+`IdentifiedMember` values.
+
+> **Scoping is the closure's job.** The adapter doesn't narrow a queried relation by the
+> scopes of its member types: no Eloquent global scope or scoping provider on a member type
+> narrows its pages. A member the caller mustn't see still shows up if the closure returns
+> it. The closure receives the request, so apply the caller's scope in its own query.
+
+```php
+MorphToMany::make('options', ['publishers', 'countries', 'categories'])
+    ->countable()
+    ->queriedBy(static fn(Target $target, LinkRowQuery $query, JsonApiRequestInterface $request): CollectionResult
+        => $options->page($target, $query, Auth::user()))
+    ->fields(Str::make('label')->readOnly())
+    ->withFilters(Where::make('search'), Where::make('advertiser')->integer())
+    ->withSorts(SortByField::make('label'))
+    ->defaultSort(new SortDirective(SortByField::make('label'), false))
+    ->withoutRelatedEndpoint(),
+```
+
+`GET /targets/{id}/relationships/options` hands the closure the request's filters and sorts,
+every one the relation declares and none it doesn't, with the endpoint's page and whether
+`?withCount=_self_` counts it, and renders the page it returns, each member's row as its
+`meta.pivot`. Nothing loads all of a parent's members, and nothing narrows the query first, as
+the warning above says. The closure breaks ties so pages don't overlap. The related endpoint, when it is exposed, pages through the closure the same way
+and loads only that page's rows, one read per type. `?withCount=options` on a parent asks the
+closure for a counted empty page.
+
+A parent's document renders the relationship's links and meta only, never `data`, and the
+closure doesn't run for it; `?include=options` is a `400`. Declare `withoutRelatedEndpoint()`
+when the member types are related-only, so only the relationship endpoint is routed.
+
+Writes go through `fillUsing()`. A write that needs the current members reads every one through
+the closure, with no filters and no window: a replace that keeps the members a scope hides, a
+write of pivot fields, and the relationship write's response, whose linkage echo lists every
+member. Keep that cost in mind when a parent has many members.
+
+The closure only ever receives an `OffsetWindow` or no window. A relation whose own paginator
+pages by cursor fails as it builds, and `jsonapi:optimize` reports the same for a server
+default that would, with `MorphToMany relation "options" declares queriedBy() and is paged by a
+cursor paginator, but its closure only ever receives an offset window. Give the relation an
+offset paginator with paginate(), such as PagePaginator or OffsetPaginator.` A relation declared
+this way needs no relation method on its Eloquent model. `jsonapi:optimize` logs no in-memory notice for such a relation, and the
+Eloquent and in-memory providers serve it alike, since neither queries it.

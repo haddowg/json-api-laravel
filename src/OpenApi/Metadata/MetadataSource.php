@@ -8,6 +8,7 @@ use haddowg\JsonApi\Exception\ClassListErrorSource;
 use haddowg\JsonApi\Exception\ErrorCatalogSourceInterface;
 use haddowg\JsonApi\OpenApi\Metadata\OperationKey;
 use haddowg\JsonApi\OpenApi\Metadata\OperationType;
+use haddowg\JsonApi\OpenApi\Metadata\RelationMetadataInterface;
 use haddowg\JsonApi\OpenApi\Metadata\ServerMetadataInterface;
 use haddowg\JsonApi\OpenApi\Metadata\TypeMetadataInterface;
 use haddowg\JsonApi\OpenApi\Tag;
@@ -197,6 +198,7 @@ final class MetadataSource
             strictQueryParameters: $server->strictQueryParameters(),
             maxIncludeDepth: $server->maxIncludeDepth(),
             through: $this->throughFor(static fn(): string => $serverName),
+            withholdsData: $this->withholdsDataFor(static fn(): string => $serverName),
             pivotRows: $this->providers !== null ? new PivotRowRelationRouter($this->providers) : null,
         );
     }
@@ -236,6 +238,22 @@ final class MetadataSource
         $facts = $this->securityFacts;
 
         return $facts === null ? null : static fn(RelationHop $hop): bool => $facts->canRefuseThrough($serverOf($hop->parentType), $hop);
+    }
+
+    /**
+     * Answers {@see ServerMetadata::canWithholdRelationData()} from the Gate of the server
+     * `$serverOf` names for the type declaring the relation. With no security facts it answers
+     * yes, so no relationship object claims `data` it can't vouch for.
+     *
+     * @param \Closure(?string): string $serverOf
+     *
+     * @return \Closure(TypeMetadataInterface, RelationMetadataInterface): bool
+     */
+    private function withholdsDataFor(\Closure $serverOf): \Closure
+    {
+        $facts = $this->securityFacts;
+
+        return static fn(TypeMetadataInterface $type, RelationMetadataInterface $relation): bool => $facts === null || $facts->canWithholdRelationData($serverOf($type->type()), $type->type(), $relation);
     }
 
     /**
@@ -326,6 +344,7 @@ final class MetadataSource
             strictQueryParameters: $strict,
             maxIncludeDepth: $maxIncludeDepth,
             through: $this->throughFor(static fn(?string $type): string => $serverOfType[$type ?? ''] ?? ServerRegistry::DEFAULT_SERVER),
+            withholdsData: $this->withholdsDataFor(static fn(?string $type): string => $serverOfType[$type ?? ''] ?? ServerRegistry::DEFAULT_SERVER),
             pivotRows: $this->providers !== null ? new PivotRowRelationRouter($this->providers) : null,
         );
     }
