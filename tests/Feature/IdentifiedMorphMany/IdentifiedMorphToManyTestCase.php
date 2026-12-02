@@ -10,6 +10,7 @@ use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorphMany\IdentifiedMorphManyServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorphMany\OptionCatalog;
+use haddowg\JsonApiLaravel\Tests\Support\RenderedLinkageAssertions;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\Test;
@@ -31,6 +32,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 abstract class IdentifiedMorphToManyTestCase extends Orchestra
 {
+    use RenderedLinkageAssertions;
+
     public const string MEDIA_TYPE = 'application/vnd.api+json';
 
     public const string COUNTS_ACCEPT = 'application/vnd.api+json;profile="' . CountableProfile::URI . '"';
@@ -135,6 +138,18 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
 
             self::assertFileExists($file);
             self::assertSame(\file_get_contents($file), $response->getContent(), $path);
+        }
+    }
+
+    #[Test]
+    public function everyRelationshipTheDocumentRequiresDataOfCarriesIt(): void
+    {
+        $required = $this->requiredLinkage();
+        // The bundle's twin requires the same of `users`, beside the types only it serves.
+        self::assertSame(['users' => ['companies']], $required);
+
+        foreach (['/users', '/users?include=companies'] as $path) {
+            $this->assertRequiredLinkageRenders($required, $this->read($path)->json(), $path);
         }
     }
 
