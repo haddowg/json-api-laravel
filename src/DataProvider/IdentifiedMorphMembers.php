@@ -100,7 +100,8 @@ final class IdentifiedMorphMembers
      */
     public function load(array $parents, MorphToMany $relation, JsonApiRequestInterface $request, bool $rows, ?string $parentType = null): array
     {
-        if ($this->server === null || $parents === [] || (!$rows && $this->guardedTypes($relation) === [])) {
+        // A queried relation's linkage is what its closure returns, which no scope narrows.
+        if ($this->server === null || $parents === [] || $relation->isQueried() || (!$rows && $this->guardedTypes($relation) === [])) {
             return [];
         }
 
@@ -138,7 +139,11 @@ final class IdentifiedMorphMembers
     {
         $provider = $parentType !== null && $this->providers->supportsType($parentType) ? $this->providers->forType($parentType) : null;
 
-        if ($criteria->window instanceof CursorWindow) {
+        if ($relation->isQueried()) {
+            // A queried relation's closure returns each parent's page in the relation's own order.
+            $query = LinkRowQuery::resolve($relation, request: $request, window: $criteria->window, countable: $criteria->wantsCount);
+            $pages = \array_map(static fn(object $parent): CollectionResult => $relation->queryMembers($parent, $query, $request), $parents);
+        } elseif ($criteria->window instanceof CursorWindow) {
             $pages = \array_map(
                 fn(object $parent): CollectionResult => $this->pageMembers($server, $parent, $relation, $criteria, $request, $provider instanceof LinkRowQueryInterface ? $provider : null),
                 $parents,
@@ -256,6 +261,11 @@ final class IdentifiedMorphMembers
      */
     public function counts(Server $server, array $parents, MorphToMany $relation, JsonApiRequestInterface $request): array
     {
+        // A queried relation's closure counts its members.
+        if ($relation->isQueried()) {
+            return \array_map(static fn(object $parent): int => $relation->countMembers($parent, $request), $parents);
+        }
+
         return \array_map(\count(...), $this->members($server, $parents, $relation, $request, false));
     }
 
@@ -267,6 +277,8 @@ final class IdentifiedMorphMembers
      * whether more follow. A relation declared with `identifiedByRows()` is read by the parent's
      * `$rows` query, in SQL on Eloquent, each scoped type narrowed first to the keys its
      * provider admits; an `identifiedBy()` closure's members are admitted and queried in memory.
+     * A relation declared with `queriedBy()` hands the query to its closure, over every filter
+     * and sort it declares, and nothing narrows it.
      *
      * @return CollectionResult<IdentifiedMember>
      */
@@ -280,6 +292,10 @@ final class IdentifiedMorphMembers
             $criteria->window,
             $criteria->wantsCount,
         );
+
+        if ($relation->isQueried()) {
+            return $relation->queryMembers($parent, $query, $request);
+        }
 
         if ($query->fields !== null) {
             $rows ??= new InMemoryLinkRows();
