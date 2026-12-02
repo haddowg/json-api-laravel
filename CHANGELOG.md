@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.27.0](https://github.com/haddowg/json-api-laravel/compare/v2.26.0...v2.27.0) (2026-12-02)
+
+
+### Features
+
+* declare which relationships the authorization layer can withhold; a withData() or identified to-many relation that no caller can be refused now requires data in the OpenAPI document, which moves the document to generator contract 50 ([e3cc360](https://github.com/haddowg/json-api-laravel/commit/e3cc360237bd96e05519cd18dbb55ce86f81abef))
+* serve a queriedBy() MorphToMany through its closure ([e3cc360](https://github.com/haddowg/json-api-laravel/commit/e3cc360237bd96e05519cd18dbb55ce86f81abef))
+
+
+### Bug Fixes
+
+* advertise include paths through a relation loop up to two re-entries; existing applications with relation loops now advertise more include paths in their OpenAPI documents, up to two re-entries of each type within the include depth cap ([e3cc360](https://github.com/haddowg/json-api-laravel/commit/e3cc360237bd96e05519cd18dbb55ce86f81abef))
+
 ## [2.26.0](https://github.com/haddowg/json-api-laravel/compare/v2.25.0...v2.26.0) (2026-11-28)
 
 
