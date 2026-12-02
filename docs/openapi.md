@@ -289,9 +289,10 @@ and the relationship read of a relation that has a related endpoint, never becom
 operation of the type keeps its own.
 
 The relationship read of a [`queriedBy()`](relationships.md#members-a-closure-queries-with-queriedby)
-relation carries `x-mcp: {"parentLinkage": false}`, which tells the MCP server the relation's
-linkage is read from that operation, since a parent's document never renders it. An `x-mcp` you
-declare for `fetchRelationship.<relation>` merges with it: an object keeps its members and gains
+relation, and its related read when it has one, carry `x-mcp: {"parentLinkage": false}`, which
+tells the MCP server the relation's linkage is read from those operations, since a parent's
+document never renders it. An `x-mcp` you declare for `fetchRelationship.<relation>` or
+`fetchRelated.<relation>` merges with it: an object keeps its members and gains
 `parentLinkage: false` unless it sets `parentLinkage` itself, and `x-mcp: false` stays as it is.
 
 The two spellings of a CRUD operation, `Create` and `create`, name the same operation, so a
