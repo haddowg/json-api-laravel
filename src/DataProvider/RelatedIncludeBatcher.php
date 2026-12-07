@@ -160,7 +160,14 @@ final class RelatedIncludeBatcher
     private array $loaded = [];
 
     /**
-     * The groups each running deferring step descends into, keyed by its fiber's object id.
+     * The key of {@see $descents} a running plain step keeps its groups under. An object id is
+     * never negative.
+     */
+    private const int PLAIN_STEP = -1;
+
+    /**
+     * The groups each running step descends into, keyed by its fiber's object id, or by
+     * {@see PLAIN_STEP} for the plain step running now.
      *
      * @var array<int, list<IncludeGroup>>
      */
@@ -284,12 +291,12 @@ final class RelatedIncludeBatcher
      *
      * Each group is planned in turn ({@see planLevel()}): every relation it renders becomes a
      * step, and the steps run in order. A step over types whose providers answer at once runs
-     * as a plain call and descends into its targets as it loads them, so a level of local
-     * relations loads in the same order as a depth-first walk. A step that may read through a
-     * provider that defers its reads ({@see DefersBatchesInterface}) runs in a fiber and may
-     * wait on its read, and keeps the groups it reaches. Once every step of the level has
-     * started, the waiting reads are settled together, and the walk descends into the kept
-     * groups as one level.
+     * as a plain call. A step that may read through a provider that defers its reads
+     * ({@see DefersBatchesInterface}) runs in a fiber and may wait on its read. Every step keeps
+     * the groups of targets it reaches rather than descending into them. Once every step of the
+     * level has started, the waiting reads are settled together, and the walk descends into
+     * every step's groups as one level, so each level's deferred reads go out together however
+     * deep the local relations above them are.
      *
      * @param list<IncludeGroup>                                                      $groups
      * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages the scoped linkage collected so far
@@ -297,26 +304,27 @@ final class RelatedIncludeBatcher
      */
     private function walkLevels(Server $server, array $groups, JsonApiRequestInterface $request, array &$linkages, array &$reach): void
     {
-        /** @var IncludeLevelRun<IncludeGroup> $run */
-        $run = new IncludeLevelRun();
-        foreach ($groups as $group) {
-            foreach ($this->planLevel($server, $group, $request, $linkages, $reach) as $step) {
-                $next = $run->start($step['load'], $step['defers']);
-                if ($next !== null && $next !== []) {
-                    $this->walkLevels($server, $next, $request, $linkages, $reach);
+        while ($groups !== []) {
+            /** @var IncludeLevelRun<IncludeGroup> $run */
+            $run = new IncludeLevelRun();
+            $next = [];
+            foreach ($groups as $group) {
+                foreach ($this->planLevel($server, $group, $request, $linkages, $reach) as $step) {
+                    foreach ($run->start($step['load'], $step['defers']) ?? [] as $reached) {
+                        $next[] = $reached;
+                    }
                 }
             }
-        }
 
-        $next = $run->settle();
-        if ($next !== []) {
-            $this->walkLevels($server, $next, $request, $linkages, $reach);
+            foreach ($run->settle() as $reached) {
+                $next[] = $reached;
+            }
+            $groups = $next;
         }
     }
 
     /**
-     * Continues the walk into `$targets` of `$type`: at once, or, in a step that waits on
-     * deferred reads, once its level settles.
+     * Keeps `$targets` of `$type` for the level below the running step.
      *
      * @param list<object>                                                            $targets
      * @param list<string>|null                                                       $allowedPaths
@@ -337,18 +345,19 @@ final class RelatedIncludeBatcher
     ): void {
         $group = ['entities' => $targets, 'type' => $type, 'path' => $path, 'maxDepth' => $maxDepth, 'allowedPaths' => $allowedPaths, 'rootResolved' => true, 'batch' => $batch];
         $fiber = \Fiber::getCurrent();
-        if ($fiber !== null && isset($this->descents[\spl_object_id($fiber)])) {
-            $this->descents[\spl_object_id($fiber)][] = $group;
+        $key = $fiber !== null && isset($this->descents[\spl_object_id($fiber)]) ? \spl_object_id($fiber) : self::PLAIN_STEP;
+        if (!isset($this->descents[$key])) {
+            // Only a step descends; anything else walks the targets as a level of their own.
+            $this->walkLevels($server, [$group], $request, $linkages, $reach);
 
             return;
         }
 
-        $this->walkLevels($server, [$group], $request, $linkages, $reach);
+        $this->descents[$key][] = $group;
     }
 
     /**
-     * A step of a level that runs `$load`. A step that `$defers` keeps the groups `$load`
-     * descends into and returns them; any other descends as it goes and returns none.
+     * A step of a level that runs `$load` and returns the groups it descends into.
      *
      * @param \Closure(): void $load
      *
@@ -356,18 +365,9 @@ final class RelatedIncludeBatcher
      */
     private function step(\Closure $load, bool $defers): array
     {
-        if (!$defers) {
-            return ['load' => static function () use ($load): array {
-                $load();
-
-                return [];
-            }, 'defers' => false];
-        }
-
-        return ['load' => function () use ($load): array {
-            $fiber = \Fiber::getCurrent();
-            \assert($fiber !== null);
-            $key = \spl_object_id($fiber);
+        return ['load' => function () use ($load, $defers): array {
+            $fiber = $defers ? \Fiber::getCurrent() : null;
+            $key = $fiber !== null ? \spl_object_id($fiber) : self::PLAIN_STEP;
             $this->descents[$key] = [];
             try {
                 $load();
@@ -376,7 +376,7 @@ final class RelatedIncludeBatcher
             } finally {
                 unset($this->descents[$key]);
             }
-        }, 'defers' => true];
+        }, 'defers' => $defers];
     }
 
     /**

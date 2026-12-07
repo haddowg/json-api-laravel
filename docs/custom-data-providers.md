@@ -205,9 +205,10 @@ the in-memory provider pages its rows per value.
 ### Deferring reads so a level's reads run together
 
 The batcher plans each include level before it runs it: every relation of the level becomes a
-step, and the steps run in order. A step that doesn't wait descends into its targets at once,
-so a level whose providers answer straight away loads in the same order, with the same
-queries, as a depth-first walk.
+step, and the steps run in order. Each step keeps the targets it reaches, and the batcher
+descends into all of them as the next level once every step has finished, so the include tree
+loads a level at a time. A tree whose providers answer straight away runs the same queries as
+a depth-first walk would, in level order.
 
 A provider whose reads are slow on their own, such as one that calls another service, can let
 a level's reads wait for one another by implementing

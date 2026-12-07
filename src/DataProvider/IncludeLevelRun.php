@@ -6,8 +6,7 @@ namespace haddowg\JsonApiLaravel\DataProvider;
 
 /**
  * Runs the steps of one include level for the {@see RelatedIncludeBatcher}. A step loads
- * one relation and returns what the walk descends into next: nothing for a step that
- * descends as it goes.
+ * one relation and returns what the walk descends into next.
  *
  * A step that may read through a {@see DefersBatchesInterface} provider runs in a fiber, so
  * a {@see Deferred} it waits on pauses it. Every other step runs as a plain call. A step

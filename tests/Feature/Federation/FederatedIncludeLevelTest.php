@@ -94,6 +94,30 @@ final class FederatedIncludeLevelTest extends Orchestra
     }
 
     #[Test]
+    public function a_local_relation_reaches_the_next_level_with_the_remote_ones(): void
+    {
+        $transport = $this->transport();
+
+        // The local agent's invoice and the remote campaign's invoice are both a level down.
+        $response = $this->read('/leads?include=agent.invoice,campaign.invoice');
+
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        self::assertSame(2, $transport->calls, 'one transport call per level');
+        self::assertSame([
+            'start crm /campaigns?filter[id]=c1,c2',
+            'complete crm /campaigns?filter[id]=c1,c2',
+            'start billing /invoices?filter[id]=ai1,ai2',
+            'start billing /invoices?filter[id]=for-c1,for-c2',
+            'complete billing /invoices?filter[id]=ai1,ai2',
+            'complete billing /invoices?filter[id]=for-c1,for-c2',
+        ], $transport->events);
+        self::assertSame([
+            'agents:a1', 'agents:a2', 'campaigns:c1', 'campaigns:c2',
+            'invoices:ai1', 'invoices:ai2', 'invoices:for-c1', 'invoices:for-c2',
+        ], self::included($response));
+    }
+
+    #[Test]
     public function a_read_two_relations_queue_goes_out_once(): void
     {
         $transport = $this->transport();

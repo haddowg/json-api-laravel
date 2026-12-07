@@ -10,9 +10,10 @@ use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Serves local {@see LeadResource} leads from the in-memory provider. Each lead relates to
- * `campaigns`, which the `crm` owner serves, and to `invoices`, which the `billing` owner
- * serves. The test registers the remote types and the transport.
+ * Serves local {@see LeadResource} leads and {@see AgentResource} agents from the in-memory
+ * provider. Each lead relates to `campaigns`, which the `crm` owner serves, to `invoices`,
+ * which the `billing` owner serves, and to its local agent, which relates to an invoice
+ * too. The test registers the remote types and the transport.
  *
  * @internal
  */
@@ -20,12 +21,17 @@ final class FederatedLeadsServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        JsonApi::register([LeadResource::class]);
+        JsonApi::register([LeadResource::class, AgentResource::class]);
+
+        $ada = new Agent('a1', 'Ada', RemoteResourceObject::identifier('invoices', 'ai1'));
+        $alan = new Agent('a2', 'Alan', RemoteResourceObject::identifier('invoices', 'ai2'));
 
         JsonApi::provider(new InMemoryDataProvider('leads', [
-            '1' => new Lead('1', 'Ada', RemoteResourceObject::identifier('campaigns', 'c1'), RemoteResourceObject::identifier('invoices', 'i1')),
-            '2' => new Lead('2', 'Grace', RemoteResourceObject::identifier('campaigns', 'c2'), RemoteResourceObject::identifier('invoices', 'i2')),
-            '3' => new Lead('3', 'Edsger', RemoteResourceObject::identifier('campaigns', 'c1')),
+            '1' => new Lead('1', 'Ada', RemoteResourceObject::identifier('campaigns', 'c1'), RemoteResourceObject::identifier('invoices', 'i1'), $ada),
+            '2' => new Lead('2', 'Grace', RemoteResourceObject::identifier('campaigns', 'c2'), RemoteResourceObject::identifier('invoices', 'i2'), $alan),
+            '3' => new Lead('3', 'Edsger', RemoteResourceObject::identifier('campaigns', 'c1'), agent: $ada),
         ], identify: static fn(object $lead): string => $lead instanceof Lead ? $lead->id : ''));
+
+        JsonApi::provider(new InMemoryDataProvider('agents', ['a1' => $ada, 'a2' => $alan], identify: static fn(object $agent): string => $agent instanceof Agent ? $agent->id : ''));
     }
 }
