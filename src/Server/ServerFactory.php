@@ -7,6 +7,8 @@ namespace haddowg\JsonApiLaravel\Server;
 use haddowg\JsonApi\Operation\OperationHandlerInterface;
 use haddowg\JsonApi\Pagination\CursorPaginationProfile;
 use haddowg\JsonApi\Pagination\PagePaginator;
+use haddowg\JsonApi\Remote\RemoteTypeDescriptor;
+use haddowg\JsonApi\Remote\TargetLoaderInterface;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\RelationAuthorizerInterface;
@@ -75,6 +77,7 @@ final class ServerFactory
      * @param array<class-string<AbstractResource>, class-string<\haddowg\JsonApi\Hydrator\HydratorInterface>>     $hydratorOverrides   per-resource hydrator overrides keyed by resource class
      * @param list<ProfileInterface>                                                                                $profiles            the JSON:API profiles this server registers, in order (`jsonapi.profiles`; default {@see self::DEFAULT_PROFILES})
      * @param list<string>                                                                                          $relatedOnlyTypes    the types this server serves only as related, included or action input types
+     * @param list<RemoteTypeDescriptor>                                                                            $remoteTypes         the types another server owns that this server renders
      */
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
@@ -163,6 +166,10 @@ final class ServerFactory
         private readonly array $relatedOnlyTypes = [],
         // The most values one partitioned page may ask for (`pagination.max_partitions`).
         private readonly int $maxPagePartitions = Server::DEFAULT_MAX_PAGE_PARTITIONS,
+        // The types another server owns that this one renders, and the loader of their
+        // relations' targets an owner's answer didn't include. Empty when it has none.
+        private readonly array $remoteTypes = [],
+        private readonly ?TargetLoaderInterface $remoteTargetLoader = null,
     ) {}
 
     /**
@@ -235,6 +242,14 @@ final class ServerFactory
                 $this->standaloneSerializers[$type] ?? null,
                 $this->standaloneHydrators[$type] ?? null,
             );
+        }
+
+        // Types another server owns, rendered here and read from their owner.
+        foreach ($this->remoteTypes as $descriptor) {
+            $server = $server->withRemoteType($descriptor);
+        }
+        if ($this->remoteTypes !== []) {
+            $server = $server->withRemoteTargetLoader($this->remoteTargetLoader);
         }
 
         // The serving bridge: one core `serving` handler that turns

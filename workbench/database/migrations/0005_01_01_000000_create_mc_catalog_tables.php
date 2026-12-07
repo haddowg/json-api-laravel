@@ -83,6 +83,9 @@ return new class extends Migration {
             $table->string('last_seen_ip')->nullable();
             $table->string('password')->nullable();
             $table->boolean('is_admin')->default(false);
+            // The admin server reads favorites from the default server as a remote type, so
+            // the pinned one is a plain column, not a foreign key.
+            $table->string('pinned_favorite_id')->nullable();
         });
 
         Schema::create('mc_libraries', function (Blueprint $table): void {
@@ -105,6 +108,7 @@ return new class extends Migration {
             $table->dateTime('favorited_at')->nullable();
             $table->string('favoritable_type')->nullable();
             $table->string('favoritable_id')->nullable();
+            $table->boolean('is_private')->default(false);
         });
 
         // The orderedTracks pivot (position/weight/added_at) — the pivot-bearing join.

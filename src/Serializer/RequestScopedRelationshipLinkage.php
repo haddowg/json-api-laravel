@@ -88,7 +88,7 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
         $this->scoped = [];
         $this->toOne->bind($server);
         $this->identified->bind($server, $serverName);
-        $this->members->bind($server);
+        $this->members->bind($server, $serverName);
         $this->rows->bind($server, $serverName);
     }
 

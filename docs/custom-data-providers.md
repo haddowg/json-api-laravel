@@ -202,6 +202,24 @@ Without the interface the handler calls `fetchCollection()` once per value with
 per partition. The Eloquent provider implements it with one windowed query where it can, and
 the in-memory provider pages its rows per value.
 
+## Remote types
+
+A [remote type](federation.md) is served by the package's own `RemoteDataProvider`, which
+reads it from its owner. You don't write a provider for one. It joins the registry ahead of
+every application provider and claims a type only when the request's server registers it as
+remote, so a provider of yours can serve the same type on the server that owns it.
+
+It implements the interfaces this page describes, against the owner rather than storage:
+`FetchesManyInterface` and `AdmitsIdsInterface` read by id, `ReadsByForeignKeyInterface`
+reads a partitioned page, and `fetchRelatedCollectionBatch()` answers a relation whose parent
+holds the remote ids, keying every parent. Since it is not a reference provider, every
+relation into a remote type is read through it and never off your model. Its
+`fetchCollection()` throws.
+
+A model that holds a remote id returns it from the relation's attribute or getter, as a
+`RemoteResourceObject::identifier('favorites', $id)`, a plain id, or a list of either. The
+provider loads the resource when the request includes the relation.
+
 ## The in-memory provider
 
 `InMemoryDataProvider` is a full SPI implementation over an in-memory object store. It ships as

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workbench\App\MusicCatalog\JsonApi;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\HasMany;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
@@ -27,6 +28,8 @@ use Workbench\App\MusicCatalog\Models\User as UserModel;
 #[AsJsonApiResource(
     server: ['default', 'admin'],
     operations: [Operation::FetchCollection, Operation::FetchOne],
+    // A user can hide their profile; then no one reads it, directly or through a relation.
+    abilities: [Operation::FetchOne->value => 'viewProfile'],
     tags: ['Library'],
 )]
 final class PublicProfileResource extends AbstractResource
@@ -38,6 +41,10 @@ final class PublicProfileResource extends AbstractResource
         return [
             Id::make()->example('1'),
             Str::make('displayName')->example('Ada')->storedAs('display_name')->sortable()->guaranteed(),
+            // The user's favorites, read by the favorites' `user` key. The default server
+            // owns favorites; the admin server reads them from it as a remote type, so a
+            // path such as `favorites.user.favorites` crosses back to the owner.
+            HasMany::make('favorites', 'favorites', 'user')->readOnly()->exampleId('1'),
         ];
     }
 

@@ -23,7 +23,7 @@ final class GuardedTypes
     private array $guarded = [];
 
     /**
-     * @var array<string, bool>
+     * @var array<string, array<string, bool>>
      */
     private array $scoped = [];
 
@@ -41,11 +41,12 @@ final class GuardedTypes
     /**
      * Whether a read of `$type` may leave out a row that exists: an Eloquent global scope on its
      * model, or a provider of its own that may scope or hide rows. A `view` check doesn't count,
-     * since it never filters a list. A type no provider serves has no rows to hide.
+     * since it never filters a list. A type no provider serves has no rows to hide. Kept per
+     * server, since a type remote on one server can be served by a local provider on another.
      */
-    public function isScoped(string $type): bool
+    public function isScoped(string $server, string $type): bool
     {
-        return $this->scoped[$type] ??= $this->providers->supportsType($type)
+        return $this->scoped[$server][$type] ??= $this->providers->supportsType($type)
             && ($this->providers->scopingProviderFor($type) !== null || $this->hasGlobalScopes($type));
     }
 

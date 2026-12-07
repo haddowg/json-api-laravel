@@ -12,7 +12,8 @@ use haddowg\JsonApi\Scope\ScopeCatalogInterface;
 
 /**
  * The music catalogue's OAuth scopes, the same as the Symfony example's: writes to albums
- * need `catalog:write` and writes to playlists `library:write`, and every read is free. An
+ * need `catalog:write` and writes to playlists `library:write`. Reading favorites needs
+ * `favorites:read`, and every other read is free. An
  * action needs its type's scope unless it is a `GET` or declares itself read-only. The
  * Atomic Operations endpoint's `batch` scope comes from config, and two declarations
  * override the resolver: deleting a playlist also needs `library:admin`, and the album
@@ -36,6 +37,12 @@ final class CatalogScopes implements OperationScopeResolverInterface, ScopeCatal
 
     public function requiredScopes(?TypeMetadataInterface $type, OperationKey $operation): array
     {
+        // Reading favorites needs a scope, so a server holding them as a remote type
+        // checks it for every include that reaches them.
+        if ($operation->type === 'favorites' && \in_array($operation->kind, [OperationKind::FetchOne, OperationKind::FetchCollection], true)) {
+            return ['favorites:read'];
+        }
+
         $scope = self::TYPE_SCOPES[$operation->type ?? ''] ?? null;
         if ($scope === null) {
             return [];
@@ -56,6 +63,7 @@ final class CatalogScopes implements OperationScopeResolverInterface, ScopeCatal
             'library:write' => 'Create and change playlists and their tracks.',
             'library:admin' => 'Delete playlists.',
             'batch' => 'Send Atomic Operations batches.',
+            'favorites:read' => 'Read favorites.',
         ];
     }
 }

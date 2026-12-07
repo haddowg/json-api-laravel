@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace haddowg\JsonApiLaravel\Tests\Unit\Federation;
+
+use haddowg\JsonApi\Exception\AuthenticationRequired;
+use haddowg\JsonApi\Exception\RemoteContractMismatch;
+use haddowg\JsonApi\Exception\RemoteUnavailable;
+use haddowg\JsonApi\Remote\FederationContext;
+use haddowg\JsonApi\Remote\RemoteRequest;
+use haddowg\JsonApi\Remote\RemoteTypeDescriptor;
+use haddowg\JsonApiLaravel\Federation\HttpRemoteTransport;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Orchestra\Testbench\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
+
+/**
+ * @internal
+ */
+#[CoversClass(HttpRemoteTransport::class)]
+final class HttpRemoteTransportTest extends TestCase
+{
+    /**
+     * @var list<array{request: Request, options: array<string, mixed>}>
+     */
+    private array $sent = [];
+
+    private int $pools = 0;
+
+    #[Test]
+    public function a_read_is_a_get_under_the_owners_base_uri_with_the_forwarded_headers(): void
+    {
+        $this->fake(static fn(): mixed => Http::response(['data' => [['type' => 'contacts', 'id' => 'c1']]]));
+
+        [$document] = $this->transport()->send([RemoteRequest::collection(self::contacts(), ['id' => ['c1']], context: FederationContext::of(['Authorization' => 'Bearer caller', 'traceparent' => '00-a-b-01']))]);
+
+        self::assertSame(200, $document->status);
+        self::assertSame('c1', $document->resources()[0]->id());
+        $request = $this->sent[0]['request'];
+        self::assertSame('GET', $request->method());
+        self::assertSame('https://crm.internal/api/contacts?filter%5Bid%5D=c1', $request->url());
+        self::assertSame(['Bearer caller'], $request->header('Authorization'));
+        self::assertSame(['00-a-b-01'], $request->header('traceparent'));
+        self::assertSame(['application/vnd.api+json'], $request->header('Accept'));
+    }
+
+    #[Test]
+    public function each_owner_has_its_own_timeouts(): void
+    {
+        $this->fake(static fn(): mixed => Http::response(['data' => []]));
+
+        $this->transport()->send([
+            new RemoteRequest('crm', '/contacts'),
+            new RemoteRequest('erp', '/invoices'),
+        ]);
+
+        self::assertSame(2.5, $this->sent[0]['options']['timeout'] ?? null);
+        self::assertSame(1.5, $this->sent[0]['options']['connect_timeout'] ?? null);
+        self::assertSame('https://erp.internal/invoices', $this->sent[1]['request']->url());
+        self::assertNotSame(2.5, $this->sent[1]['options']['timeout'] ?? null, 'erp keeps the client default');
+    }
+
+    #[Test]
+    public function a_failed_owner_fails_closed(): void
+    {
+        $answers = [
+            Http::response('', 503),
+            Http::failedConnection('Connection timed out'),
+            Http::response(['errors' => [['status' => '401']]], 401),
+            Http::response(['errors' => [['status' => '400', 'code' => 'FILTERING_UNRECOGNIZED']]], 400),
+        ];
+        $this->fake(static function () use (&$answers): mixed {
+            return \array_shift($answers);
+        });
+
+        $documents = $this->transport()->send(\array_fill(0, 4, new RemoteRequest('crm', '/contacts', includePath: 'contacts')));
+
+        self::assertSame([503, 0, 401, 400], \array_map(static fn($document): int => $document->status, $documents));
+        foreach ([RemoteUnavailable::class, RemoteUnavailable::class, AuthenticationRequired::class, RemoteContractMismatch::class] as $index => $failure) {
+            try {
+                $documents[$index]->orFail();
+                self::fail('The read failed.');
+            } catch (\Exception $exception) {
+                self::assertInstanceOf($failure, $exception);
+            }
+        }
+    }
+
+    #[Test]
+    public function the_reads_of_one_send_go_out_in_one_pool_in_order(): void
+    {
+        $this->fake(static fn(Request $request): mixed => Http::response(['data' => [['type' => 'contacts', 'id' => \basename((string) \parse_url($request->url(), \PHP_URL_PATH))]]]));
+
+        $documents = $this->transport()->send([new RemoteRequest('crm', '/a'), new RemoteRequest('crm', '/b'), new RemoteRequest('erp', '/c')]);
+
+        self::assertSame(1, $this->pools);
+        self::assertCount(3, $this->sent);
+        self::assertSame(['a', 'b', 'c'], \array_map(static fn($document): string => $document->resources()[0]->id(), $documents));
+    }
+
+    /**
+     * @param \Closure(Request, array<string, mixed>): mixed $answer
+     */
+    private function fake(\Closure $answer): void
+    {
+        Http::fake(function (Request $request, array $options) use ($answer): mixed {
+            $this->sent[] = ['request' => $request, 'options' => $options];
+
+            return $answer($request, $options);
+        });
+    }
+
+    private function transport(): HttpRemoteTransport
+    {
+        return new HttpRemoteTransport([
+            'crm' => ['base_uri' => 'https://crm.internal/api/', 'timeout' => 2.5, 'connect_timeout' => 1.5],
+            'erp' => ['base_uri' => 'https://erp.internal'],
+        ], function (): Factory {
+            $http = Http::getFacadeRoot();
+            \assert($http instanceof Factory);
+            ++$this->pools;
+
+            return $http;
+        });
+    }
+
+    private static function contacts(): RemoteTypeDescriptor
+    {
+        return new RemoteTypeDescriptor('contacts', 'crm', idFilter: 'id', listFilters: ['id']);
+    }
+}

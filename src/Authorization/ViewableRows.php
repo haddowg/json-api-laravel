@@ -101,10 +101,16 @@ final class ViewableRows
     public function allows(object $row, RelationInterface $relation, ?string $type = null): bool
     {
         $type ??= $this->typeOf($row, $relation);
-        if ($type === null) {
-            return true;
-        }
 
+        return $type === null || $this->allowsAs($row, $type);
+    }
+
+    /**
+     * Whether the caller may see the single row `$row` of `$type`, by that type's `view` gate,
+     * as a row reached through a remote resource's relation is checked.
+     */
+    public function allowsAs(object $row, string $type): bool
+    {
         $answers = $this->memo[$row] ?? [];
         if (!\array_key_exists($type, $answers)) {
             $answers[$type] = $this->authorizer->allows($type, Operation::FetchOne, $row, $this->serverName);

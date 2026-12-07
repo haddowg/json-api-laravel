@@ -88,6 +88,7 @@ nav:
   - Querying & relationships:
       - relationships.md
       - pagination.md
+      - federation.md
   - Writing, validation & authorization:
       - validation.md
       - authorization.md

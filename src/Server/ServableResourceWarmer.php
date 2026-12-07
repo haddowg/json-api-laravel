@@ -11,9 +11,11 @@ use haddowg\JsonApi\OpenApi\RelatedTypeNotRegistered;
 use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Pagination\MultiPaginator;
 use haddowg\JsonApi\Pagination\PaginatorInterface;
+use haddowg\JsonApi\Remote\RemoteRelationValidator;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\DocumentMetaMisdeclared;
 use haddowg\JsonApi\Resource\Field\FieldInterface;
+use haddowg\JsonApi\Resource\Field\ForeignKey;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
@@ -37,6 +39,8 @@ use haddowg\JsonApiLaravel\DataProvider\KeysCursorSortsInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
 use haddowg\JsonApiLaravel\DataProvider\Polymorphism;
 use haddowg\JsonApiLaravel\Discovery\Discovery;
+use haddowg\JsonApiLaravel\Federation\RemoteRelationGuard;
+use haddowg\JsonApiLaravel\Federation\RemoteTypeRegistry;
 use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Operation\DocumentMetaResolver;
 use haddowg\JsonApiLaravel\Operation\Operation;
@@ -129,6 +133,12 @@ use Psr\Log\LoggerInterface;
  *    write and `202` meta it, its relations and its actions' handlers declare is read, so a
  *    member declared twice or two `additionalProperties` entries are reported, as is a
  *    `getMeta()` override beside `resourceMeta()` and request meta on a raw-body action.
+ *  - **A relation to a remote type must read.** Core's {@see RemoteRelationValidator}
+ *    refuses a writable relation to a remote type, a foreign key its owner can't filter by,
+ *    and `admitsLinkage()` on a relation to no remote type. A to-many read through a foreign
+ *    key into a remote type needs a paginator, since its owner answers a page at a time, and
+ *    one paged by cursor needs an owner that offers cursor pages. Each server is checked
+ *    as the server its requests run on, so its remote types resolve to the remote provider.
  *
  * Standalone-serializer types are validated too — a
  * fetch-opened standalone type without a provider is exactly the deploy-time
@@ -151,6 +161,7 @@ final class ServableResourceWarmer
         private readonly array $serverNames,
         private readonly ?ActionRegistry $actions = null,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?RemoteTypeRegistry $remoteTypes = null,
     ) {}
 
     /**
@@ -172,55 +183,83 @@ final class ServableResourceWarmer
         $problems = [];
 
         foreach ($this->serverNames as $serverName) {
-            foreach ($this->discovery->resourcesFor($serverName) as $descriptor) {
-                $type = $descriptor->type;
-                if ($type === '') {
-                    continue;
-                }
+            if ($this->remoteTypes !== null) {
+                $this->remoteTypes->on($serverName, function () use ($serverName, &$problems): void {
+                    $this->warmServer($serverName, $problems);
+                });
 
-                $this->guardServability($type, $descriptor->operations, $problems);
-                $this->guardExactlyOneId($serverName, $type, $problems);
-                $this->guardPolymorphicDiscrimination($serverName, $type, $problems);
-                $this->guardEloquentRelationMethods($serverName, $type, $problems);
-                $this->guardSortableFilterableColumns($serverName, $type, $problems);
-                $this->guardActionLinks($serverName, $type, $problems);
-                $this->guardRelationOrder($serverName, $type, $problems);
-                $this->guardQueriedPaging($serverName, $type, $problems);
-                $this->guardRelationFilterDefaults($serverName, $type, $problems);
-                $this->guardForeignKeys($serverName, $type, $descriptor->exposes(Operation::Update), $problems);
-                $this->guardFilterPaths($serverName, $type, $problems);
-                $this->guardThroughPaths($serverName, $type, $problems);
-                $this->guardDocumentMeta($serverName, $type, $problems);
-                $this->guardTypedMeta($serverName, $type, $problems);
-                $this->guardCursorSorts($serverName, $type, $problems);
-                $this->guardPartitionKeys($serverName, $type, $problems);
-                $this->noteInMemoryLinkRows($serverName, $type);
+                continue;
             }
 
-            // The standalone-serializer types run the
-            // same guards: servability bites (a fetch-opened standalone type needs a
-            // provider), while the resource-shaped guards no-op — a resource-less type has
-            // no field inventory, so resourceFor() is null and relationsFor() is empty.
-            foreach ($this->discovery->serializersFor($serverName) as $descriptor) {
-                $type = $descriptor->type;
-                if ($type === '') {
-                    continue;
-                }
-
-                $this->guardServability($type, $descriptor->operations, $problems);
-                $this->guardExactlyOneId($serverName, $type, $problems);
-                $this->guardPolymorphicDiscrimination($serverName, $type, $problems);
-                $this->guardEloquentRelationMethods($serverName, $type, $problems);
-                $this->guardSortableFilterableColumns($serverName, $type, $problems);
-                $this->guardDocumentMeta($serverName, $type, $problems);
-                $this->guardTypedMeta($serverName, $type, $problems);
-            }
-
-            $this->guardRelatedEndpointTargets($serverName, $problems);
-            $this->guardActionFilters($serverName, $problems);
+            $this->warmServer($serverName, $problems);
         }
 
         return $problems;
+    }
+
+    /**
+     * @param list<string> $problems
+     */
+    private function warmServer(string $serverName, array &$problems): void
+    {
+        foreach ($this->discovery->resourcesFor($serverName) as $descriptor) {
+            $type = $descriptor->type;
+            if ($type === '') {
+                continue;
+            }
+
+            $this->guardServability($type, $descriptor->operations, $problems);
+            $this->guardExactlyOneId($serverName, $type, $problems);
+            $this->guardPolymorphicDiscrimination($serverName, $type, $problems);
+            $this->guardEloquentRelationMethods($serverName, $type, $problems);
+            $this->guardSortableFilterableColumns($serverName, $type, $problems);
+            $this->guardActionLinks($serverName, $type, $problems);
+            $this->guardRelationOrder($serverName, $type, $problems);
+            $this->guardQueriedPaging($serverName, $type, $problems);
+            $this->guardRelationFilterDefaults($serverName, $type, $problems);
+            $this->guardForeignKeys($serverName, $type, $descriptor->exposes(Operation::Update), $problems);
+            $this->guardFilterPaths($serverName, $type, $problems);
+            $this->guardThroughPaths($serverName, $type, $problems);
+            $this->guardDocumentMeta($serverName, $type, $problems);
+            $this->guardTypedMeta($serverName, $type, $problems);
+            $this->guardCursorSorts($serverName, $type, $problems);
+            $this->guardPartitionKeys($serverName, $type, $problems);
+            $this->noteInMemoryLinkRows($serverName, $type);
+        }
+
+        // The standalone-serializer types run the
+        // same guards: servability bites (a fetch-opened standalone type needs a
+        // provider), while the resource-shaped guards no-op — a resource-less type has
+        // no field inventory, so resourceFor() is null and relationsFor() is empty.
+        foreach ($this->discovery->serializersFor($serverName) as $descriptor) {
+            $type = $descriptor->type;
+            if ($type === '') {
+                continue;
+            }
+
+            $this->guardServability($type, $descriptor->operations, $problems);
+            $this->guardExactlyOneId($serverName, $type, $problems);
+            $this->guardPolymorphicDiscrimination($serverName, $type, $problems);
+            $this->guardEloquentRelationMethods($serverName, $type, $problems);
+            $this->guardSortableFilterableColumns($serverName, $type, $problems);
+            $this->guardDocumentMeta($serverName, $type, $problems);
+            $this->guardTypedMeta($serverName, $type, $problems);
+        }
+
+        $this->guardRelatedEndpointTargets($serverName, $problems);
+        $this->guardActionFilters($serverName, $problems);
+        $this->guardRemoteRelations($serverName, $problems);
+    }
+
+    /**
+     * Reports every problem with `$serverName`'s relations to remote types
+     * ({@see RemoteRelationGuard}).
+     *
+     * @param list<string> $problems
+     */
+    private function guardRemoteRelations(string $serverName, array &$problems): void
+    {
+        \array_push($problems, ...RemoteRelationGuard::problems($this->servers->get($serverName), $serverName));
     }
 
     /**
@@ -878,6 +917,11 @@ final class ServableResourceWarmer
 
             // The related type's own provider reads it for the parent, so it is never read off the model.
             if (Polymorphism::isMonomorphic($relation) && $this->providers->scopedRelatedProvider($type, $relation->relatedTypes()[0]) !== null) {
+                continue;
+            }
+
+            // A relation declared with a foreign key is read through its related type's provider.
+            if (ForeignKey::nameOf($relation) !== null && Polymorphism::isMonomorphic($relation) && $this->providers->supportsType($relation->relatedTypes()[0])) {
                 continue;
             }
 

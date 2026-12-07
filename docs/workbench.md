@@ -17,10 +17,10 @@ Eighteen types, each chosen to witness a distinct capability:
 | `albums` | multi-server (default + admin); backed-enum `status`; JSON `Map`; `credits` with a nested fieldset; directional `CompareField`; relation-scoped filters; a `tracklist` that drops the tracks type's `explicit` default; default include; the three actions |
 | `tracks` | `ArrayList` with per-item rules; `Time`; computed `displayTitle`; a plain `belongsToMany`; a [pagination menu](pagination.md) on its collection (`MultiPaginator`: page by default, cursor or offset by `page[kind]` or a strategy-unique key) |
 | `playlists` | UUID id; lifecycle hooks; API-distinct policy; per-relation security; one-model-two-types; pivot (`orderedTracks`) |
-| `users` | admin-only server; `Email`/`Ip`/`ArrayHash`; write-only `password`; validation composition; `Rule::unique`; include whitelist |
-| `public-profiles` | one model, two types (a curated read-only `User` view) |
+| `users` | admin-only server; `Email`/`Ip`/`ArrayHash`; write-only `password`; validation composition; `Rule::unique`; include whitelist; `favorites` and `pinnedFavorite` read from the default server as a [remote type](federation.md) |
+| `public-profiles` | one model, two types (a curated read-only `User` view); a `viewProfile` gate that hides a profile; `favorites` read through their `user` foreign key |
 | `accounts` | a [singleton](resources.md#singleton-types) at `/me`: the signed-in user's own `User` row, `GET`/`PATCH /me` and `/me/playlists`, narrowed to that row by the `Account` model's global scope |
-| `favorites` | polymorphic to-one (`MorphTo`); `cannotBeIncluded()` |
+| `favorites` | polymorphic to-one (`MorphTo`); `cannotBeIncluded()`; a page-or-cursor menu partitionable by `user`; private favorites hidden by a global scope; a remote type on the admin server |
 | `libraries` | **polymorphic to-many** (`MorphToMany`) running on the reference provider — the over-parity headline |
 | `genres` | client-supplied natural-key id; declarative cache headers |
 | `devices` | ULID id; self-link opt-out; RFC 8594 deprecation |
@@ -39,6 +39,11 @@ is registered on both too: `artists`, `tracks`, `playlists`, `libraries`, `publi
 `users` stays admin-only, which is the point of the split; `playlists.owner` targets it
 linkage-only (`withoutRelatedEndpoint()`) so the default surface never promises a `users`
 endpoint it cannot serve. See [relationships](relationships.md#the-related-endpoints-target-must-be-registered-on-the-server).
+
+`favorites` lives on the default server, and the admin server renders it as a
+[remote type](federation.md) from the descriptor in `workbench/config/remote/admin/`, read
+from the default server with the caller's forwarded token. The owner is served in process by
+a second application instance, which the federation tests build as they build their own.
 
 ## Dual-provider wiring
 
