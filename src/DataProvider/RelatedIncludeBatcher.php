@@ -111,6 +111,11 @@ use Illuminate\Database\Eloquent\Relations\Relation as EloquentRelation;
  * when included, and the nested include walk continues from them, otherwise only the guarded
  * types', so a hidden target's linkage renders as none.
  *
+ * A level of remote resources ({@see RemoteSerializer}) walks the relations their descriptor
+ * lists instead: a target the owner's answer included comes from it, any other loads by id
+ * through its type's own provider under its scopes and `view` gate, and the walk goes on from
+ * the targets as from any other level ({@see preloadRemoteLevel()}).
+ *
  * The `on()` eager-load pass the bundle also runs (flattened to-one chains) is a
  * flattened-attribute concern with no declarations in this package yet, so it is a
  * documented seam here (inert without `on()`), not ported.

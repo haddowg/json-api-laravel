@@ -251,27 +251,6 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
         return $this->byStoredIds($parentType, [$parent], $relation, $criteria, $request)[0] ?? new CollectionResult([]);
     }
 
-    public function countRelated(
-        string $type,
-        array $parents,
-        RelationInterface $relation,
-        CollectionCriteria $criteria,
-        JsonApiRequestInterface $request,
-    ): array {
-        $relatedType = $relation->relatedTypes()[0] ?? null;
-        if ($relatedType === null) {
-            return [];
-        }
-
-        $serializer = $this->server($request)->serializerFor($type);
-        $counts = [];
-        foreach ($parents as $parent) {
-            $counts[$serializer->getId($parent)] = \count(\array_unique(self::storedIds($relation->readValue($parent, $request), $relatedType)));
-        }
-
-        return $counts;
-    }
-
     /**
      * Each parent's members of a relation whose parent holds the remote ids, by the parent's
      * position in `$parents`: read by id when the request reads its targets, its stored ids

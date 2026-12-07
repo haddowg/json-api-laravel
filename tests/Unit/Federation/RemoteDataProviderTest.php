@@ -147,6 +147,24 @@ final class RemoteDataProviderTest extends TestCase
     }
 
     #[Test]
+    public function aForeignKeyCountIsOneIdOnlyPartitionedRead(): void
+    {
+        $this->transport->answer = static fn(RemoteRequest $request): array => [
+            'data' => [['type' => 'campaigns', 'id' => 'c1']],
+            'meta' => ['partitions' => [
+                '1' => ['ids' => ['c1'], 'page' => ['currentPage' => 1, 'perPage' => 1, 'total' => 3, 'lastPage' => 3]],
+                '2' => ['ids' => [], 'page' => ['currentPage' => 1, 'perPage' => 1, 'total' => 0, 'lastPage' => 0]],
+            ]],
+        ];
+
+        $counts = $this->provider()->countByForeignKey('campaigns', $this->relation('campaigns'), new ForeignKey('lead', 'lead'), $this->parents(['1', '2']), $this->criteria(), $this->request());
+
+        self::assertSame(['1' => 3, '2' => 0], $counts);
+        self::assertCount(1, $this->transport->sent);
+        self::assertSame('/campaigns?filter%5Blead%5D=1%2C2&page%5Bpartition%5D=lead&page%5Bnumber%5D=1&page%5Bsize%5D=1&fields%5Bcampaigns%5D=&withCount=_self_', $this->transport->sent[0]->uri());
+    }
+
+    #[Test]
     public function aForeignKeyReadWithoutAWindowIsRefusedRatherThanTruncated(): void
     {
         $this->expectException(\LogicException::class);

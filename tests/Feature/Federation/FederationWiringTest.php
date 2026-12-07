@@ -6,12 +6,15 @@ namespace haddowg\JsonApiLaravel\Tests\Feature\Federation;
 
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\RemoteDataProvider;
+use haddowg\JsonApiLaravel\Federation\ApplicationRequestHandler;
 use haddowg\JsonApiLaravel\Federation\CaptureFederationContext;
 use haddowg\JsonApiLaravel\Federation\FederationConfig;
 use haddowg\JsonApiLaravel\Federation\RemoteTypeRegistry;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
+use Illuminate\Container\Container;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as Router;
+use Nyholm\Psr7\ServerRequest;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\Test;
@@ -103,6 +106,23 @@ final class FederationWiringTest extends Orchestra
         $this->expectExceptionMessage('jsonapi.federation.remote_types names the server "billing", which is not configured.');
 
         (new RemoteTypeRegistry(['billing' => [__FILE__]], ['default', 'admin']))->servers();
+    }
+
+    #[Test]
+    public function an_in_process_owner_is_never_the_application_handling_the_request(): void
+    {
+        $app = $this->app;
+        self::assertNotNull($app);
+        $handler = new ApplicationRequestHandler($app);
+
+        try {
+            $handler->handle(new ServerRequest('GET', '/favorites'));
+            self::fail('The application handling the request was refused.');
+        } catch (\LogicException $exception) {
+            self::assertStringContainsString('Serve an in-process owner from an application instance of its own.', $exception->getMessage());
+        }
+
+        self::assertSame($app, Container::getInstance(), 'the global container is put back');
     }
 
     private function providers(): DataProviderRegistry
