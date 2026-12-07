@@ -13,8 +13,8 @@ namespace haddowg\JsonApiLaravel\DataProvider;
  * that finishes without waiting returns its result at once. {@see settle()} then settles
  * every provider a paused step waits on, resumes the steps until they finish, and returns
  * their results in the order the steps started. After each step, every provider a step waits
- * on that implements {@see PollsDeferredInterface} is polled, so reads it started move along
- * while the other steps run.
+ * on that implements {@see ProgressesDeferredInterface} moves its reads along, so reads it
+ * started progress while the other steps run.
  *
  * @internal
  *
@@ -53,7 +53,7 @@ final class IncludeLevelRun
         $order = $this->started++;
         if (!$defers) {
             $result = $step();
-            $this->poll();
+            $this->progress();
 
             return $result;
         }
@@ -65,13 +65,13 @@ final class IncludeLevelRun
 
         $suspended = $fiber->start();
         if ($fiber->isTerminated()) {
-            $this->poll();
+            $this->progress();
 
             return self::result($fiber);
         }
 
         $this->waiting[$order] = ['fiber' => $fiber, 'waitsOn' => self::deferred($suspended)];
-        $this->poll();
+        $this->progress();
 
         return null;
     }
@@ -107,7 +107,7 @@ final class IncludeLevelRun
                     continue;
                 }
                 $this->waiting[$order] = ['fiber' => $entry['fiber'], 'waitsOn' => self::deferred($suspended)];
-                $this->poll();
+                $this->progress();
             }
         }
 
@@ -123,19 +123,19 @@ final class IncludeLevelRun
     }
 
     /**
-     * Polls every provider a waiting step waits on that can move its reads along.
+     * Moves along the reads of every provider a waiting step waits on that can.
      */
-    private function poll(): void
+    private function progress(): void
     {
         $providers = [];
         foreach ($this->waiting as $entry) {
             $provider = $entry['waitsOn']->provider();
-            if ($provider instanceof PollsDeferredInterface) {
+            if ($provider instanceof ProgressesDeferredInterface) {
                 $providers[\spl_object_id($provider)] = $provider;
             }
         }
         foreach ($providers as $provider) {
-            $provider->pollDeferred();
+            $provider->progressDeferred();
         }
     }
 

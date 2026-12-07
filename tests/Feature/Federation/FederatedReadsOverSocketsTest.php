@@ -31,6 +31,9 @@ final class FederatedReadsOverSocketsTest extends Orchestra
     /** @var list<resource> */
     private array $servers = [];
 
+    /** @var list<string> */
+    private array $logs = [];
+
     /** @var array<string, array{base_uri: string, timeout?: float}> */
     private array $owners = [];
 
@@ -76,6 +79,10 @@ final class FederatedReadsOverSocketsTest extends Orchestra
             \proc_close($server);
         }
         $this->servers = [];
+        foreach ($this->logs as $log) {
+            @\unlink($log);
+        }
+        $this->logs = [];
     }
 
     #[Test]
@@ -100,11 +107,51 @@ final class FederatedReadsOverSocketsTest extends Orchestra
     public function an_answer_that_arrives_while_a_local_relation_loads_is_not_timed_out(): void
     {
         // crm answers in 100 ms and has 300 ms to, but the agents take 600 ms to load.
-        $this->owners['crm'] = ['base_uri' => $this->serve(100), 'timeout' => 0.3];
+        $log = $this->log();
+        $this->owners['crm'] = ['base_uri' => $this->serve(100, $log), 'timeout' => 0.3];
         $this->refreshApplication();
         $this->slowAgents(600);
 
-        $this->time('/leads?include=campaign,agent', ['agents:a1', 'agents:a2', 'campaigns:c1', 'campaigns:c2']);
+        $elapsed = $this->time('/leads?include=campaign,agent', ['agents:a1', 'agents:a2', 'campaigns:c1', 'campaigns:c2']);
+
+        self::assertLessThan(600 + 150, $elapsed, \sprintf('took %d ms', $elapsed));
+        self::assertCount(1, self::lines($log), 'the read went out once');
+    }
+
+    #[Test]
+    public function an_owner_that_doesnt_answer_within_its_timeout_of_the_level_settling_is_cancelled(): void
+    {
+        // crm takes 1500 ms and has 300 ms once the level settles, after the agents' 300 ms.
+        $log = $this->log();
+        $this->owners['crm'] = ['base_uri' => $this->serve(1500, $log), 'timeout' => 0.3];
+        $this->refreshApplication();
+        $this->slowAgents(300);
+        $this->get('/leads/1', ['Accept' => 'application/vnd.api+json'])->assertOk();
+
+        $start = \hrtime(true);
+        $response = $this->get('/leads?include=campaign,agent', ['Accept' => 'application/vnd.api+json']);
+        $elapsed = (int) ((\hrtime(true) - $start) / 1_000_000);
+
+        self::assertSame(502, $response->getStatusCode(), (string) $response->getContent());
+        self::assertGreaterThanOrEqual(300 + 300 - 20, $elapsed, \sprintf('took %d ms', $elapsed));
+        self::assertLessThan(300 + 300 + 200, $elapsed, \sprintf('took %d ms', $elapsed));
+        self::assertCount(1, self::lines($log), 'the read went out once');
+    }
+
+    private function log(): string
+    {
+        $log = (string) \tempnam(\sys_get_temp_dir(), 'owner-log-');
+        $this->logs[] = $log;
+
+        return $log;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function lines(string $log): array
+    {
+        return \array_values(\array_filter(\explode("\n", (string) \file_get_contents($log))));
     }
 
     private function slowAgents(int $delayMs): void
@@ -143,10 +190,10 @@ final class FederatedReadsOverSocketsTest extends Orchestra
     }
 
     /**
-     * Starts an owner on a free local port that sleeps `$delayMs` before each answer, and
-     * returns its base URI once it accepts connections.
+     * Starts an owner on a free local port that sleeps `$delayMs` before each answer and logs
+     * each request to `$log`, and returns its base URI once it accepts connections.
      */
-    private function serve(int $delayMs): string
+    private function serve(int $delayMs, string $log = ''): string
     {
         $probe = \stream_socket_server('tcp://127.0.0.1:0');
         self::assertNotFalse($probe);
@@ -158,7 +205,7 @@ final class FederatedReadsOverSocketsTest extends Orchestra
             [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
             $pipes,
             null,
-            ['OWNER_DELAY_MS' => (string) $delayMs],
+            ['OWNER_DELAY_MS' => (string) $delayMs, 'OWNER_LOG' => $log],
         );
         self::assertIsResource($server);
         $this->servers[] = $server;

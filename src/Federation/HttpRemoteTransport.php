@@ -20,11 +20,14 @@ use Illuminate\Http\Client\Response;
  * name maps to a base URI and its own timeouts. The reads of one {@see send()} go out
  * together through `Http::pool()`, so they run concurrently.
  *
- * A read can also start before its answer is needed ({@see StartsRemoteReadsInterface}). It
- * goes out on a curl multi handle this transport keeps, which only moves when something
- * ticks it: {@see start()} and {@see poll()} tick it without waiting, and {@see finish()}
- * ticks it until every read it waits for has answered. Without the curl extension nothing
- * starts early and every read goes through {@see send()}.
+ * A read can also start before {@see send()} asks for it ({@see StartsRemoteReadsInterface}).
+ * It goes out on a curl multi handle this transport keeps, which only moves when something
+ * ticks it: {@see start()} and {@see progress()} tick it without waiting, and {@see send()}
+ * takes the started read for an equal request and ticks until it has answered. curl gives a
+ * started read no timeout, since it would count the local work between ticks. {@see send()}
+ * gives each started read its owner's `timeout` from when it starts waiting instead, and
+ * cancels one that hasn't answered by then. {@see reset()} cancels the started reads no
+ * {@see send()} took. Without the curl extension nothing starts early.
  *
  * A timeout or a failed connection answers status `0`; an owner's error status is answered
  * as it is, for {@see RemoteDocument::orFail()} to map.
@@ -32,11 +35,18 @@ use Illuminate\Http\Client\Response;
 final class HttpRemoteTransport implements StartsRemoteReadsInterface
 {
     /**
-     * How long {@see finish()} sleeps between ticks while a read is still out, in microseconds.
+     * The longest {@see send()} blocks in one tick waiting for a read, in seconds.
      */
-    private const int FINISH_TICK_INTERVAL = 1000;
+    private const float WAIT = 0.05;
 
     private ?CurlMultiHandler $handler = null;
+
+    /**
+     * The started reads no {@see send()} has taken yet, by request key.
+     *
+     * @var array<string, StartedHttpRead>
+     */
+    private array $started = [];
 
     /**
      * @param array<string, array{base_uri: string, timeout?: float|int|null, connect_timeout?: float|int|null}> $owners owner name => its base URI and timeouts in seconds
@@ -53,81 +63,139 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
             return [];
         }
 
-        $results = ($this->http)()->pool(function (Pool $pool) use ($requests): void {
-            foreach ($requests as $index => $request) {
-                $this->configure($pool->as((string) $index), $request)->get($this->url($request));
-            }
-        });
-
-        $documents = [];
+        $waiting = \microtime(true);
+        $taken = [];
+        $unstarted = [];
         foreach ($requests as $index => $request) {
-            $documents[] = self::document($request, $results[(string) $index] ?? null);
+            $read = $this->started[self::key($request)] ?? null;
+            if ($read !== null) {
+                $taken[$index] = $read;
+            } else {
+                $unstarted[$index] = $request;
+            }
+        }
+        foreach ($taken as $read) {
+            unset($this->started[self::key($read->request)]);
         }
 
-        return $documents;
+        $documents = [];
+        if ($unstarted !== []) {
+            $results = ($this->http)()->pool(function (Pool $pool) use ($unstarted): void {
+                foreach ($unstarted as $index => $request) {
+                    $this->configure($pool->as((string) $index), $request)->get($this->url($request));
+                }
+            });
+            foreach ($unstarted as $index => $request) {
+                $documents[$index] = self::document($request, $results[(string) $index] ?? null);
+            }
+        }
+        if ($taken !== []) {
+            $this->wait($taken, $waiting);
+            foreach ($taken as $index => $read) {
+                $documents[$index] = self::document($requests[$index], self::result($read->promise));
+            }
+        }
+        \ksort($documents);
+
+        return \array_values($documents);
     }
 
-    public function start(RemoteRequest $request): ?StartedHttpRead
+    public function start(array $requests): void
     {
         $handler = $this->handler();
         if ($handler === null) {
-            return null;
+            return;
         }
 
-        $read = new StartedHttpRead($request, $this->begin($request, $handler));
-        $handler->tick();
+        $started = false;
+        foreach ($requests as $request) {
+            $key = self::key($request);
+            if (isset($this->started[$key])) {
+                continue;
+            }
 
-        return $read;
+            $pending = $this->configure(($this->http)()->setHandler($handler)->async(), $request);
+            $timeout = $pending->getOptions()['timeout'] ?? null;
+            // curl would time the read from now, through the local work between ticks, so it
+            // gets no timeouts and send() keeps the owner's timeout from when it waits.
+            $promise = $pending->timeout(0)->connectTimeout(0)->get($this->url($request));
+            $this->started[$key] = new StartedHttpRead(
+                $request,
+                $promise instanceof LazyPromise ? $promise->buildPromise() : $promise,
+                \is_int($timeout) || \is_float($timeout) ? (float) $timeout : 0.0,
+            );
+            $started = true;
+        }
+
+        if ($started) {
+            $handler->tick();
+        }
     }
 
-    public function poll(): void
+    public function progress(): void
     {
-        $this->handler?->tick();
-    }
-
-    public function finish(array $started): array
-    {
-        $reads = [];
-        foreach ($started as $read) {
-            if (!$read instanceof StartedHttpRead) {
-                throw new \LogicException(\sprintf('%s::finish() takes the reads its start() returned, got %s.', self::class, \get_debug_type($read)));
-            }
-            $reads[] = $read;
+        if ($this->started !== []) {
+            $this->handler?->tick();
         }
-
-        $handler = $this->handler();
-        if ($handler !== null) {
-            self::tick($handler);
-
-            // curl checks a read's timeout before it reads what arrived, so a read that timed
-            // out before the server came to wait for it may have lost an answer that arrived
-            // between ticks. It goes out again with its owner's full timeouts.
-            foreach ($reads as $read) {
-                if (!self::isPending($read->promise) && self::timedOut(self::result($read->promise))) {
-                    $read->promise = $this->begin($read->request, $handler);
-                }
-            }
-
-            while (self::anyPending($reads)) {
-                self::tick($handler);
-                if (self::anyPending($reads)) {
-                    \usleep(self::FINISH_TICK_INTERVAL);
-                }
-            }
-        }
-
-        return \array_map(static fn(StartedHttpRead $read): RemoteDocument => self::document($read->request, self::result($read->promise)), $reads);
     }
 
     /**
-     * Sends `$request` on `$handler` and returns the promise of its answer.
+     * Cancels every started read no {@see send()} took.
      */
-    private function begin(RemoteRequest $request, CurlMultiHandler $handler): PromiseInterface
+    public function reset(): void
     {
-        $pending = ($this->http)()->setHandler($handler)->async();
-        $promise = $this->configure($pending, $request)->get($this->url($request));
+        foreach ($this->started as $read) {
+            $read->promise->cancel();
+        }
+        $this->started = [];
+    }
 
-        return $promise instanceof LazyPromise ? $promise->buildPromise() : $promise;
+    public function __destruct()
+    {
+        $this->reset();
+    }
+
+    /**
+     * Ticks the handle until each of `$reads` has answered or run out of its owner's timeout
+     * from `$waiting`, and cancels the ones that ran out.
+     *
+     * @param array<int, StartedHttpRead> $reads
+     */
+    private function wait(array $reads, float $waiting): void
+    {
+        $handler = $this->handler();
+        while ($handler !== null) {
+            self::tick($handler);
+
+            $now = \microtime(true);
+            $wait = null;
+            foreach ($reads as $read) {
+                if (!self::isPending($read->promise)) {
+                    continue;
+                }
+                $left = $read->timeout > 0 ? $waiting + $read->timeout - $now : self::WAIT;
+                if ($left <= 0) {
+                    // An owner that hasn't answered within its timeout didn't answer.
+                    $read->promise->cancel();
+
+                    continue;
+                }
+                $wait = \min($wait ?? self::WAIT, $left);
+            }
+            if ($wait === null) {
+                return;
+            }
+
+            self::block($handler, $wait);
+        }
+    }
+
+    /**
+     * What tells two requests apart: the same owner, URI and headers are the same request.
+     */
+    private static function key(RemoteRequest $request): string
+    {
+        return $request->owner . "\0" . $request->uri() . "\0" . \serialize($request->headers);
     }
 
     /**
@@ -158,7 +226,7 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
 
     /**
      * The curl multi handle reads start on, or `null` without the curl extension. It never
-     * blocks in a tick, so a poll between steps costs no wait.
+     * blocks in a tick, so moving reads along between steps costs no wait.
      */
     private function handler(): ?CurlMultiHandler
     {
@@ -169,25 +237,27 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
         return $this->handler;
     }
 
+    /**
+     * Ticks `$handler`, blocking up to `$seconds` in curl's select until a read has something
+     * to read. Guzzle takes the select timeout only in its constructor, and progress() needs it
+     * at zero, so it is raised for this tick alone.
+     */
+    private static function block(CurlMultiHandler $handler, float $seconds): void
+    {
+        $select = new \ReflectionProperty(CurlMultiHandler::class, 'selectTimeout');
+        $select->setValue($handler, $seconds);
+        try {
+            self::tick($handler);
+        } finally {
+            $select->setValue($handler, 0.0);
+        }
+    }
+
     private static function tick(CurlMultiHandler $handler): void
     {
         $handler->tick();
         // The Http client's own callbacks on a finished transfer run from the promise queue.
         Utils::queue()->run();
-    }
-
-    /**
-     * @param list<StartedHttpRead> $reads
-     */
-    private static function anyPending(array $reads): bool
-    {
-        foreach ($reads as $read) {
-            if (self::isPending($read->promise)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static function isPending(PromiseInterface $promise): bool
@@ -206,15 +276,6 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
         } catch (\Throwable $failure) {
             return $failure;
         }
-    }
-
-    /**
-     * Whether `$result` is curl's timeout (`CURLE_OPERATION_TIMEDOUT`), which both Guzzle and
-     * the Http client report in the message.
-     */
-    private static function timedOut(mixed $result): bool
-    {
-        return $result instanceof \Throwable && \str_contains($result->getMessage(), 'cURL error 28:');
     }
 
     private static function document(RemoteRequest $request, mixed $result): RemoteDocument

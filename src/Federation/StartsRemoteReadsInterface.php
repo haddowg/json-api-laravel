@@ -4,37 +4,30 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Federation;
 
-use haddowg\JsonApi\Remote\RemoteDocument;
 use haddowg\JsonApi\Remote\RemoteRequest;
 use haddowg\JsonApi\Remote\RemoteTransportInterface;
 
 /**
- * A transport that can start a read before its answer is needed. In an include level the
- * remote provider starts each read as it queues it, polls the transport between the level's
- * steps, and finishes the reads when the level settles, so an owner works on a read while the
- * level's local relations load. A transport without it gets the level's reads in one
- * {@see send()} when the level settles.
+ * A transport that can start a read before {@see send()} asks for its answer, so the read is
+ * in flight while the caller does other work. The remote provider starts each read as it
+ * queues it, and moves the started reads along between the steps of an include level.
+ *
+ * A transport that doesn't implement it sends each read when {@see send()} is called.
  */
 interface StartsRemoteReadsInterface extends RemoteTransportInterface
 {
     /**
-     * Starts `$request` and returns a handle for {@see finish()}, or `null` when this transport
-     * sends it only through {@see send()}.
+     * Starts each read and returns without waiting for its answer. A later {@see send()} of
+     * an equal read, with the same owner, URI and headers, takes the started one instead of
+     * sending it again, and a read already started isn't started twice.
+     *
+     * @param list<RemoteRequest> $requests
      */
-    public function start(RemoteRequest $request): ?object;
+    public function start(array $requests): void;
 
     /**
-     * Moves the started reads along without waiting for any of them.
+     * Moves the started reads along without waiting for them: connecting, sending, and
+     * taking in what has arrived.
      */
-    public function poll(): void;
-
-    /**
-     * Waits for the reads `$started` names and answers them in the same order, as
-     * {@see send()} would.
-     *
-     * @param list<object> $started handles {@see start()} returned
-     *
-     * @return list<RemoteDocument>
-     */
-    public function finish(array $started): array;
+    public function progress(): void;
 }

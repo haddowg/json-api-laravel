@@ -103,59 +103,77 @@ final class HttpRemoteTransportTest extends TestCase
     }
 
     #[Test]
-    public function a_started_read_is_sent_like_a_pooled_one_and_answered_when_it_finishes(): void
+    public function a_send_takes_the_started_read_of_an_equal_request(): void
     {
         $this->fake(static fn(Request $request): mixed => Http::response(['data' => [['type' => 'contacts', 'id' => \basename((string) \parse_url($request->url(), \PHP_URL_PATH))]]]));
         $transport = $this->transport();
 
-        $a = $transport->start(new RemoteRequest('crm', '/a', headers: ['Authorization' => 'Bearer caller']));
-        $c = $transport->start(new RemoteRequest('erp', '/c'));
-        self::assertNotNull($a);
-        self::assertNotNull($c);
-        self::assertCount(2, $this->sent, 'each read is sent as it starts');
-        $transport->poll();
+        $transport->start([new RemoteRequest('crm', '/a', headers: ['Authorization' => 'Bearer caller']), new RemoteRequest('erp', '/c')]);
+        $transport->start([new RemoteRequest('crm', '/a', headers: ['Authorization' => 'Bearer caller'])]);
+        self::assertCount(2, $this->sent, 'each read is sent as it starts, once');
+        $transport->progress();
 
-        $documents = $transport->finish([$c, $a]);
+        $documents = $transport->send([new RemoteRequest('erp', '/c'), new RemoteRequest('crm', '/b'), new RemoteRequest('crm', '/a', headers: ['Authorization' => 'Bearer caller'])]);
 
-        self::assertSame(['c', 'a'], \array_map(static fn($document): string => $document->resources()[0]->id(), $documents));
-        self::assertCount(2, $this->sent);
+        self::assertSame(['c', 'b', 'a'], \array_map(static fn($document): string => $document->resources()[0]->id(), $documents));
+        self::assertCount(3, $this->sent, 'only the read nothing started is sent');
         self::assertSame('https://crm.internal/api/a', $this->sent[0]['request']->url());
         self::assertSame(['Bearer caller'], $this->sent[0]['request']->header('Authorization'));
         self::assertSame(['application/vnd.api+json'], $this->sent[0]['request']->header('Accept'));
-        self::assertSame(2.5, $this->sent[0]['options']['timeout'] ?? null);
-        self::assertSame(1.5, $this->sent[0]['options']['connect_timeout'] ?? null);
+        self::assertSame(0, $this->sent[0]['options']['timeout'] ?? null, 'the transport keeps the timeout itself');
+        self::assertSame(0, $this->sent[0]['options']['connect_timeout'] ?? null);
+        self::assertSame(2.5, $this->sent[2]['options']['timeout'] ?? null, 'a read sent at once keeps the owner\'s timeouts');
+
+        $transport->send([new RemoteRequest('erp', '/c')]);
+        self::assertCount(4, $this->sent, 'a send takes a started read once');
     }
 
     #[Test]
-    public function a_started_read_that_timed_out_before_it_was_waited_for_goes_out_again(): void
+    public function a_started_read_not_answered_within_its_timeout_of_the_send_is_cancelled(): void
     {
-        $answers = [
-            Http::failedConnection('cURL error 28: Operation timed out after 2500 milliseconds with 0 bytes received'),
-            Http::response(['data' => [['type' => 'contacts', 'id' => 'c1']]]),
-        ];
-        $this->fake(static function () use (&$answers): mixed {
-            return \array_shift($answers);
+        // A local socket nobody accepts on: the connection completes and the read is never answered.
+        $owner = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertNotFalse($owner);
+        $transport = new HttpRemoteTransport(['crm' => ['base_uri' => 'http://' . \stream_socket_get_name($owner, false), 'timeout' => 0.2]], static function (): Factory {
+            $http = Http::getFacadeRoot();
+            \assert($http instanceof Factory);
+
+            return $http;
         });
+
+        $transport->start([new RemoteRequest('crm', '/contacts')]);
+        \usleep(300_000);
+        $start = \microtime(true);
+        [$document] = $transport->send([new RemoteRequest('crm', '/contacts')]);
+        $elapsed = \microtime(true) - $start;
+        \fclose($owner);
+
+        self::assertSame(0, $document->status);
+        self::assertGreaterThanOrEqual(0.19, $elapsed, 'the timeout runs from when the send waits');
+        self::assertLessThan(1.0, $elapsed);
+    }
+
+    #[Test]
+    public function a_reset_drops_the_started_reads_no_send_took(): void
+    {
+        $this->fake(static fn(): mixed => Http::response(['data' => []]));
         $transport = $this->transport();
 
-        $started = $transport->start(new RemoteRequest('crm', '/contacts'));
-        self::assertNotNull($started);
-        [$document] = $transport->finish([$started]);
+        $transport->start([new RemoteRequest('crm', '/contacts')]);
+        $transport->reset();
+        $transport->send([new RemoteRequest('crm', '/contacts')]);
 
-        self::assertCount(2, $this->sent);
-        self::assertSame(200, $document->status);
-        self::assertSame('c1', $document->resources()[0]->id());
+        self::assertCount(2, $this->sent, 'the send no longer finds the started read');
     }
 
     #[Test]
-    public function a_started_read_whose_connection_failed_is_not_sent_again(): void
+    public function a_started_read_whose_connection_failed_answers_no_document(): void
     {
         $this->fake(static fn(): mixed => Http::failedConnection());
         $transport = $this->transport();
 
-        $started = $transport->start(new RemoteRequest('crm', '/contacts'));
-        self::assertNotNull($started);
-        [$document] = $transport->finish([$started]);
+        $transport->start([new RemoteRequest('crm', '/contacts')]);
+        [$document] = $transport->send([new RemoteRequest('crm', '/contacts')]);
 
         self::assertCount(1, $this->sent);
         self::assertSame(0, $document->status);

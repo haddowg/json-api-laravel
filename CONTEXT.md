@@ -172,7 +172,7 @@ An owner served by another application instance of the same app through
 **Deferred read**:
 A read a `DefersBatchesInterface` provider queues and answers through a `Deferred`. In a step of an
 include level it waits until the level settles, so the level's deferred reads run together. A
-`PollsDeferredInterface` provider may start it as it is queued and move it along between the
+`ProgressesDeferredInterface` provider may start it as it is queued and move it along between the
 level's steps.
 
 ### OpenAPI serving

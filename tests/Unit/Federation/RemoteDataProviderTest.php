@@ -471,7 +471,7 @@ final class RemoteDataProviderTest extends TestCase
     }
 
     #[Test]
-    public function aReadInAnIncludeStepStartsWhenItIsQueuedAndIsFinishedWhenTheLevelSettles(): void
+    public function aReadInAnIncludeStepStartsWhenItIsQueuedAndIsSentWhenTheLevelSettles(): void
     {
         $transport = new StartingTransport(static fn(RemoteRequest $request): array => ['data' => [self::campaign('c1')]]);
         $provider = $this->provider(transport: $transport);
@@ -479,40 +479,24 @@ final class RemoteDataProviderTest extends TestCase
         $run = new IncludeLevelRun();
 
         self::assertNull($run->start(static fn(): array => self::ids($provider->fetchMany('campaigns', ['c1'])), true));
-        self::assertSame(['start /campaigns?filter[id]=c1', 'poll'], $transport->events, 'the read starts as it is queued');
+        self::assertSame(['start /campaigns?filter[id]=c1', 'progress'], $transport->events, 'the read starts as it is queued');
 
         self::assertNull($run->start(static fn(): array => self::ids($provider->fetchMany('campaigns', ['c1'])), true));
         self::assertSame(['local'], $run->start(static fn(): array => ['local'], false));
-        self::assertSame(['start /campaigns?filter[id]=c1', 'poll', 'poll', 'poll'], $transport->events, 'the same request is not started again, and each step polls');
+        self::assertSame(['start /campaigns?filter[id]=c1', 'progress', 'start /campaigns?filter[id]=c1', 'progress', 'progress'], $transport->events, 'each step moves the reads along');
 
         self::assertSame(['c1', 'c1'], $run->settle());
-        self::assertSame(['start /campaigns?filter[id]=c1', 'poll', 'poll', 'poll', 'finish /campaigns?filter[id]=c1'], $transport->events);
-        self::assertSame([], $transport->sent);
+        self::assertSame('send /campaigns?filter[id]=c1', $transport->events[\array_key_last($transport->events)], 'the level settles with one send of the request');
+        self::assertCount(1, $transport->sent);
     }
 
     #[Test]
-    public function aReadTheTransportCannotStartIsSentWhenTheLevelSettles(): void
-    {
-        $transport = new StartingTransport(static fn(RemoteRequest $request): array => ['data' => [self::campaign('c1')]], starts: false);
-        $provider = $this->provider(transport: $transport);
-        /** @var IncludeLevelRun<string> $run */
-        $run = new IncludeLevelRun();
-
-        $run->start(static fn(): array => self::ids($provider->fetchMany('campaigns', ['c1'])), true);
-
-        self::assertSame(['c1'], $run->settle());
-        self::assertSame([], $transport->events);
-        self::assertSame(['/campaigns?filter[id]=c1'], \array_map(static fn(RemoteRequest $request): string => \urldecode($request->uri()), $transport->sent));
-    }
-
-    #[Test]
-    public function aReadOutsideAnIncludeLevelIsSentAtOnce(): void
+    public function aReadOutsideAnIncludeLevelIsSentWithoutStarting(): void
     {
         $transport = new StartingTransport(static fn(RemoteRequest $request): array => ['data' => [self::campaign('c1')]]);
 
         self::assertSame(['c1'], self::ids($this->provider(transport: $transport)->fetchMany('campaigns', ['c1'])));
-        self::assertSame([], $transport->events);
-        self::assertCount(1, $transport->sent);
+        self::assertSame(['send /campaigns?filter[id]=c1'], $transport->events);
     }
 
     /**
@@ -661,8 +645,7 @@ final class RecordingTransport implements RemoteTransportInterface
 }
 
 /**
- * Starts every read it can when it is queued, answers it when it is finished, and records
- * each start, poll and finish. A read it doesn't start is sent.
+ * Records each start, progress and send, and answers each read when it is sent.
  */
 final class StartingTransport implements StartsRemoteReadsInterface
 {
@@ -675,12 +658,13 @@ final class StartingTransport implements StartsRemoteReadsInterface
     /**
      * @param \Closure(RemoteRequest): ?array<string, mixed> $answer
      */
-    public function __construct(private readonly \Closure $answer, private readonly bool $starts = true) {}
+    public function __construct(private readonly \Closure $answer) {}
 
     public function send(array $requests): array
     {
         $documents = [];
         foreach ($requests as $request) {
+            $this->events[] = 'send ' . \urldecode($request->uri());
             $this->sent[] = $request;
             $documents[] = new RemoteDocument($request, 200, ($this->answer)($request));
         }
@@ -688,31 +672,16 @@ final class StartingTransport implements StartsRemoteReadsInterface
         return $documents;
     }
 
-    public function start(RemoteRequest $request): ?object
+    public function start(array $requests): void
     {
-        if (!$this->starts) {
-            return null;
+        foreach ($requests as $request) {
+            $this->events[] = 'start ' . \urldecode($request->uri());
         }
-        $this->events[] = 'start ' . \urldecode($request->uri());
-
-        return $request;
     }
 
-    public function poll(): void
+    public function progress(): void
     {
-        $this->events[] = 'poll';
-    }
-
-    public function finish(array $started): array
-    {
-        $documents = [];
-        foreach ($started as $request) {
-            \assert($request instanceof RemoteRequest);
-            $this->events[] = 'finish ' . \urldecode($request->uri());
-            $documents[] = new RemoteDocument($request, 200, ($this->answer)($request));
-        }
-
-        return $documents;
+        $this->events[] = 'progress';
     }
 }
 

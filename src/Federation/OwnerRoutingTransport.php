@@ -16,19 +16,9 @@ use haddowg\JsonApi\Remote\RemoteTransportInterface;
 final class OwnerRoutingTransport implements StartsRemoteReadsInterface
 {
     /**
-     * The transport that started each read {@see start()} returned.
-     *
-     * @var \WeakMap<object, StartsRemoteReadsInterface>
-     */
-    private \WeakMap $startedBy;
-
-    /**
      * @param array<string, RemoteTransportInterface> $transports owner name => the transport reaching it
      */
-    public function __construct(private readonly array $transports)
-    {
-        $this->startedBy = new \WeakMap();
-    }
+    public function __construct(private readonly array $transports) {}
 
     public function send(array $requests): array
     {
@@ -52,55 +42,53 @@ final class OwnerRoutingTransport implements StartsRemoteReadsInterface
         return \array_values($documents);
     }
 
-    public function start(RemoteRequest $request): ?object
-    {
-        $transport = $this->transportFor($request);
-        if (!$transport instanceof StartsRemoteReadsInterface) {
-            return null;
-        }
-
-        $started = $transport->start($request);
-        if ($started !== null) {
-            $this->startedBy[$started] = $transport;
-        }
-
-        return $started;
-    }
-
-    public function poll(): void
-    {
-        $polled = [];
-        foreach ($this->transports as $transport) {
-            if ($transport instanceof StartsRemoteReadsInterface && !isset($polled[\spl_object_id($transport)])) {
-                $polled[\spl_object_id($transport)] = true;
-                $transport->poll();
-            }
-        }
-    }
-
-    public function finish(array $started): array
+    public function start(array $requests): void
     {
         $groups = [];
-        foreach ($started as $index => $read) {
-            $transport = $this->startedBy[$read] ?? throw new \LogicException(\sprintf('%s::finish() takes the reads its start() returned.', self::class));
-            $key = \spl_object_id($transport);
-            $groups[$key]['transport'] = $transport;
-            $groups[$key]['reads'][$index] = $read;
+        foreach ($requests as $request) {
+            $transport = $this->transportFor($request);
+            if ($transport instanceof StartsRemoteReadsInterface) {
+                $groups[\spl_object_id($transport)]['transport'] = $transport;
+                $groups[\spl_object_id($transport)]['requests'][] = $request;
+            }
         }
-
-        $documents = [];
         foreach ($groups as $group) {
-            $indices = \array_keys($group['reads']);
-            foreach ($group['transport']->finish(\array_values($group['reads'])) as $position => $document) {
-                $documents[$indices[$position]] = $document;
-            }
-            foreach ($group['reads'] as $read) {
-                unset($this->startedBy[$read]);
+            $group['transport']->start($group['requests']);
+        }
+    }
+
+    public function progress(): void
+    {
+        foreach ($this->distinct() as $transport) {
+            if ($transport instanceof StartsRemoteReadsInterface) {
+                $transport->progress();
             }
         }
-        \ksort($documents);
+    }
 
-        return \array_values($documents);
+    /**
+     * Cancels the started reads of every HTTP transport that no {@see send()} took.
+     */
+    public function reset(): void
+    {
+        foreach ($this->distinct() as $transport) {
+            if ($transport instanceof HttpRemoteTransport) {
+                $transport->reset();
+            }
+        }
+    }
+
+    /**
+     * @return array<int, RemoteTransportInterface>
+     */
+    private function distinct(): array
+    {
+        $distinct = [];
+        foreach ($this->transports as $transport) {
+            $distinct[\spl_object_id($transport)] = $transport;
+        }
+
+        return $distinct;
     }
 
     private function transportFor(RemoteRequest $request): RemoteTransportInterface

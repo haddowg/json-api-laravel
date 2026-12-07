@@ -29,6 +29,8 @@ use haddowg\JsonApi\Resource\Field\ForeignKey;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Federation\FederationContextHolder;
+use haddowg\JsonApiLaravel\Federation\HttpRemoteTransport;
+use haddowg\JsonApiLaravel\Federation\OwnerRoutingTransport;
 use haddowg\JsonApiLaravel\Federation\RemoteTypeRegistry;
 use haddowg\JsonApiLaravel\Federation\StartsRemoteReadsInterface;
 use haddowg\JsonApiLaravel\Operation\TargetResolver;
@@ -68,9 +70,9 @@ use Psr\Log\LoggerInterface;
  * Outside an include level that is at once. In a step of an include level it is once every
  * step has started, so the level's reads to every owner go to the transport in one call. A
  * transport that can start a read early ({@see StartsRemoteReadsInterface}), such as the HTTP
- * one, gets each read of a step as it is queued instead, is polled between the level's steps,
- * and is asked for the answers when the level settles, so the owners work while the level's
- * local relations load.
+ * one, also gets each read of a step as it is queued and is moved along between the level's
+ * steps, so the owners work while the level's local relations load, and the settle takes the
+ * started reads.
  *
  * One provider registry serves every server, so it claims a type only when the request's
  * server registers that type as remote. Outside a request it claims a type that is remote
@@ -78,7 +80,7 @@ use Psr\Log\LoggerInterface;
  *
  * @extends AbstractDataProvider<RemoteResourceObject>
  */
-final class RemoteDataProvider extends AbstractDataProvider implements FetchesManyInterface, AdmitsIdsInterface, ReadsByForeignKeyInterface, PollsDeferredInterface
+final class RemoteDataProvider extends AbstractDataProvider implements FetchesManyInterface, AdmitsIdsInterface, ReadsByForeignKeyInterface, ProgressesDeferredInterface
 {
     public const int DEFAULT_MAX_URL_LENGTH = 6144;
 
@@ -114,11 +116,9 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
     private array $queued = [];
 
     /**
-     * The queued reads the transport has started, by {@see requestKey()}.
-     *
-     * @var array<string, object>
+     * Whether a read was started since the last settle, so there is something to progress.
      */
-    private array $started = [];
+    private bool $started = false;
 
     /**
      * @param \Closure(): RemoteTransportInterface $transport     the transport to the owners, built on first use
@@ -148,21 +148,25 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
         $this->known = [];
         $this->admitted = [];
         $this->queued = [];
-        $this->started = [];
+        $this->started = false;
+        // Reads a level started and no settle took, such as after a failed request, are
+        // cancelled so a long-lived worker doesn't carry them into the next request.
+        if ($this->resolvedTransport instanceof OwnerRoutingTransport || $this->resolvedTransport instanceof HttpRemoteTransport) {
+            $this->resolvedTransport->reset();
+        }
     }
 
     /**
      * Sends every queued read to the transport in one call, so reads to different owners
-     * and for different relations are in flight together. A read the transport started when
-     * it was queued is finished instead of sent. A request two reads queued goes out once,
-     * and each read gets its own copy of the answer.
+     * and for different relations are in flight together. A transport that started a read
+     * when it was queued answers it from that start. A request two reads queued goes out
+     * once, and each read gets its own copy of the answer.
      */
     public function settleDeferred(): void
     {
         $queued = $this->queued;
-        $started = $this->started;
         $this->queued = [];
-        $this->started = [];
+        $this->started = false;
 
         $requests = [];
         $slots = [];
@@ -174,17 +178,7 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
             }
         }
 
-        $documents = [];
-        $unstarted = \array_diff_key($requests, $started);
-        if ($unstarted !== []) {
-            $documents = \array_combine(\array_keys($unstarted), $this->transport()->send(\array_values($unstarted)));
-        }
-        $starting = \array_intersect_key($started, $requests);
-        $transport = $this->transport();
-        if ($starting !== [] && $transport instanceof StartsRemoteReadsInterface) {
-            $documents += \array_combine(\array_keys($starting), $transport->finish(\array_values($starting)));
-        }
-
+        $documents = $requests === [] ? [] : \array_combine(\array_keys($requests), $this->transport()->send(\array_values($requests)));
         foreach ($queued as $read => $entry) {
             $answers = [];
             foreach ($entry['requests'] as $index => $request) {
@@ -195,14 +189,14 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
         }
     }
 
-    public function pollDeferred(): void
+    public function progressDeferred(): void
     {
-        if ($this->started === []) {
+        if (!$this->started) {
             return;
         }
         $transport = $this->transport();
         if ($transport instanceof StartsRemoteReadsInterface) {
-            $transport->poll();
+            $transport->progress();
         }
     }
 
@@ -1119,25 +1113,19 @@ final class RemoteDataProvider extends AbstractDataProvider implements FetchesMa
         $this->queued[] = ['requests' => $requests, 'deferred' => $deferred];
 
         // In a step of an include level the read can start now and be answered when the
-        // level settles. A request already started this level isn't started again.
+        // level settles.
         $transport = $this->transport();
         if ($transport instanceof StartsRemoteReadsInterface && IncludeLevelRun::isStep(\Fiber::getCurrent())) {
-            foreach ($requests as $request) {
-                $key = self::requestKey($request);
-                if (!isset($this->started[$key])) {
-                    $started = $transport->start($request);
-                    if ($started !== null) {
-                        $this->started[$key] = $started;
-                    }
-                }
-            }
+            $transport->start($requests);
+            $this->started = true;
         }
 
         return $deferred->wait();
     }
 
     /**
-     * What tells two requests apart: the same key is the same request, sent once.
+     * What tells two requests apart: the same owner, URI and headers are the same request,
+     * sent once.
      */
     private static function requestKey(RemoteRequest $request): string
     {

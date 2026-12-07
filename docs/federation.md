@@ -207,25 +207,31 @@ invoices in the next. A read outside an include walk, such as a related endpoint
 goes out at once.
 
 Over HTTP a level's reads don't wait for the level's local relations either. The HTTP
-transport sends each read as the walk queues it, on a curl multi handle, and the walk ticks
-that handle after each step of the level. curl moves a transfer only when it is ticked, one
-round trip of the connection or TLS handshake at a time. Over loopback a read is with its
-owner before the next local step starts. Over a network each handshake round trip waits for
-the next tick, so a read reaches its owner a step or more later. When the level settles the
-walk waits for the answers. A request then takes about
-the longer of the level's local work and its slowest owner, rather than the two added up. In
-the package's socket tests, with a local `agent` that takes 400 ms to load and a `crm` owner
-that takes 400 ms to answer, `?include=campaign,agent` takes about 410 ms. Sent only when the
-level settled, the same read took about 810 ms.
+transport starts each read as the walk queues it, on a curl multi handle, and the walk ticks
+that handle after each step of the level. When the level settles, its one call to the
+transport takes the started reads instead of sending them again and waits for their answers.
+curl moves a transfer only when it is ticked, one round trip of the connection or TLS
+handshake at a time. Over loopback a read is with its owner before the next local step starts.
+Over a network each handshake round trip waits for the next tick, so a read reaches its owner a
+step or more later. A request then takes about the longer of the level's local work and its
+slowest owner, rather than the two added up. In the package's socket tests, with a local
+`agent` that takes 400 ms to load and a `crm` owner that takes 400 ms to answer,
+`?include=campaign,agent` takes about 440 ms. Sent only when the level settled, the same read
+took about 860 ms.
 
-A tick reads only what has already arrived, so a step that runs longer than an owner's
-`timeout` can let curl time out a read whose answer is already waiting. curl checks the
-timeout before it reads. A read that timed out before the level came to wait for it is
-sent again with the owner's full timeouts, so it fails only if the owner doesn't answer that
-second time. The request never waits on a read longer than the owner's `timeout` once the
-level settles. An in-process owner, a PHP without the curl extension, or a `transport` you
-configure that doesn't implement `StartsRemoteReadsInterface` gets the level's reads in one
-call when the level settles.
+A started read's `timeout` counts from when the level settles and starts waiting for it, not
+from when it started. curl only checks a timeout when it is ticked, and checks it before it
+reads what has arrived, so the transport gives a started read no curl timeouts and keeps the
+deadline itself. An answer that arrived during a long local step is read when the level
+settles. A read that hasn't answered `timeout` seconds after that is cancelled and counts as
+an owner that didn't answer, the same as a timeout. No read is sent twice. `connect_timeout`
+isn't applied separately to a started read: a connection still being made when the level
+settles counts toward `timeout`. A read the walk started that no settle took, as when a request
+fails partway, is cancelled when the request ends.
+
+An in-process owner, a PHP without the curl extension, or a `transport` you configure that
+doesn't implement `StartsRemoteReadsInterface` gets the level's reads in one call when the
+level settles.
 
 ### Linkage and `admitsLinkage()`
 
