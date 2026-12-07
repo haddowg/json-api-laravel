@@ -296,6 +296,41 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Federation
+    |--------------------------------------------------------------------------
+    |
+    | Remote types: types another server owns, rendered and included here and
+    | read from their owner with the caller's own credentials. See the
+    | federation docs page.
+    |
+    | `remote_types` lists, per server name, the descriptor files written by
+    | `vendor/bin/json-api remote:import`, or directories whose *.json files
+    | are descriptors.
+    |
+    | `owners` says, per owner name (a descriptor's `owner`), how its reads are
+    | sent: over HTTP to `base_uri` with Laravel's Http client, or in process
+    | to `handler`, the class of a PSR-15 request handler the container
+    | builds. `timeout` and `connect_timeout` are seconds, and null leaves the
+    | Http client's own.
+    |
+    | `transport` names a RemoteTransportInterface class the container builds
+    | to send every read instead of the one built from `owners`.
+    |
+    | `max_url_length` is the longest URL one read sends, the owner's base URI
+    | included; longer id lists are split across reads. `max_partitions` is
+    | the most parents one partitioned read asks the owner for.
+    |
+    */
+    'federation' => [
+        'remote_types' => [],
+        'owners' => [],
+        'transport' => null,
+        'max_url_length' => 6144,
+        'max_partitions' => 50,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | OpenAPI
     |--------------------------------------------------------------------------
     |

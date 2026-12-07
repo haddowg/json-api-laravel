@@ -371,6 +371,26 @@ The cache store each server's resolved [OAuth scope table](scopes.md#where-the-s
 is kept in when there is no discovery snapshot; null is the default store. Scope enforcement
 itself is turned on by binding services in your container, not here.
 
+## `federation`
+
+```php
+'federation' => [
+    'remote_types' => [],
+    'owners' => [],
+    'transport' => null,
+    'max_url_length' => 6144,
+    'max_partitions' => 50,
+],
+```
+
+The [remote types](federation.md) each server registers (`remote_types`, per server name, a
+list of descriptor files or directories), how their owners are reached (`owners`, per owner
+name, a `base_uri` read with the `Http` client or a `handler` class served in process, with
+optional `timeout` and `connect_timeout` in seconds), an optional `transport` class that
+replaces the one built from `owners`, the longest URL one read sends (`max_url_length`) and the
+most parents one partitioned read asks for (`max_partitions`). Empty `remote_types` turns
+federation off. See [federation](federation.md#configuration).
+
 ## `openapi`
 
 The OpenAPI 3.1 generation + exposure block. Highlights:

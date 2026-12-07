@@ -43,7 +43,10 @@ warmers plus a deploy-time safety check:
    ([custom sorts on a cursor page](eloquent.md#custom-sorts-on-a-cursor-page)), and every declared
    meta must read: a member declared twice, two `AdditionalProperties` entries, a `getMeta()`
    override beside `resourceMeta()` or request meta on a raw-body action is reported
-   ([typed request meta](openapi.md#typed-request-and-resource-object-meta)). **A problem fails the
+   ([typed request meta](openapi.md#typed-request-and-resource-object-meta)). A relation to a
+   [remote type](federation.md) must be read-only, its foreign key must name one of the owner's
+   list filters, a to-many read through a foreign key into one needs a paginator, and one paged
+   by cursor needs an owner that offers cursor pages. **A problem fails the
    command** (a non-zero exit), so a mis-declared resource fails the *deploy*, not a runtime
    `500`.
 2. **Discovery snapshot (opt-in).** When `jsonapi.discovery.cache` names a path, it writes the
@@ -125,6 +128,9 @@ question is which singletons carry per-request state and how they stay clean:
 - **`InMemorySnapshotCoordinator`** (the in-memory provider's test-isolation snapshot holder)
   is bound `scoped()`, and Laravel flushes scoped instances at the start of each Octane
   request and each queue job — no action needed.
+- **The federation state** (`FederationContextHolder` and the `RemoteDataProvider`'s memory
+  of what the owners answered) is set afresh by the `CaptureFederationContext` middleware at
+  the start of each JSON:API request, so no request reads another's headers or resources.
 - **Your own providers and persisters** are resolved once into the singleton registries, so
   they live for the worker's lifetime too. Keep them stateless like the built-in Eloquent
   pair, or reset any per-request state yourself — see

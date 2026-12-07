@@ -19,6 +19,7 @@ use haddowg\JsonApi\OpenApi\Metadata\DeclaresOperationScopeTable;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresOperationSecurity;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresReadOnlyAttributeRejection;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresRelationDataWithholding;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresRemoteTypes;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresStrictQueryParameters;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresThroughReadSecurity;
 use haddowg\JsonApi\OpenApi\Metadata\OperationKey;
@@ -29,6 +30,7 @@ use haddowg\JsonApi\OpenApi\SecurityRequirement;
 use haddowg\JsonApi\OpenApi\SecurityScheme;
 use haddowg\JsonApi\OpenApi\Server;
 use haddowg\JsonApi\OpenApi\Tag;
+use haddowg\JsonApi\Remote\RemoteTypeDescriptor;
 use haddowg\JsonApi\Resource\Field\PivotRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\RelationHop;
@@ -66,11 +68,14 @@ use haddowg\JsonApiLaravel\Scope\ScopeTables;
  * a JSON:API path does not accept with a `405` error document, so the catalogue lists
  * `METHOD_NOT_ALLOWED`.
  *
+ * Through {@see DeclaresRemoteTypes} it lists the remote types the server registers, so the
+ * document carries their components stamped `x-remote`.
+ *
  * And the runtime facts core's error coverage reads: which operations the route
  * middleware and the Gate can refuse ({@see DeclaresOperationSecurity}), whether query
  * parameters are strict, which documents are checked, and the default include depth.
  */
-final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLinkObjects, DeclaresReadOnlyAttributeRejection, DeclaresExampleGeneration, DeclaresOperationScopeTable, DeclaresMethodNotAllowed, DeclaresOperationSecurity, DeclaresThroughReadSecurity, DeclaresRelationDataWithholding, DeclaresStrictQueryParameters, DeclaresDocumentValidation, DeclaresMaxIncludeDepth, PivotRowRelations
+final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresRemoteTypes, DeclaresLinkObjects, DeclaresReadOnlyAttributeRejection, DeclaresExampleGeneration, DeclaresOperationScopeTable, DeclaresMethodNotAllowed, DeclaresOperationSecurity, DeclaresThroughReadSecurity, DeclaresRelationDataWithholding, DeclaresStrictQueryParameters, DeclaresDocumentValidation, DeclaresMaxIncludeDepth, PivotRowRelations
 {
     /**
      * @param list<Server>                  $servers
@@ -83,6 +88,7 @@ final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLi
      * @param string|null                   $scopeServer the server whose scope table this is, null for every server's merged
      * @param (\Closure(?TypeMetadataInterface, OperationKey, bool): bool)|null $security answers whether the route middleware or the Gate can refuse an operation, with `ACCESS_DENIED` when the bool is true and `AUTHENTICATION_REQUIRED` otherwise; null answers yes
      * @param (\Closure(TypeMetadataInterface, RelationMetadataInterface): bool)|null $withholdsData answers whether some caller can be refused a relation's data on a parent's document; null answers yes
+     * @param list<RemoteTypeDescriptor>    $remoteTypes the types the server renders but another server owns
      */
     public function __construct(
         private string $title,
@@ -113,7 +119,13 @@ final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLi
         private ?\Closure $through = null,
         private ?PivotRowRelations $pivotRows = null,
         private ?\Closure $withholdsData = null,
+        private array $remoteTypes = [],
     ) {}
+
+    public function remoteTypes(): array
+    {
+        return $this->remoteTypes;
+    }
 
     public function canWithholdRelationData(TypeMetadataInterface $type, RelationMetadataInterface $relation): bool
     {

@@ -9,6 +9,7 @@ use haddowg\JsonApi\Catalog\OperationSecuritySourceInterface;
 use haddowg\JsonApi\Catalog\SecurityEvaluatorInterface;
 use haddowg\JsonApi\OpenApi\Metadata\ServerMetadataInterface;
 use haddowg\JsonApi\OpenApi\Serve\ServeArtifactCodec;
+use haddowg\JsonApi\Remote\RemoteTransportInterface;
 use haddowg\JsonApi\Scope\ExactScopeMatcher;
 use haddowg\JsonApi\Scope\GrantedScopesProviderInterface;
 use haddowg\JsonApi\Scope\OperationScopeResolverInterface;
@@ -51,6 +52,7 @@ use haddowg\JsonApiLaravel\DataProvider\RelatedIncludeBatcher;
 use haddowg\JsonApiLaravel\DataProvider\RelationCountBatcher;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use haddowg\JsonApiLaravel\DataProvider\RelationshipWindowBatcher;
+use haddowg\JsonApiLaravel\DataProvider\RemoteDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\ScopedPolymorphicMembers;
 use haddowg\JsonApiLaravel\DataProvider\ScopedToOneTargets;
 use haddowg\JsonApiLaravel\Discovery\Discovery;
@@ -60,6 +62,11 @@ use haddowg\JsonApiLaravel\EventListener\RelationshipSegmentListener;
 use haddowg\JsonApiLaravel\EventListener\ResourceHookSubscriber;
 use haddowg\JsonApiLaravel\Exception\ExceptionMapperInterface;
 use haddowg\JsonApiLaravel\Exception\JsonApiExceptionRenderer;
+use haddowg\JsonApiLaravel\Federation\CaptureFederationContext;
+use haddowg\JsonApiLaravel\Federation\FederationConfig;
+use haddowg\JsonApiLaravel\Federation\FederationContextHolder;
+use haddowg\JsonApiLaravel\Federation\RemoteTargetLoader;
+use haddowg\JsonApiLaravel\Federation\RemoteTypeRegistry;
 use haddowg\JsonApiLaravel\Http\JsonApiController;
 use haddowg\JsonApiLaravel\Http\JsonSchemaController;
 use haddowg\JsonApiLaravel\Http\OpenApiController;
@@ -197,6 +204,12 @@ final class JsonApiServiceProvider extends ServiceProvider
      */
     public const int ELOQUENT_AUTO_PRIORITY = -256;
 
+    /**
+     * The priority the remote data provider joins the provider registry at, ahead of every
+     * application provider: it claims a type only for the server that registers it as remote.
+     */
+    public const int REMOTE_PROVIDER_PRIORITY = 1024;
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/jsonapi.php', 'jsonapi');
@@ -206,6 +219,7 @@ final class JsonApiServiceProvider extends ServiceProvider
         $this->registerPsrBridge();
         $this->registerDiscovery();
         $this->registerRegistries();
+        $this->registerFederation();
         $this->registerValidation();
         $this->registerAuthorization();
         $this->registerRelationships();
@@ -375,7 +389,11 @@ final class JsonApiServiceProvider extends ServiceProvider
                 }
             };
 
-            return new RouteRegistrar($app->make(Discovery::class), $servers, $atomicEnabled, $atomicPath, $idPatternResolver, $filterKeysResolver, $relationOrderGuard);
+            // Every JSON:API route captures the headers a remote read forwards once a server
+            // registers a remote type.
+            $middleware = config('jsonapi.federation.remote_types', []) !== [] ? [CaptureFederationContext::class] : [];
+
+            return new RouteRegistrar($app->make(Discovery::class), $servers, $atomicEnabled, $atomicPath, $idPatternResolver, $filterKeysResolver, $relationOrderGuard, $middleware);
         });
     }
 
@@ -648,6 +666,57 @@ final class JsonApiServiceProvider extends ServiceProvider
     }
 
     /**
+     * Binds the federation services: the remote types each server registers
+     * (`jsonapi.federation.remote_types`), the header holder the
+     * {@see CaptureFederationContext} middleware fills, and the {@see RemoteDataProvider}
+     * with the transport to the owners, which the provider registry adds once a server
+     * registers a remote type.
+     */
+    private function registerFederation(): void
+    {
+        $this->app->singleton(RemoteTypeRegistry::class, static function (Container $app): RemoteTypeRegistry {
+            /** @var array<string, list<string>|string> $paths */
+            $paths = config('jsonapi.federation.remote_types', []);
+            /** @var array<string, mixed> $servers */
+            $servers = config('jsonapi.servers', []);
+
+            return new RemoteTypeRegistry(
+                $paths,
+                \array_map(\strval(...), \array_keys($servers)),
+                static fn(): ?\Illuminate\Http\Request => $app->bound('request') ? $app->make('request') : null,
+            );
+        });
+
+        $this->app->singleton(FederationContextHolder::class);
+
+        $this->app->singleton(RemoteDataProvider::class, static function (Container $app): RemoteDataProvider {
+            /** @var array<string, mixed> $federation */
+            $federation = config('jsonapi.federation', []);
+            /** @var array<string, mixed> $servers */
+            $servers = config('jsonapi.servers', []);
+            $types = $app->make(RemoteTypeRegistry::class);
+            $owners = FederationConfig::owners($federation);
+            $transport = \is_string($federation['transport'] ?? null) ? $federation['transport'] : null;
+            if ($transport === null) {
+                FederationConfig::assertOwnersConfigured($types, $owners);
+            }
+
+            return new RemoteDataProvider(
+                $types,
+                static fn(): RemoteTransportInterface => FederationConfig::transport($app, $transport, $owners),
+                $app->make(FederationContextHolder::class),
+                static fn(): ServerRegistry => $app->make(ServerRegistry::class),
+                \array_map(\strval(...), \array_keys($servers)),
+                $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                \is_numeric($federation['max_url_length'] ?? null) ? (int) $federation['max_url_length'] : RemoteDataProvider::DEFAULT_MAX_URL_LENGTH,
+                \is_numeric($federation['max_partitions'] ?? null) ? (int) $federation['max_partitions'] : RemoteDataProvider::DEFAULT_MAX_PARTITIONS,
+                FederationConfig::baseUris($owners),
+                static fn(): ?\haddowg\JsonApi\Operation\Target => $app->bound('request') ? $app->make(TargetResolver::class)->resolveFromRequest($app->make('request')) : null,
+            );
+        });
+    }
+
+    /**
      * Binds the data-provider and data-persister registries, each assembled from the
      * explicit {@see JsonApiManager} registrations plus the discovered SPI classes,
      * sorted by descending priority (highest first, ties keeping registration order).
@@ -687,6 +756,12 @@ final class JsonApiServiceProvider extends ServiceProvider
                     ),
                     'priority' => self::ELOQUENT_AUTO_PRIORITY,
                 ];
+            }
+
+            // Ahead of every application provider: it claims only the request's server's remote
+            // types, which a local provider may serve on another server.
+            if (config('jsonapi.federation.remote_types', []) !== []) {
+                $registrations[] = ['provider' => $app->make(RemoteDataProvider::class), 'priority' => self::REMOTE_PROVIDER_PRIORITY];
             }
 
             \usort($registrations, static fn(array $a, array $b): int => $b['priority'] <=> $a['priority']);
@@ -907,6 +982,9 @@ final class JsonApiServiceProvider extends ServiceProvider
                 toOne: $app->make(ScopedToOneTargets::class),
                 windows: $app->make(RelationshipWindowBatcher::class),
                 foreignKeys: $app->make(ForeignKeyReads::class),
+                rows: $app->make(ViewableRows::class),
+                guarded: $app->make(GuardedTypes::class),
+                serverNames: $app->make(ServerNames::class),
             );
         });
 
@@ -1021,6 +1099,9 @@ final class JsonApiServiceProvider extends ServiceProvider
                 : null;
             \assert($loadState === null || $loadState instanceof RelationshipLoadStateInterface);
 
+            // The remote types each server registers, read only when a server has some.
+            $remoteTypes = config('jsonapi.federation.remote_types', []) !== [] ? $app->make(RemoteTypeRegistry::class) : null;
+
             $factories = [];
             foreach (\array_keys($serversConfig) as $server) {
                 $server = (string) $server;
@@ -1113,6 +1194,12 @@ final class JsonApiServiceProvider extends ServiceProvider
                         : null,
                     $relatedOnlyTypes,
                     $maxPartitions,
+                    \array_values($remoteTypes?->descriptors($server) ?? []),
+                    $remoteTypes === null ? null : new RemoteTargetLoader(
+                        static fn(): DataProviderRegistry => $app->make(DataProviderRegistry::class),
+                        static fn(): \haddowg\JsonApi\Server\Server => $app->make(ServerRegistry::class)->get($server),
+                        static fn(): ViewableRows => $app->make(ViewableRows::class),
+                    ),
                 );
             }
 
@@ -1535,6 +1622,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                 $this->serverNames(),
                 $app->make(ActionRegistry::class),
                 $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                config('jsonapi.federation.remote_types', []) !== [] ? $app->make(RemoteTypeRegistry::class) : null,
             );
         });
     }

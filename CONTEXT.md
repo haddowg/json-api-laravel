@@ -154,6 +154,21 @@ type's gates for that relation.
 **Scope table**:
 A server's resolved map from operations to the OAuth scopes they require.
 
+### Federation
+
+**Remote provider**:
+The package's `RemoteDataProvider`, the data provider of every remote type (core's term). It reads
+the type from its owner through a transport, claiming a type only for the server the request runs on.
+
+**Owner entry**:
+One `jsonapi.federation.owners` entry: how the reads of one owner's types are sent, over HTTP to a
+`base_uri` or in process to a PSR-15 `handler`.
+_Avoid_: remote server, upstream
+
+**In-process owner**:
+An owner served by another application instance of the same app through
+`ApplicationRequestHandler`, never the application handling the request.
+
 ### OpenAPI serving
 
 **Serve decorator**:

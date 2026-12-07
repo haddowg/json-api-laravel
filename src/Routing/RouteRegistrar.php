@@ -77,6 +77,7 @@ final class RouteRegistrar
      * @param (\Closure(class-string): ?string)|null                                                         $idPatternResolver resolves a resource class to its {@see Id} field's declared route pattern (null when unconstrained); null disables the lookup (the single-segment default)
      * @param (\Closure(class-string): ?list<string>)|null                                                   $filterKeysResolver resolves a resource class to its filter keys (null when it cannot be read); null skips checking the filters a collection action lists
      * @param (\Closure(string): void)|null                                                                $relationOrderGuard checks a server's to-many read orders, throwing on a sort a relation doesn't accept; null skips the check
+     * @param list<class-string>                                                                           $middleware         further middleware every JSON:API route runs
      */
     public function __construct(
         private readonly Discovery $discovery,
@@ -86,6 +87,7 @@ final class RouteRegistrar
         private readonly ?\Closure $idPatternResolver = null,
         private readonly ?\Closure $filterKeysResolver = null,
         private readonly ?\Closure $relationOrderGuard = null,
+        private readonly array $middleware = [],
     ) {}
 
     /**
@@ -403,11 +405,14 @@ final class RouteRegistrar
             return;
         }
 
-        $this->withServerDefaults($router->post($this->atomicPath, JsonApiController::class), $server)
+        $route = $this->withServerDefaults($router->post($this->atomicPath, JsonApiController::class), $server)
             ->defaults(TargetResolver::SERVER_ATTRIBUTE, $server)
             ->defaults(JsonApiRoute::MARKER, true)
             ->defaults(JsonApiController::ATOMIC_ATTRIBUTE, true)
             ->name($namePrefix . 'atomic_operations');
+        if ($this->middleware !== []) {
+            $route->middleware($this->middleware);
+        }
     }
 
     /**
@@ -478,7 +483,7 @@ final class RouteRegistrar
                 ->defaults(JsonApiRoute::MARKER, true)
                 ->defaults(JsonApiController::ACTION_ATTRIBUTE, $action->path)
                 ->defaults(JsonApiController::ACTION_SCOPE_ATTRIBUTE, $action->scope->name)
-                ->middleware(ResponseHeadersMiddleware::class)
+                ->middleware([ResponseHeadersMiddleware::class, ...$this->middleware])
                 ->name(self::actionRouteName($action));
 
             $this->guardActionFilters($server, $action);
@@ -597,7 +602,7 @@ final class RouteRegistrar
             ->defaults(TargetResolver::TYPE_ATTRIBUTE, $type)
             ->defaults(TargetResolver::SERVER_ATTRIBUTE, $server)
             ->defaults(JsonApiRoute::MARKER, true)
-            ->middleware(ResponseHeadersMiddleware::class);
+            ->middleware([ResponseHeadersMiddleware::class, ...$this->middleware]);
     }
 
     private function configureSingleton(Route $route, string $server, string $type): Route

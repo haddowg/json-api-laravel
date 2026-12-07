@@ -200,6 +200,7 @@ final class MetadataSource
             through: $this->throughFor(static fn(): string => $serverName),
             withholdsData: $this->withholdsDataFor(static fn(): string => $serverName),
             pivotRows: $this->providers !== null ? new PivotRowRelationRouter($this->providers) : null,
+            remoteTypes: $server->remoteTypes(),
         );
     }
 
@@ -280,8 +281,12 @@ final class MetadataSource
         $serverOfType = [];
         $strict = false;
         $maxIncludeDepth = $defaultServer->maxIncludeDepth();
+        $remoteTypes = [];
         foreach ($this->serverNames as $serverName) {
             $server = $this->servers->get($serverName);
+            foreach ($server->remoteTypes() as $descriptor) {
+                $remoteTypes[$descriptor->type] ??= $descriptor;
+            }
             // One document answers for every server: a code any of them can raise is offered.
             $strict = $strict || $server->strictQueryParameters();
             if (($maxIncludeDepth ?? 0) < 1 && ($server->maxIncludeDepth() ?? 0) > 0) {
@@ -346,6 +351,9 @@ final class MetadataSource
             through: $this->throughFor(static fn(?string $type): string => $serverOfType[$type ?? ''] ?? ServerRegistry::DEFAULT_SERVER),
             withholdsData: $this->withholdsDataFor(static fn(?string $type): string => $serverOfType[$type ?? ''] ?? ServerRegistry::DEFAULT_SERVER),
             pivotRows: $this->providers !== null ? new PivotRowRelationRouter($this->providers) : null,
+            // A type one server owns renders from its own definition; the projector skips a
+            // remote component the document already has.
+            remoteTypes: \array_values(\array_filter($remoteTypes, static fn(\haddowg\JsonApi\Remote\RemoteTypeDescriptor $descriptor): bool => !\in_array($descriptor->type, $typeNames, true))),
         );
     }
 
