@@ -82,8 +82,8 @@ writable relation to a remote type, a foreign key the owner can't filter by, or
 An owner with a `base_uri` is read over HTTP with Laravel's `Http` client, so `Http::fake()`
 answers reads in your tests and the client's global middleware applies. Each read is a `GET`
 of `/{type}` or `/{type}/{id}` under the base URI, with `Accept: application/vnd.api+json`.
-The reads one batch needs go out together through `Http::pool()`, so they run concurrently. A
-read that times out or can't connect counts as an owner that didn't answer. `timeout` and
+Every read the transport is handed at once goes out together through `Http::pool()`, so they
+run concurrently. A read that times out or can't connect counts as an owner that didn't answer. `timeout` and
 `connect_timeout` are the `Http` client's own options, per owner; leave them out to keep the
 client's defaults.
 
@@ -186,6 +186,20 @@ so that no read's URL, the owner's base URI included, exceeds `max_url_length`. 
 of a remote type an owner's answer held is kept for the rest of the request with the fieldset
 it was read with, so a later lookup of the same resource sends nothing unless it needs a field
 that read left out. A filtered read is always sent.
+
+### One include level's reads go out together
+
+The include walk plans each level before it runs it, and the remote provider defers its reads
+([`DefersBatchesInterface`](custom-data-providers.md#deferring-reads-so-a-levels-reads-run-together)).
+So every remote read of one include level, across relations and owners, goes to the transport
+in one call, and over HTTP they share one `Http::pool()`. For a local `leads` type related to
+`campaigns` from one owner and `invoices` from another, `?include=campaign,invoice` sends both
+reads in one call, and the reads of each level below go out together too. A request waits on
+the slowest owner of each level rather than the sum of them. A request that two relations of a
+level queue alike goes out once.
+
+Local relations of the level load and descend in order, as before. A read outside an include
+walk, such as a related endpoint's own read, goes out at once.
 
 ### Linkage and `admitsLinkage()`
 
