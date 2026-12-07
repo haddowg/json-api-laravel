@@ -194,11 +194,11 @@ final class RelationshipWindowBatcher
             }
         }
 
-        return $pages === [] && $linkages === []
+        return $linkages === []
             ? null
             : new WindowedRelationshipResult(
                 $pages === [] ? null : new WindowedRelationshipPagination($pages),
-                $linkages === [] ? null : new WindowedRelationshipLinkage($linkages),
+                new WindowedRelationshipLinkage($linkages),
             );
     }
 
