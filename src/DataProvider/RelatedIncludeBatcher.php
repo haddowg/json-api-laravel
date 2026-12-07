@@ -114,11 +114,16 @@ use Illuminate\Database\Eloquent\Relations\Relation as EloquentRelation;
  * A level of remote resources ({@see RemoteSerializer}) walks the relations their descriptor
  * lists instead: a target the owner's answer included comes from it, any other loads by id
  * through its type's own provider under its scopes and `view` gate, and the walk goes on from
- * the targets as from any other level ({@see preloadRemoteLevel()}).
+ * the targets as from any other level ({@see planRemoteLevel()}).
  *
  * The `on()` eager-load pass the bundle also runs (flattened to-one chains) is a
  * flattened-attribute concern with no declarations in this package yet, so it is a
  * documented seam here (inert without `on()`), not ported.
+ *
+ * Each level is planned as one step per relation before any step runs ({@see walkLevels()}),
+ * so the reads of a provider that defers them ({@see DefersBatchesInterface}) go out together.
+ *
+ * @phpstan-type IncludeGroup array{entities: list<object>, type: string, path: string, maxDepth: ?int, allowedPaths: list<string>|null, rootResolved: bool, batch: bool}
  */
 final class RelatedIncludeBatcher
 {
@@ -153,6 +158,20 @@ final class RelatedIncludeBatcher
      * @var array<string, array<int, object>>
      */
     private array $loaded = [];
+
+    /**
+     * The key of {@see $descents} a running plain step keeps its groups under. An object id is
+     * never negative.
+     */
+    private const int PLAIN_STEP = -1;
+
+    /**
+     * The groups each running step descends into, keyed by its fiber's object id, or by
+     * {@see PLAIN_STEP} for the plain step running now.
+     *
+     * @var array<int, list<IncludeGroup>>
+     */
+    private array $descents = [];
 
     private readonly ForeignKeyReads $foreignKeys;
 
@@ -257,7 +276,8 @@ final class RelatedIncludeBatcher
         $linkages = [];
         $reach = [];
         try {
-            $this->preloadLevel($server, $this->materialize($entities), $type, $request, '', null, null, false, $this->enabled, $linkages, $reach);
+            $root = ['entities' => $this->materialize($entities), 'type' => $type, 'path' => '', 'maxDepth' => null, 'allowedPaths' => null, 'rootResolved' => false, 'batch' => $this->enabled];
+            $this->walkLevels($server, [$root], $request, $linkages, $reach);
         } finally {
             $this->windowed = null;
         }
@@ -266,30 +286,138 @@ final class RelatedIncludeBatcher
     }
 
     /**
-     * One level of {@see preload()}.
+     * Walks one include level, given as groups of resources of one type each, then the levels
+     * below it.
      *
-     * @param list<object>                                                            $entities
-     * @param ?int                                                                    $maxDepth     the effective include-depth cap resolved at the root (null = unlimited)
-     * @param list<string>|null                                                       $allowedPaths the root resource's allowed-include-paths whitelist (null = unrestricted)
-     * @param bool                                                                    $batch        whether trusted relations at this level are batch-loaded
-     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages     the scoped linkage collected so far
-     * @param array<string, bool>                                                     $reach        memo for {@see reachesScopedRelation()}
+     * Each group is planned in turn ({@see planLevel()}): every relation it renders becomes a
+     * step, and the steps run in order. A step over types whose providers answer at once runs
+     * as a plain call. A step that may read through a provider that defers its reads
+     * ({@see DefersBatchesInterface}) runs in a fiber and may wait on its read. Every step keeps
+     * the groups of targets it reaches rather than descending into them. Once every step of the
+     * level has started, the waiting reads are settled together, and the walk descends into
+     * every step's groups as one level, so each level's deferred reads go out together however
+     * deep the local relations above them are.
+     *
+     * @param list<IncludeGroup>                                                      $groups
+     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages the scoped linkage collected so far
+     * @param array<string, bool>                                                     $reach    memo for {@see reachesScopedRelation()}
      */
-    private function preloadLevel(
+    private function walkLevels(Server $server, array $groups, JsonApiRequestInterface $request, array &$linkages, array &$reach): void
+    {
+        while ($groups !== []) {
+            /** @var IncludeLevelRun<IncludeGroup> $run */
+            $run = new IncludeLevelRun();
+            $next = [];
+            foreach ($groups as $group) {
+                foreach ($this->planLevel($server, $group, $request, $linkages, $reach) as $step) {
+                    foreach ($run->start($step['load'], $step['defers']) ?? [] as $reached) {
+                        $next[] = $reached;
+                    }
+                }
+            }
+
+            foreach ($run->settle() as $reached) {
+                $next[] = $reached;
+            }
+            $groups = $next;
+        }
+    }
+
+    /**
+     * Keeps `$targets` of `$type` for the level below the running step.
+     *
+     * @param list<object>                                                            $targets
+     * @param list<string>|null                                                       $allowedPaths
+     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages
+     * @param array<string, bool>                                                     $reach
+     */
+    private function descend(
         Server $server,
-        array $entities,
+        array $targets,
         string $type,
         JsonApiRequestInterface $request,
-        string $basePath,
+        string $path,
         ?int $maxDepth,
         ?array $allowedPaths,
-        bool $rootResolved,
         bool $batch,
         array &$linkages,
         array &$reach,
     ): void {
-        if ($entities === [] || !$server->hasSerializerFor($type)) {
+        $group = ['entities' => $targets, 'type' => $type, 'path' => $path, 'maxDepth' => $maxDepth, 'allowedPaths' => $allowedPaths, 'rootResolved' => true, 'batch' => $batch];
+        $fiber = \Fiber::getCurrent();
+        $key = $fiber !== null && isset($this->descents[\spl_object_id($fiber)]) ? \spl_object_id($fiber) : self::PLAIN_STEP;
+        if (!isset($this->descents[$key])) {
+            // Only a step descends; anything else walks the targets as a level of their own.
+            $this->walkLevels($server, [$group], $request, $linkages, $reach);
+
             return;
+        }
+
+        $this->descents[$key][] = $group;
+    }
+
+    /**
+     * A step of a level that runs `$load` and returns the groups it descends into.
+     *
+     * @param \Closure(): void $load
+     *
+     * @return array{load: \Closure(): list<IncludeGroup>, defers: bool}
+     */
+    private function step(\Closure $load, bool $defers): array
+    {
+        return ['load' => function () use ($load, $defers): array {
+            $fiber = $defers ? \Fiber::getCurrent() : null;
+            $key = $fiber !== null ? \spl_object_id($fiber) : self::PLAIN_STEP;
+            $this->descents[$key] = [];
+            try {
+                $load();
+
+                return $this->descents[$key];
+            } finally {
+                unset($this->descents[$key]);
+            }
+        }, 'defers' => $defers];
+    }
+
+    /**
+     * Whether a read of any of `$types` may go through a provider that defers its reads, so
+     * its step runs where it can wait.
+     *
+     * @param list<string> $types
+     */
+    private function defersAny(array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($this->providers->defersReadsOf($type)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Plans one group of a level: a step for every relation of the group's type over its
+     * resources.
+     *
+     * @param IncludeGroup                                                            $group
+     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages
+     * @param array<string, bool>                                                     $reach
+     *
+     * @return list<array{load: \Closure(): list<IncludeGroup>, defers: bool}>
+     */
+    private function planLevel(Server $server, array $group, JsonApiRequestInterface $request, array &$linkages, array &$reach): array
+    {
+        [
+            'entities' => $entities,
+            'type' => $type,
+            'path' => $basePath,
+            'maxDepth' => $maxDepth,
+            'allowedPaths' => $allowedPaths,
+            'batch' => $batch,
+        ] = $group;
+        if ($entities === [] || !$server->hasSerializerFor($type)) {
+            return [];
         }
 
         foreach ($entities as $entity) {
@@ -298,14 +426,12 @@ final class RelatedIncludeBatcher
 
         $remote = $server->serializerFor($type);
         if ($remote instanceof RemoteSerializer) {
-            $this->preloadRemoteLevel($server, $entities, $remote, $request, $basePath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
-
-            return;
+            return $this->planRemoteLevel($server, $entities, $remote, $request, $basePath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
         }
 
         $relations = $this->types->readableRelationsFor($server, $type, $request);
         if ($relations === []) {
-            return;
+            return [];
         }
 
         $serializer = $server->serializerFor($type);
@@ -313,7 +439,7 @@ final class RelatedIncludeBatcher
         // Resolve the root-scoped safeguards once: the effective depth cap and the
         // allowed-include-paths whitelist. Both ride the recursion unchanged — they are a
         // property of the root resource.
-        if (!$rootResolved) {
+        if (!$group['rootResolved']) {
             $maxDepth = $this->effectiveMaxDepth($serializer, $server);
             $allowedPaths = $serializer instanceof IncludeControlsInterface
                 ? $serializer->getAllowedIncludePaths()
@@ -325,169 +451,178 @@ final class RelatedIncludeBatcher
             ? []
             : \array_flip($resource->getDefaultIncludedRelationships($entities[0]));
 
+        $steps = [];
         foreach ($relations as $relation) {
-            $childPath = $basePath === '' ? $relation->name() : $basePath . '.' . $relation->name();
+            $load = function () use ($server, $entities, $type, $request, $basePath, $maxDepth, $allowedPaths, $batch, $defaults, $relation, &$linkages, &$reach): void {
+                $childPath = $basePath === '' ? $relation->name() : $basePath . '.' . $relation->name();
 
-            // A relation in the effective ?include tree — includable, requested-or-default,
-            // within the depth cap AND the allowed-paths whitelist (each resolved once off
-            // the first entity as the representative; the transformer stays the per-object
-            // rendering authority) — is loaded AND recursed into for nested includes.
-            $included = $relation->isIncludableFor($request, $entities[0])
-                && $request->isIncludedRelationship($basePath, $relation->name(), $defaults)
-                && ($maxDepth === null || (\substr_count($childPath, '.') + 1) <= $maxDepth)
-                && ($allowedPaths === null || \in_array($childPath, $allowedPaths, true));
+                // A relation in the effective ?include tree — includable, requested-or-default,
+                // within the depth cap AND the allowed-paths whitelist (each resolved once off
+                // the first entity as the representative; the transformer stays the per-object
+                // rendering authority) — is loaded AND recursed into for nested includes.
+                $included = $relation->isIncludableFor($request, $entities[0])
+                    && $request->isIncludedRelationship($basePath, $relation->name(), $defaults)
+                    && ($maxDepth === null || (\substr_count($childPath, '.') + 1) <= $maxDepth)
+                    && ($allowedPaths === null || \in_array($childPath, $allowedPaths, true));
 
-            if (IdentifiedMorphTargets::identifies($relation)) {
-                if (!$included) {
-                    $this->identified->load($entities, $relation, $request, $this->identified->guardedTypes($relation));
+                if (IdentifiedMorphTargets::identifies($relation)) {
+                    if (!$included) {
+                        $this->identified->load($entities, $relation, $request, $this->identified->guardedTypes($relation));
 
-                    continue;
-                }
-
-                foreach ($this->identified->load($entities, $relation, $request) as $targetType => $targets) {
-                    $this->preloadLevel($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
-                }
-
-                continue;
-            }
-
-            // A paginated to-many whose linkage renders holds its first page, read the way its
-            // related endpoint reads it; one the Relationship Queries window already paged at
-            // the primary level renders that page.
-            if ($relation->isToMany() && !IdentifiedMorphMembers::identifies($relation)) {
-                $windowedTargets = $basePath === '' ? $this->windowedTargets($server, $entities, $relation, $request) : null;
-                if ($windowedTargets === null) {
-                    $rendering = match (true) {
-                        $included => $entities,
-                        !self::rendersField($request, $type, $relation) => [],
-                        default => \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation))),
-                    };
-                    $windowedTargets = $rendering === [] ? null : $this->loadFirstPages($server, $type, $rendering, $relation, $request, $basePath === '', $linkages);
-                }
-
-                if ($windowedTargets !== null) {
-                    if ($included) {
-                        foreach ($windowedTargets as $targetType => $targets) {
-                            $this->preloadLevel($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
-                        }
+                        return;
                     }
 
-                    continue;
+                    foreach ($this->identified->load($entities, $relation, $request) as $targetType => $targets) {
+                        $this->descend($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+                    }
+
+                    return;
                 }
 
-                // The model never holds a relation read through a foreign key, so one whose
-                // linkage doesn't render has nothing to load.
-                if ($this->foreignKeys->reads($relation)) {
-                    continue;
-                }
-            }
+                // A paginated to-many whose linkage renders holds its first page, read the way its
+                // related endpoint reads it; one the Relationship Queries window already paged at
+                // the primary level renders that page.
+                if ($relation->isToMany() && !IdentifiedMorphMembers::identifies($relation)) {
+                    $windowedTargets = $basePath === '' ? $this->windowedTargets($server, $entities, $relation, $request) : null;
+                    if ($windowedTargets === null) {
+                        $rendering = match (true) {
+                            $included => $entities,
+                            !self::rendersField($request, $type, $relation) => [],
+                            default => \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation))),
+                        };
+                        $windowedTargets = $rendering === [] ? null : $this->loadFirstPages($server, $type, $rendering, $relation, $request, $basePath === '', $linkages);
+                    }
 
-            // An identified MorphToMany admits each scoped type's pairs for its linkage, and loads
-            // every member's row, one read per type, when it is included. One with a paginator
-            // renders its first page.
-            if ($this->members !== null && IdentifiedMorphMembers::identifies($relation)) {
-                // A queried relation renders no linkage here and can't be included.
-                if ($relation->isQueried() || (!$included && !self::rendersField($request, $type, $relation))) {
-                    continue;
-                }
-
-                $renders = $included || $this->rendersData($server, $entities[0], $relation);
-                if ($renders) {
-                    $this->loadLinkRows($entities, $relation);
-                }
-
-                $paginator = $renders ? $server->linkagePaginator($relation) : null;
-                if ($paginator !== null) {
-                    foreach ($this->loadIdentifiedFirstPages($server, $this->members, $type, $entities, $relation, $paginator, $request, $included, $basePath === '') as $targetType => $targets) {
+                    if ($windowedTargets !== null) {
                         if ($included) {
-                            $this->preloadLevel($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+                            foreach ($windowedTargets as $targetType => $targets) {
+                                $this->descend($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+                            }
+                        }
+
+                        return;
+                    }
+
+                    // The model never holds a relation read through a foreign key, so one whose
+                    // linkage doesn't render has nothing to load.
+                    if ($this->foreignKeys->reads($relation)) {
+                        return;
+                    }
+                }
+
+                // An identified MorphToMany admits each scoped type's pairs for its linkage, and loads
+                // every member's row, one read per type, when it is included. One with a paginator
+                // renders its first page.
+                if ($this->members !== null && IdentifiedMorphMembers::identifies($relation)) {
+                    // A queried relation renders no linkage here and can't be included.
+                    if ($relation->isQueried() || (!$included && !self::rendersField($request, $type, $relation))) {
+                        return;
+                    }
+
+                    $renders = $included || $this->rendersData($server, $entities[0], $relation);
+                    if ($renders) {
+                        $this->loadLinkRows($entities, $relation);
+                    }
+
+                    $paginator = $renders ? $server->linkagePaginator($relation) : null;
+                    if ($paginator !== null) {
+                        foreach ($this->loadIdentifiedFirstPages($server, $this->members, $type, $entities, $relation, $paginator, $request, $included, $basePath === '') as $targetType => $targets) {
+                            if ($included) {
+                                $this->descend($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+                            }
+                        }
+
+                        return;
+                    }
+
+                    foreach ($this->members->load($entities, $relation, $request, $included, $type) as $targetType => $targets) {
+                        if ($included) {
+                            $this->descend($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
                         }
                     }
 
-                    continue;
+                    return;
                 }
 
-                foreach ($this->members->load($entities, $relation, $request, $included, $type) as $targetType => $targets) {
+                if ($this->toOne !== null && !$relation->isToMany() && Polymorphism::isMonomorphic($relation)
+                    && ($this->foreignKeys->reads($relation) || $this->providers->relatesToScopedType($type, $relation))) {
+                    $this->loadScopedToOne($server, $this->toOne, $entities, $type, $relation, $request, $childPath, $maxDepth, $allowedPaths, $included, $batch, $linkages, $reach);
+
+                    return;
+                }
+
+                if ($relation->isToMany() && $this->providers->relatesToScopedType($type, $relation)) {
+                    $targets = $this->loadScoped($server, $entities, $type, $relation, $request, $included, $linkages);
                     if ($included) {
-                        $this->preloadLevel($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+                        foreach ($targets as $targetType => $typed) {
+                            $this->descend($server, $typed, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+                        }
                     }
+
+                    return;
                 }
 
-                continue;
-            }
-
-            if ($this->toOne !== null && !$relation->isToMany() && Polymorphism::isMonomorphic($relation)
-                && ($this->foreignKeys->reads($relation) || $this->providers->relatesToScopedType($type, $relation))) {
-                $this->loadScopedToOne($server, $this->toOne, $entities, $type, $relation, $request, $childPath, $maxDepth, $allowedPaths, $included, $batch, $linkages, $reach);
-
-                continue;
-            }
-
-            if ($relation->isToMany() && $this->providers->relatesToScopedType($type, $relation)) {
-                $targets = $this->loadScoped($server, $entities, $type, $relation, $request, $included, $linkages);
                 if ($included) {
-                    foreach ($targets as $targetType => $typed) {
-                        $this->preloadLevel($server, $typed, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+                    $this->loadRelation($server, $entities, $type, $relation, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+
+                    return;
+                }
+
+                // A relation the sparse fieldset leaves out renders no linkage to load, unless it
+                // is declared notSparseField().
+                if (!self::rendersField($request, $type, $relation)) {
+                    return;
+                }
+
+                // A to-many with a read order renders its linkage in that order wherever it renders,
+                // so it loads ordered whether batching is on or not.
+                if ($this->ordersLinkage($server, $type, $entities[0], $relation, $request)) {
+                    $rendering = \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation)));
+                    if ($rendering !== [] && (!$batch || $this->executeLoad($server, $rendering, $type, $relation, $request, $linkages) === null)) {
+                        $this->loadOrdered($server, $rendering, $type, $relation, $request, $linkages);
                     }
+
+                    return;
                 }
 
-                continue;
-            }
-
-            if ($included) {
-                $this->loadRelation($server, $entities, $type, $relation, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
-
-                continue;
-            }
-
-            // A relation the sparse fieldset leaves out renders no linkage to load, unless it
-            // is declared notSparseField().
-            if (!self::rendersField($request, $type, $relation)) {
-                continue;
-            }
-
-            // A to-many with a read order renders its linkage in that order wherever it renders,
-            // so it loads ordered whether batching is on or not.
-            if ($this->ordersLinkage($server, $type, $entities[0], $relation, $request)) {
-                $rendering = \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation)));
-                if ($rendering !== [] && (!$batch || $this->executeLoad($server, $rendering, $type, $relation, $request, $linkages) === null)) {
-                    $this->loadOrdered($server, $rendering, $type, $relation, $request, $linkages);
+                // Otherwise the relation is not expanded into the compound document — but an
+                // EAGER monomorphic to-one (BelongsTo/MorphTo, or a withData() override) still
+                // emits its linkage `data` on every read regardless of ?include. Core never
+                // consults the load-state seam for an eager relation, so on an Eloquent page that
+                // is one lazy round-trip PER PARENT just to serialize identifiers — the N+1 the
+                // batcher sets out to eliminate ("preload via setRelation BEFORE any readValue").
+                // Preload it through the SAME batched fast path so the linkage renders from the
+                // loaded relation in ONE query for the whole page.
+                if ($batch) {
+                    $this->preloadEagerLinkage($server, $entities, $type, $relation, $request, $linkages);
                 }
+            };
 
-                continue;
-            }
-
-            // Otherwise the relation is not expanded into the compound document — but an
-            // EAGER monomorphic to-one (BelongsTo/MorphTo, or a withData() override) still
-            // emits its linkage `data` on every read regardless of ?include. Core never
-            // consults the load-state seam for an eager relation, so on an Eloquent page that
-            // is one lazy round-trip PER PARENT just to serialize identifiers — the N+1 the
-            // batcher sets out to eliminate ("preload via setRelation BEFORE any readValue").
-            // Preload it through the SAME batched fast path so the linkage renders from the
-            // loaded relation in ONE query for the whole page.
-            if ($batch) {
-                $this->preloadEagerLinkage($server, $entities, $type, $relation, $request, $linkages);
-            }
+            $steps[] = $this->step($load, $this->defersAny($relation->relatedTypes()));
         }
+
+        return $steps;
     }
 
     /**
-     * Walks a level of remote resources: each included relation's targets are found in the
-     * owner's answer when the owner included them, and otherwise loaded by id through their
-     * type's own provider, one call per type, under its scope and `view` gate. Each target is
-     * handed to the remote resource's answer, so the serializer renders it, and the walk
-     * descends into the targets as into any other level, so a local type reached back from a
-     * remote one batches and scopes its own relations. A target that doesn't come back is
-     * handed over as none, which leaves it out of the linkage. A relation rendered for its
-     * linkage alone loads only the local rows a scope or `view` gate could hide, for the same
-     * reason.
+     * Plans a level of remote resources: a step for each relation their descriptor lists and
+     * each type its targets take. A step finds each target in the owner's answer when the
+     * owner included it, and otherwise loads it by id through its type's own provider, one
+     * call per type, under its scope and `view` gate. Each target is handed to the remote
+     * resource's answer, so the serializer renders it, and the walk descends into the targets
+     * as into any other level, so a local type reached back from a remote one batches and
+     * scopes its own relations. A target that doesn't come back is handed over as none, which
+     * leaves it out of the linkage. A relation rendered for its linkage alone loads only the
+     * local rows a scope or `view` gate could hide, for the same reason.
      *
      * @param list<object>                                                            $entities
      * @param list<string>|null                                                       $allowedPaths
      * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages
      * @param array<string, bool>                                                     $reach
+     *
+     * @return list<array{load: \Closure(): list<IncludeGroup>, defers: bool}>
      */
-    private function preloadRemoteLevel(
+    private function planRemoteLevel(
         Server $server,
         array $entities,
         RemoteSerializer $serializer,
@@ -498,9 +633,10 @@ final class RelatedIncludeBatcher
         bool $batch,
         array &$linkages,
         array &$reach,
-    ): void {
+    ): array {
         $parents = \array_values(\array_filter($entities, static fn(object $entity): bool => $entity instanceof RemoteResourceObject));
 
+        $steps = [];
         foreach ($serializer->descriptor->relations as $relation) {
             $childPath = $basePath === '' ? $relation->name : $basePath . '.' . $relation->name;
             $included = $relation->includable
@@ -535,45 +671,51 @@ final class RelatedIncludeBatcher
                     continue;
                 }
 
-                $found = [];
-                $missing = [];
-                foreach ($byId as $id => $linking) {
-                    foreach ($remote ? $linking : [] as $parent) {
-                        $raw = $parent->index->find($targetType, (string) $id);
-                        if ($raw !== null) {
-                            $found[(string) $id] = new RemoteResourceObject($raw, $parent->index);
+                $load = function () use ($server, $targetType, $byId, $remote, $included, $request, $childPath, $maxDepth, $allowedPaths, $batch, &$linkages, &$reach): void {
+                    $found = [];
+                    $missing = [];
+                    foreach ($byId as $id => $linking) {
+                        foreach ($remote ? $linking : [] as $parent) {
+                            $raw = $parent->index->find($targetType, (string) $id);
+                            if ($raw !== null) {
+                                $found[(string) $id] = new RemoteResourceObject($raw, $parent->index);
 
-                            break;
+                                break;
+                            }
+                        }
+                        if (!isset($found[(string) $id])) {
+                            $missing[] = (string) $id;
                         }
                     }
-                    if (!isset($found[(string) $id])) {
-                        $missing[] = (string) $id;
-                    }
-                }
-                if ($missing !== [] && $this->providers->supportsType($targetType)) {
-                    foreach ($this->loadByIds($server, $targetType, $missing) as $id => $row) {
-                        if ($remote || $this->rows === null || $this->rows->allowsAs($row, $targetType)) {
-                            $found[$id] = $row;
+                    if ($missing !== [] && $this->providers->supportsType($targetType)) {
+                        foreach ($this->loadByIds($server, $targetType, $missing) as $id => $row) {
+                            if ($remote || $this->rows === null || $this->rows->allowsAs($row, $targetType)) {
+                                $found[$id] = $row;
+                            }
                         }
                     }
-                }
 
-                $targets = [];
-                foreach ($byId as $id => $linking) {
-                    $target = $found[(string) $id] ?? null;
-                    foreach ($linking as $parent) {
-                        $parent->index->remember($targetType, (string) $id, $target);
+                    $targets = [];
+                    foreach ($byId as $id => $linking) {
+                        $target = $found[(string) $id] ?? null;
+                        foreach ($linking as $parent) {
+                            $parent->index->remember($targetType, (string) $id, $target);
+                        }
+                        if ($target !== null) {
+                            $targets[\spl_object_id($target)] = $target;
+                        }
                     }
-                    if ($target !== null) {
-                        $targets[\spl_object_id($target)] = $target;
-                    }
-                }
 
-                if ($included) {
-                    $this->preloadLevel($server, \array_values($targets), $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
-                }
+                    if ($included) {
+                        $this->descend($server, \array_values($targets), $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
+                    }
+                };
+
+                $steps[] = $this->step($load, $this->defersAny([$targetType]));
             }
         }
+
+        return $steps;
     }
 
     /**
@@ -860,7 +1002,7 @@ final class RelatedIncludeBatcher
         };
 
         if ($included && $loaded !== null && $loaded['targets'] !== []) {
-            $this->preloadLevel($server, $loaded['targets'], $relation->relatedTypes()[0], $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+            $this->descend($server, $loaded['targets'], $relation->relatedTypes()[0], $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
         }
 
         if ($rest === []) {
@@ -1062,7 +1204,7 @@ final class RelatedIncludeBatcher
         }
         if ($targets !== null) {
             // Thread the root-scoped safeguards into the next level unchanged.
-            $this->preloadLevel($server, $targets, $relatedTypes[0], $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+            $this->descend($server, $targets, $relatedTypes[0], $request, $childPath, $maxDepth, $allowedPaths, $batch, $linkages, $reach);
 
             return;
         }
@@ -1082,7 +1224,7 @@ final class RelatedIncludeBatcher
         }
 
         foreach ($byType as $targetType => $targets) {
-            $this->preloadLevel($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch && $monomorphic, $linkages, $reach);
+            $this->descend($server, $targets, $targetType, $request, $childPath, $maxDepth, $allowedPaths, $batch && $monomorphic, $linkages, $reach);
         }
     }
 

@@ -1,0 +1,11 @@
+# Include levels are planned before they run
+
+The include batcher used to load each relation and descend into it before the next relation of the level started, so one request's reads to several remote owners queued behind each other. Each level is now planned as a list of steps, one per relation. A step over a type whose provider implements `DefersBatchesInterface` runs in a PHP fiber and pauses on the `Deferred` its read returns. Every other step runs as a plain call. Each step keeps the groups of targets it reaches instead of descending into them. Once every step of the level has started, the batcher settles each provider a step waits on, which sends all its queued reads at once, and then walks every step's groups as the next level. A remote read below a local relation then goes out with the other reads at its depth, so a request waits on one round of reads per level.
+
+Local include trees load breadth-first rather than depth-first. They run the same queries with the same bindings, in a different order. Nothing the walk reads depends on that order: the linkage, first pages and visited resources it collects are keyed by object and relation, and the depth and allowed-path limits travel with each group.
+
+## Considered options
+
+- A deferred result in the provider SPI's return types (a promise of a `RelatedBatch` or a row list). The SPI methods, `ScopedToOneTargets`, the windowed first-page reader and the read router all use a batch as soon as they get it, so each would have needed a split into "start" and "finish", and a custom provider's methods would have changed signature. A fiber lets a read wait where it stands and keeps the SPI as it is.
+- Letting a plain step descend at once, where the depth-first walk did, so a local tree kept its query order. The walk below a local relation then ran as a level of its own and settled its own reads, so `?include=agent.invoice,campaign.invoice` sent the agents' invoices on their own instead of with the campaigns' invoices.
+- An interface in core, shared with the bundle. Core has no include batcher and no data provider SPI to attach it to, and each adapter's deferral is tied to its own SPI and HTTP client, so the interface stays in each adapter with the same name and contract; core's list-in, list-out `RemoteTransportInterface` is the shared part.

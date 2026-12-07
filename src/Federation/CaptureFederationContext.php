@@ -12,7 +12,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Captures the headers a read from a remote type's owner forwards (`Authorization`, the W3C
  * trace context and `Accept-Language`) from each JSON:API request, and starts the remote
- * provider's per-request identity map afresh. The package adds it to every JSON:API route
+ * provider's per-request identity map afresh, clearing it again, with any read still started,
+ * once the request is handled. The package adds it to every JSON:API route
  * once a server registers a remote type.
  */
 final class CaptureFederationContext
@@ -42,6 +43,9 @@ final class CaptureFederationContext
             return $next($request);
         } finally {
             $this->holder->set(null);
+            // A long-lived worker keeps neither this request's resources nor a read it left
+            // started for the next request.
+            $this->provider->forget();
         }
     }
 }

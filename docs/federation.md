@@ -82,10 +82,11 @@ writable relation to a remote type, a foreign key the owner can't filter by, or
 An owner with a `base_uri` is read over HTTP with Laravel's `Http` client, so `Http::fake()`
 answers reads in your tests and the client's global middleware applies. Each read is a `GET`
 of `/{type}` or `/{type}/{id}` under the base URI, with `Accept: application/vnd.api+json`.
-The reads one batch needs go out together through `Http::pool()`, so they run concurrently. A
-read that times out or can't connect counts as an owner that didn't answer. `timeout` and
-`connect_timeout` are the `Http` client's own options, per owner; leave them out to keep the
-client's defaults.
+Every read the transport is handed at once goes out together through `Http::pool()`, so they
+run concurrently. Inside an include level a read starts sooner, as soon as it is queued
+([below](#one-include-levels-reads-go-out-together)). A read that times out or can't connect
+counts as an owner that didn't answer. `timeout` and `connect_timeout` are the `Http` client's
+own options, per owner; leave them out to keep the client's defaults.
 
 An owner with a `handler` is read in process through core's `InProcessTransport`, which hands
 each read to that PSR-15 request handler, built by the container. To serve an owner that is
@@ -186,6 +187,51 @@ so that no read's URL, the owner's base URI included, exceeds `max_url_length`. 
 of a remote type an owner's answer held is kept for the rest of the request with the fieldset
 it was read with, so a later lookup of the same resource sends nothing unless it needs a field
 that read left out. A filtered read is always sent.
+
+### One include level's reads go out together
+
+The include walk plans each level before it runs it, and the remote provider defers its reads
+([`DefersBatchesInterface`](custom-data-providers.md#deferring-reads-so-a-levels-reads-run-together)).
+So every remote read of one include level, across relations and owners, goes to the transport
+in one call. For a local `leads` type related to
+`campaigns` from one owner and `invoices` from another, `?include=campaign,invoice` sends both
+reads in one call, and the reads of each level below go out together too. A request waits on
+the slowest owner of each level rather than the sum of them. A request that two relations of a
+level queue alike goes out once.
+
+Local relations load in the same steps, and the walk descends into what every step reached
+only once the level has settled. So a remote read below a local relation goes out with the
+other reads at its depth. If `leads` also relate to a local `agent` that has an invoice,
+`?include=agent.invoice,campaign.invoice` reads the campaigns in one call and both sets of
+invoices in the next. A read outside an include walk, such as a related endpoint's own read,
+goes out at once.
+
+Over HTTP a level's reads don't wait for the level's local relations either. The HTTP
+transport starts each read as the walk queues it, on a curl multi handle, and the walk ticks
+that handle after each step of the level. When the level settles, its one call to the
+transport takes the started reads instead of sending them again and waits for their answers.
+curl moves a transfer only when it is ticked, one round trip of the connection or TLS
+handshake at a time. Over loopback a read is with its owner before the next local step starts.
+Over a network each handshake round trip waits for the next tick, so a read reaches its owner a
+step or more later. A request then takes about the longer of the level's local work and its
+slowest owner, rather than the two added up. In the package's socket tests, with a local
+`agent` that takes 400 ms to load and a `crm` owner that takes 400 ms to answer,
+`?include=campaign,agent` takes about 440 ms. Sent only when the level settled, the same read
+took about 860 ms.
+
+A started read's `timeout` counts from when the level settles and starts waiting for it, not
+from when it started. curl only checks a timeout when it is ticked, and checks it before it
+reads what has arrived, so the transport gives a started read no curl timeouts and keeps the
+deadline itself. An answer that arrived during a long local step is read when the level
+settles. A read that hasn't answered `timeout` seconds after that is cancelled and counts as
+an owner that didn't answer, the same as a timeout. No read is sent twice. `connect_timeout`
+isn't applied separately to a started read: a connection still being made when the level
+settles counts toward `timeout`. A read the walk started that no settle took, as when a request
+fails partway, is cancelled when the request ends.
+
+An in-process owner, a PHP without the curl extension, or a `transport` you configure that
+doesn't implement `StartsRemoteReadsInterface` gets the level's reads in one call when the
+level settles.
 
 ### Linkage and `admitsLinkage()`
 

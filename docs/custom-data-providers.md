@@ -202,6 +202,60 @@ Without the interface the handler calls `fetchCollection()` once per value with
 per partition. The Eloquent provider implements it with one windowed query where it can, and
 the in-memory provider pages its rows per value.
 
+### Deferring reads so a level's reads run together
+
+The batcher plans each include level before it runs it: every relation of the level becomes a
+step, and the steps run in order. Each step keeps the targets it reaches, and the batcher
+descends into all of them as the next level once every step has finished, so the include tree
+loads a level at a time. A tree whose providers answer straight away runs the same queries as
+a depth-first walk would, in level order.
+
+A provider whose reads are slow on their own, such as one that calls another service, can let
+a level's reads wait for one another by implementing
+[`DefersBatchesInterface`](../src/DataProvider/DefersBatchesInterface.php). Inside a read it
+queues the work, and returns the value of a [`Deferred`](../src/DataProvider/Deferred.php) it
+creates for it:
+
+```php
+use haddowg\JsonApiLaravel\DataProvider\Deferred;
+
+public function fetchMany(string $type, array $ids): array
+{
+    $deferred = new Deferred($this);
+    $this->queued[] = [$type, $ids, $deferred];
+
+    return $deferred->wait();
+}
+
+public function settleDeferred(): void
+{
+    [$queued, $this->queued] = [$this->queued, []];
+    $rows = $this->client->fetchAll($queued); // one round trip for every queued read
+    foreach ($queued as $index => [, , $deferred]) {
+        $deferred->resolve($rows[$index]);
+    }
+}
+```
+
+In a step of an include level, `wait()` pauses the step: the batcher runs each step that
+reads through such a provider in a PHP fiber. Once every step of the level has started, the
+batcher calls `settleDeferred()` on each provider a step waits on, resumes the steps, and then
+descends into all of their targets as one level. Anywhere else, `wait()` calls
+`settleDeferred()` at once, so the read behaves as if it were never queued. Resolve every
+deferred you queued, or `wait()` throws a `\LogicException`. A read that suspends its fiber any
+other way is refused with a `\LogicException`.
+
+A provider that starts each read as it queues it, such as a request sent to another service
+without waiting for the answer, can also implement
+[`ProgressesDeferredInterface`](../src/DataProvider/ProgressesDeferredInterface.php). The
+batcher then calls its `progressDeferred()` after each step of the level while a step waits on
+it, so the provider can move its reads along between the level's other steps.
+`progressDeferred()` must not wait for anything. `settleDeferred()` still resolves every
+deferred.
+
+The package's [remote provider](#remote-types) implements both interfaces. Steps over a type
+whose provider doesn't defer run as plain calls, never in a fiber.
+
 ## Remote types
 
 A [remote type](federation.md) is served by the package's own `RemoteDataProvider`, which
@@ -214,7 +268,9 @@ It implements the interfaces this page describes, against the owner rather than 
 reads a partitioned page, and `fetchRelatedCollectionBatch()` answers a relation whose parent
 holds the remote ids, keying every parent. Since it is not a reference provider, every
 relation into a remote type is read through it and never off your model. Its
-`fetchCollection()` throws.
+`fetchCollection()` throws. It also implements
+[`DefersBatchesInterface`](#deferring-reads-so-a-levels-reads-run-together), so one include
+level's reads to every owner go to the transport together.
 
 A model that holds a remote id returns it from the relation's attribute or getter, as a
 `RemoteResourceObject::identifier('favorites', $id)`, a plain id, or a list of either. The

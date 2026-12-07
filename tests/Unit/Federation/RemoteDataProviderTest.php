@@ -35,10 +35,12 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataProvider\CollectionCriteria;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyParents;
+use haddowg\JsonApiLaravel\DataProvider\IncludeLevelRun;
 use haddowg\JsonApiLaravel\DataProvider\RemoteDataProvider;
 use haddowg\JsonApiLaravel\Federation\FederationContextHolder;
 use haddowg\JsonApiLaravel\Federation\RemoteRelationGuard;
 use haddowg\JsonApiLaravel\Federation\RemoteTypeRegistry;
+use haddowg\JsonApiLaravel\Federation\StartsRemoteReadsInterface;
 use haddowg\JsonApiLaravel\Operation\TargetResolver;
 use haddowg\JsonApiLaravel\Server\ServerFactory;
 use haddowg\JsonApiLaravel\Server\ServerRegistry;
@@ -468,10 +470,39 @@ final class RemoteDataProviderTest extends TestCase
         $this->provider()->fetchMany('campaigns', ['c2']);
     }
 
+    #[Test]
+    public function aReadInAnIncludeStepStartsWhenItIsQueuedAndIsSentWhenTheLevelSettles(): void
+    {
+        $transport = new StartingTransport(static fn(RemoteRequest $request): array => ['data' => [self::campaign('c1')]]);
+        $provider = $this->provider(transport: $transport);
+        /** @var IncludeLevelRun<string> $run */
+        $run = new IncludeLevelRun();
+
+        self::assertNull($run->start(static fn(): array => self::ids($provider->fetchMany('campaigns', ['c1'])), true));
+        self::assertSame(['start /campaigns?filter[id]=c1', 'progress'], $transport->events, 'the read starts as it is queued');
+
+        self::assertNull($run->start(static fn(): array => self::ids($provider->fetchMany('campaigns', ['c1'])), true));
+        self::assertSame(['local'], $run->start(static fn(): array => ['local'], false));
+        self::assertSame(['start /campaigns?filter[id]=c1', 'progress', 'start /campaigns?filter[id]=c1', 'progress', 'progress'], $transport->events, 'each step moves the reads along');
+
+        self::assertSame(['c1', 'c1'], $run->settle());
+        self::assertSame('send /campaigns?filter[id]=c1', $transport->events[\array_key_last($transport->events)], 'the level settles with one send of the request');
+        self::assertCount(1, $transport->sent);
+    }
+
+    #[Test]
+    public function aReadOutsideAnIncludeLevelIsSentWithoutStarting(): void
+    {
+        $transport = new StartingTransport(static fn(RemoteRequest $request): array => ['data' => [self::campaign('c1')]]);
+
+        self::assertSame(['c1'], self::ids($this->provider(transport: $transport)->fetchMany('campaigns', ['c1'])));
+        self::assertSame(['send /campaigns?filter[id]=c1'], $transport->events);
+    }
+
     /**
      * @param array<string, string> $baseUris
      */
-    private function provider(int $maxUrlLength = RemoteDataProvider::DEFAULT_MAX_URL_LENGTH, ?FederationContextHolder $context = null, array $baseUris = []): RemoteDataProvider
+    private function provider(int $maxUrlLength = RemoteDataProvider::DEFAULT_MAX_URL_LENGTH, ?FederationContextHolder $context = null, array $baseUris = [], ?RemoteTransportInterface $transport = null): RemoteDataProvider
     {
         $logged = &$this->logged;
         $logger = new class ($logged) extends AbstractLogger {
@@ -486,9 +517,9 @@ final class RemoteDataProviderTest extends TestCase
             }
         };
 
-        $transport = $this->transport;
+        $transport ??= $this->transport;
 
-        return new RemoteDataProvider($this->types, static fn(): RecordingTransport => $transport, $context ?? new FederationContextHolder(), fn(): ServerRegistry => $this->servers, ['default', 'admin'], $logger, $maxUrlLength, ownerBaseUris: $baseUris);
+        return new RemoteDataProvider($this->types, static fn(): RemoteTransportInterface => $transport, $context ?? new FederationContextHolder(), fn(): ServerRegistry => $this->servers, ['default', 'admin'], $logger, $maxUrlLength, ownerBaseUris: $baseUris);
     }
 
     /**
@@ -610,6 +641,47 @@ final class RecordingTransport implements RemoteTransportInterface
         }
 
         return $documents;
+    }
+}
+
+/**
+ * Records each start, progress and send, and answers each read when it is sent.
+ */
+final class StartingTransport implements StartsRemoteReadsInterface
+{
+    /** @var list<string> */
+    public array $events = [];
+
+    /** @var list<RemoteRequest> */
+    public array $sent = [];
+
+    /**
+     * @param \Closure(RemoteRequest): ?array<string, mixed> $answer
+     */
+    public function __construct(private readonly \Closure $answer) {}
+
+    public function send(array $requests): array
+    {
+        $documents = [];
+        foreach ($requests as $request) {
+            $this->events[] = 'send ' . \urldecode($request->uri());
+            $this->sent[] = $request;
+            $documents[] = new RemoteDocument($request, 200, ($this->answer)($request));
+        }
+
+        return $documents;
+    }
+
+    public function start(array $requests): void
+    {
+        foreach ($requests as $request) {
+            $this->events[] = 'start ' . \urldecode($request->uri());
+        }
+    }
+
+    public function progress(): void
+    {
+        $this->events[] = 'progress';
     }
 }
 
