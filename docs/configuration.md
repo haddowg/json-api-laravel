@@ -141,13 +141,17 @@ cap is a `400`.
 ## `pagination`
 
 ```php
-'pagination' => ['max_per_page' => 100],
+'pagination' => ['max_per_page' => 100, 'max_partitions' => 50],
 ```
 
 `max_per_page` clamps the client-controlled page size for the built-in page paginator (a
 page-size DoS bound — the request stays `200`, the size is just capped). Set `0` to disable
 the built-in default paginator (collections then render unpaginated unless a resource
 declares its own). See [pagination](pagination.md).
+
+`max_partitions` is the most values one [partitioned page](pagination.md#partitioned-pages-pagepartition)
+may ask for. More is a `400` `PAGE_PARTITION_LIMIT_EXCEEDED`. It applies to every server and
+must be at least 1; a lower value fails when the first server is built.
 
 ## `profiles`
 
@@ -170,6 +174,10 @@ sends it, and a response advertises it whenever the request narrows an attribute
 its keys. Without `NestedFieldsetsProfile` a request still selects keys of an attribute
 declaring a [nested fieldset](resources.md#nested-fieldsets), but the
 response no longer advertises the profile.
+
+Core's `PartitionedPagesProfile` isn't a default. Append it after the built-ins and a response
+to a [partitioned page](pagination.md#partitioned-pages-pagepartition) names it in
+`jsonapi.profile` and the `Content-Type`.
 
 Trim an entry to stop recognizing and advertising that profile; its OpenAPI parameters go
 with it. Append your own `ProfileInterface` class to recognize a custom profile. Keep the

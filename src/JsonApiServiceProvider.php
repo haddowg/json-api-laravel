@@ -982,6 +982,9 @@ final class JsonApiServiceProvider extends ServiceProvider
             $version = config('jsonapi.version', '1.1');
             /** @var int $maxPerPage */
             $maxPerPage = config('jsonapi.pagination.max_per_page', 100);
+            $maxPartitions = config('jsonapi.pagination.max_partitions', \haddowg\JsonApi\Server\Server::DEFAULT_MAX_PAGE_PARTITIONS);
+            // Core refuses a cap below one when it builds the server.
+            $maxPartitions = \is_numeric($maxPartitions) ? (int) $maxPartitions : \haddowg\JsonApi\Server\Server::DEFAULT_MAX_PAGE_PARTITIONS;
             /** @var int $maxIncludeDepth */
             $maxIncludeDepth = config('jsonapi.max_include_depth', 0);
             /** @var bool $strict */
@@ -1109,6 +1112,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                         ? static fn(): ScopeEnforcer => self::scopeEnforcer($app, $server)
                         : null,
                     $relatedOnlyTypes,
+                    $maxPartitions,
                 );
             }
 

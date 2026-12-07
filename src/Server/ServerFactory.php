@@ -32,9 +32,9 @@ use Psr\Http\Message\StreamFactoryInterface;
  * registered through core's lazy container resolver so a resource can have real
  * constructor dependencies; its base URI + JSON:API version; the PSR-17 factories; the
  * server-wide default paginator (the built-in {@see PagePaginator} capped at the
- * configured `max_per_page`, or none when the cap is 0); the include-depth cap and the
- * strict-query-parameter toggle; the default output timezone; and the read operation
- * handler.
+ * configured `max_per_page`, or none when the cap is 0); the partitioned-page cap; the
+ * include-depth cap and the strict-query-parameter toggle; the default output timezone; and
+ * the read operation handler.
  *
  * It deliberately does NOT install core's PSR-15 middleware chain — the Laravel
  * integration drives the request lifecycle from the invokable controller, which calls
@@ -161,6 +161,8 @@ final class ServerFactory
         // table builds this server's metadata, which reads the server back.
         private readonly ?\Closure $scopeEnforcer = null,
         private readonly array $relatedOnlyTypes = [],
+        // The most values one partitioned page may ask for (`pagination.max_partitions`).
+        private readonly int $maxPagePartitions = Server::DEFAULT_MAX_PAGE_PARTITIONS,
     ) {}
 
     /**
@@ -178,6 +180,7 @@ final class ServerFactory
             ->withPsr17($this->responseFactory, $this->streamFactory)
             ->withDefaultPaginator($this->maxPerPage > 0 ? PagePaginator::make()->withMaxPerPage($this->maxPerPage) : null)
             ->withMaxIncludeDepth($this->maxIncludeDepth > 0 ? $this->maxIncludeDepth : null)
+            ->withMaxPagePartitions($this->maxPagePartitions)
             ->withStrictQueryParameters($this->strictQueryParameters)
             ->withOutputTimezone($this->outputTimezone)
             ->withLinkObjects($this->linkObjects)

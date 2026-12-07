@@ -109,9 +109,13 @@ return [
     | paginator entirely (collections then render unpaginated unless a resource
     | declares its own).
     |
+    | `max_partitions` caps the values one partitioned page (`page[partition]`) may
+    | ask for. More is a 400 PAGE_PARTITION_LIMIT_EXCEEDED. It must be at least 1.
+    |
     */
     'pagination' => [
         'max_per_page' => 100,
+        'max_partitions' => 50,
     ],
 
     /*
