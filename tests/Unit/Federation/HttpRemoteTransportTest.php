@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\TestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /**
  * @internal
@@ -129,17 +130,14 @@ final class HttpRemoteTransportTest extends TestCase
     }
 
     #[Test]
-    public function a_started_read_not_answered_within_its_timeout_of_the_send_is_cancelled(): void
+    #[TestWith([true], 'blocking in select')]
+    #[TestWith([false], 'without a select timeout to raise')]
+    public function a_started_read_not_answered_within_its_timeout_of_the_send_is_cancelled(bool $raisesSelectTimeout): void
     {
         // A local socket nobody accepts on: the connection completes and the read is never answered.
         $owner = \stream_socket_server('tcp://127.0.0.1:0');
         self::assertNotFalse($owner);
-        $transport = new HttpRemoteTransport(['crm' => ['base_uri' => 'http://' . \stream_socket_get_name($owner, false), 'timeout' => 0.2]], static function (): Factory {
-            $http = Http::getFacadeRoot();
-            \assert($http instanceof Factory);
-
-            return $http;
-        });
+        $transport = $this->realTransport('http://' . \stream_socket_get_name($owner, false), 0.2, $raisesSelectTimeout);
 
         $transport->start([new RemoteRequest('crm', '/contacts')]);
         \usleep(300_000);
@@ -151,6 +149,34 @@ final class HttpRemoteTransportTest extends TestCase
         self::assertSame(0, $document->status);
         self::assertGreaterThanOrEqual(0.19, $elapsed, 'the timeout runs from when the send waits');
         self::assertLessThan(1.0, $elapsed);
+    }
+
+    #[Test]
+    #[TestWith([true], 'blocking in select')]
+    #[TestWith([false], 'without a select timeout to raise')]
+    public function a_started_read_an_owner_answers_is_answered(bool $raisesSelectTimeout): void
+    {
+        $owner = \proc_open(
+            [\PHP_BINARY, '-S', $address = self::freeAddress(), \dirname(__DIR__, 2) . '/Fixtures/FederatedLeads/owner-server.php'],
+            [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']],
+            $pipes,
+            null,
+            ['OWNER_DELAY_MS' => '100'],
+        );
+        self::assertIsResource($owner);
+        try {
+            self::awaitListening($address);
+            $transport = $this->realTransport('http://' . $address, 2.0, $raisesSelectTimeout);
+
+            $transport->start([new RemoteRequest('crm', '/campaigns', ['filter[id]' => 'c1'])]);
+            [$document] = $transport->send([new RemoteRequest('crm', '/campaigns', ['filter[id]' => 'c1'])]);
+
+            self::assertSame(200, $document->status);
+            self::assertSame('c1', $document->resources()[0]->id());
+        } finally {
+            \proc_terminate($owner);
+            \proc_close($owner);
+        }
     }
 
     #[Test]
@@ -203,6 +229,42 @@ final class HttpRemoteTransportTest extends TestCase
 
             return $http;
         });
+    }
+
+    private function realTransport(string $baseUri, float $timeout, bool $raisesSelectTimeout): HttpRemoteTransport
+    {
+        return new HttpRemoteTransport(['crm' => ['base_uri' => $baseUri, 'timeout' => $timeout]], static function (): Factory {
+            $http = Http::getFacadeRoot();
+            \assert($http instanceof Factory);
+
+            return $http;
+        }, $raisesSelectTimeout);
+    }
+
+    private static function freeAddress(): string
+    {
+        $probe = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertNotFalse($probe);
+        $address = (string) \stream_socket_get_name($probe, false);
+        \fclose($probe);
+
+        return $address;
+    }
+
+    private static function awaitListening(string $address): void
+    {
+        $deadline = \microtime(true) + 5;
+        while (\microtime(true) < $deadline) {
+            $connection = @\stream_socket_client('tcp://' . $address, $errno, $error, 0.1);
+            if ($connection !== false) {
+                \fclose($connection);
+
+                return;
+            }
+            \usleep(20_000);
+        }
+
+        self::fail('The owner on ' . $address . ' did not start.');
     }
 
     private static function contacts(): RemoteTypeDescriptor

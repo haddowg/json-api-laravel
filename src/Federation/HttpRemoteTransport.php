@@ -39,7 +39,19 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
      */
     private const float WAIT = 0.05;
 
+    /**
+     * The longest {@see send()} sleeps between ticks when it can't block in curl's select, in
+     * seconds.
+     */
+    private const float SLEEP = 0.002;
+
     private ?CurlMultiHandler $handler = null;
+
+    /**
+     * The handle's select timeout, `false` when this Guzzle has none to raise, `null` until
+     * {@see block()} first looks.
+     */
+    private \ReflectionProperty|false|null $selectTimeout = null;
 
     /**
      * The started reads no {@see send()} has taken yet, by request key.
@@ -51,10 +63,12 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
     /**
      * @param array<string, array{base_uri: string, timeout?: float|int|null, connect_timeout?: float|int|null}> $owners owner name => its base URI and timeouts in seconds
      * @param \Closure(): Factory                                                                                $http   the application's Http client factory, read per batch so `Http::fake()` applies
+     * @param bool                                                                                               $raisesSelectTimeout @internal a test seam: `false` waits as a Guzzle without `selectTimeout` would
      */
     public function __construct(
         private readonly array $owners,
         private readonly \Closure $http,
+        private readonly bool $raisesSelectTimeout = true,
     ) {}
 
     public function send(array $requests): array
@@ -186,7 +200,7 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
                 return;
             }
 
-            self::block($handler, $wait);
+            $this->block($handler, $wait);
         }
     }
 
@@ -240,16 +254,29 @@ final class HttpRemoteTransport implements StartsRemoteReadsInterface
     /**
      * Ticks `$handler`, blocking up to `$seconds` in curl's select until a read has something
      * to read. Guzzle takes the select timeout only in its constructor, and progress() needs it
-     * at zero, so it is raised for this tick alone.
+     * at zero, so it is raised for this tick alone. A Guzzle without the private property
+     * ticks and sleeps instead.
      */
-    private static function block(CurlMultiHandler $handler, float $seconds): void
+    private function block(CurlMultiHandler $handler, float $seconds): void
     {
-        $select = new \ReflectionProperty(CurlMultiHandler::class, 'selectTimeout');
-        $select->setValue($handler, $seconds);
+        if ($this->selectTimeout === null) {
+            $this->selectTimeout = $this->raisesSelectTimeout && (new \ReflectionClass(CurlMultiHandler::class))->hasProperty('selectTimeout')
+                ? new \ReflectionProperty(CurlMultiHandler::class, 'selectTimeout')
+                : false;
+        }
+
+        if ($this->selectTimeout === false) {
+            self::tick($handler);
+            \usleep((int) (\min(self::SLEEP, $seconds) * 1_000_000));
+
+            return;
+        }
+
+        $this->selectTimeout->setValue($handler, $seconds);
         try {
             self::tick($handler);
         } finally {
-            $select->setValue($handler, 0.0);
+            $this->selectTimeout->setValue($handler, 0.0);
         }
     }
 

@@ -8,6 +8,6 @@ Started reads no `send()` took, as when a request fails partway, are cancelled w
 
 ## Considered options
 
-- Ticking with Guzzle's default `select_timeout` of one second. A tick blocks in select while a transfer is active, so moving reads along between local steps would wait for up to a second while an owner works. The handle is built with a select timeout of zero, and `send()` raises it for its own ticks only, through reflection on the handler's private `selectTimeout`, which Guzzle 7 and 8 both have, since Guzzle takes it only in the constructor.
+- Ticking with Guzzle's default `select_timeout` of one second. A tick blocks in select while a transfer is active, so moving reads along between local steps would wait for up to a second while an owner works. The handle is built with a select timeout of zero, and `send()` raises it for its own ticks only, through reflection on the handler's private `selectTimeout`, which Guzzle 7 and 8 both have, since Guzzle takes it only in the constructor. A Guzzle without that property doesn't break `send()`: it ticks and sleeps for 2 ms, or less when a deadline is nearer, with the same deadlines and cancelling.
 - Keeping curl's per-owner timeouts and sending a read that timed out before the settle again. The owner then sees a duplicate GET.
 - A promise in `RemoteTransportInterface` itself. Core and the bundle would need the change together, and core's in-process transport has nothing to start early.
