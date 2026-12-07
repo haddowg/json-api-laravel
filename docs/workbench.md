@@ -113,8 +113,9 @@ Both checkouts must then resolve the same core, for example by symlinking the sa
 `../json-api`.
 
 The two conformance suites also share response documents
-(`tests/Fixtures/IdentifiedMorphMany/documents` here). The package carries the bundle's copy under
-`conformance/identified-morph-many`, and `composer byte-compat` diffs the two as well.
+(`tests/Fixtures/IdentifiedMorphMany/documents` and `tests/Fixtures/PartitionedPages/documents`
+here). The package carries the bundle's copies under `conformance/identified-morph-many` and
+`conformance/partitioned-pages`, and `composer byte-compat` diffs each pair as well.
 
 ### Pinning the bundle documents
 

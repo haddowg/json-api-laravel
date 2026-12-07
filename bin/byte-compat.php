@@ -121,7 +121,10 @@ diffFamily('JSON-Schema', __DIR__ . '/normalize-json-schema.php', $buildDir, $sp
 
 // --- The shared response documents both conformance suites assert against -------------
 // Each suite compares its responses to its own copy byte for byte, so the copies must match.
-foreach ([['IdentifiedMorphMany', 'tests/Fixtures/IdentifiedMorphMany/documents', 'conformance/identified-morph-many']] as [$label, $laravelDir, $bundleDir]) {
+foreach ([
+    ['IdentifiedMorphMany', 'tests/Fixtures/IdentifiedMorphMany/documents', 'conformance/identified-morph-many'],
+    ['PartitionedPages', 'tests/Fixtures/PartitionedPages/documents', 'conformance/partitioned-pages'],
+] as [$label, $laravelDir, $bundleDir]) {
     if (!\is_dir("{$specsPath}/{$bundleDir}")) {
         fail("the bundle documents in {$specsPath} have no {$bundleDir}/.");
     }

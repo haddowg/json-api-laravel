@@ -9,6 +9,7 @@ use haddowg\JsonApi\Pagination\MultiPaginator;
 use haddowg\JsonApi\Pagination\OffsetPaginator;
 use haddowg\JsonApi\Pagination\PagePaginator;
 use haddowg\JsonApi\Pagination\PaginatorInterface;
+use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Constraint\MinLength;
 use haddowg\JsonApi\Resource\Field\Accessor;
@@ -24,6 +25,7 @@ use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Field\Time;
 use haddowg\JsonApi\Resource\Filter\DateRange;
 use haddowg\JsonApi\Resource\Filter\Where;
+use haddowg\JsonApi\Resource\Filter\WhereIdIn;
 use haddowg\JsonApi\Resource\Filter\WhereIn;
 use haddowg\JsonApi\Resource\Link\DeclaredLink;
 use haddowg\JsonApi\Resource\Sort\SortByField;
@@ -50,14 +52,21 @@ use Workbench\App\MusicCatalog\Support\CatalogConfig;
  * Its declared `preview` link is a link object with typed meta, left out for a track with
  * no duration.
  *
- * (The Symfony example additionally binds a hand-written `TrackSerializer` with a DI
- * constructor arg via `serializer:`; the Laravel `AsJsonApiResource` attribute does not
- * yet carry a serializer override, so the default serializer renders the same wire shape.)
+ * (The Symfony example binds a hand-written `TrackSerializer` with a DI constructor arg via
+ * `serializer:`, which it surfaces as `meta.served_by`. This resource renders the same
+ * meta from {@see getMeta()}, so both examples render a track byte for byte.)
  */
 #[AsJsonApiResource(server: ['default', 'admin'])]
 final class TrackResource extends AbstractResource
 {
     public static string $type = 'tracks';
+
+    public function __construct()
+    {
+        // A client may count the collection with `?withCount=_self_`, which on a
+        // partitioned page counts each partition.
+        $this->countable();
+    }
 
     public function fields(): array
     {
@@ -136,7 +145,11 @@ final class TrackResource extends AbstractResource
             PagePaginator::make()->withMaxPerPage(CatalogConfig::MAX_PER_PAGE),
             CursorPaginator::make()->withMaxPerPage(CatalogConfig::MAX_PER_PAGE),
             OffsetPaginator::make()->withMaxPerPage(CatalogConfig::MAX_PER_PAGE),
-        )->default('page');
+        )->default('page')
+            // `GET /tracks?filter[album]=1,2&page[partition]=album` answers the first page of
+            // each album's tracks in one read; `playlist` does the same per playlist, where a
+            // track on two playlists sits in both partitions.
+            ->partitionableBy('album', 'playlist');
     }
 
     public function filters(): array
@@ -149,6 +162,10 @@ final class TrackResource extends AbstractResource
             // Reached through the album: its `availableFrom` is a Date, so the range takes
             // full dates and compares calendar days, as it would on the album itself.
             DateRange::make('albumAvailableFrom', 'availableFrom')->through('album'),
+            // The tracks of these albums, and of these playlists. Each is a list of ids, so
+            // pagination() can partition a page by it.
+            WhereIdIn::make('album')->acceptsList(),
+            WhereIdIn::make('playlist')->through('playlists')->acceptsList(),
         ];
     }
 
@@ -159,6 +176,11 @@ final class TrackResource extends AbstractResource
             // see sorts as a null title would.
             SortByField::make('albumTitle', 'title')->through('album')->describedAs('By the title of the track\'s album.'),
         ];
+    }
+
+    public function getMeta(mixed $object, JsonApiRequestInterface $request): array
+    {
+        return ['served_by' => 'music-catalog'];
     }
 
     public function getType(mixed $object): string

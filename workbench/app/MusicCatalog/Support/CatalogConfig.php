@@ -22,7 +22,7 @@ use Workbench\App\MusicCatalog\Security\CatalogScopes;
  *
  * The `info` block and advertised base URIs are normalized away by the byte-compat diff,
  * but are set here anyway so the served/exported document is correct in its own right;
- * `servers`, `tags`, `security`, `max_include_depth` and `pagination.max_per_page` are
+ * `servers`, `tags`, `security`, `max_include_depth`, `profiles` and `pagination.max_per_page` are
  * compared verbatim and MUST match the bundle cell-for-cell.
  */
 final class CatalogConfig
@@ -35,6 +35,22 @@ final class CatalogConfig
      */
     public const int MAX_PER_PAGE = 50;
 
+    /**
+     * The most values one partitioned page may ask for, as the bundle example sets it.
+     */
+    public const int MAX_PARTITIONS = 5;
+
+    /**
+     * @var list<class-string<\haddowg\JsonApi\Schema\Profile\ProfileInterface>>
+     */
+    public const array PROFILES = [
+        \haddowg\JsonApi\Pagination\CursorPaginationProfile::class,
+        \haddowg\JsonApi\Schema\Profile\CountableProfile::class,
+        \haddowg\JsonApi\Schema\Profile\RelationshipQueriesProfile::class,
+        \haddowg\JsonApi\Schema\Profile\NestedFieldsetsProfile::class,
+        \haddowg\JsonApi\Schema\Profile\PartitionedPagesProfile::class,
+    ];
+
     public static function apply(Repository $config): void
     {
         // A configured base is used verbatim, so it carries the `default` server's `api` prefix.
@@ -44,6 +60,12 @@ final class CatalogConfig
         // value; core's default is 3) so the include-parameter enums match.
         $config->set('jsonapi.max_include_depth', 2);
         $config->set('jsonapi.pagination.max_per_page', self::MAX_PER_PAGE);
+        // A partitioned page (`page[partition]`) may ask for at most this many values. The
+        // default is 50; set low here so the refusal is easy to witness.
+        $config->set('jsonapi.pagination.max_partitions', self::MAX_PARTITIONS);
+        // The four built-in profiles, plus Partitioned Pages, which a server applies to the
+        // response of every `page[partition]` read and advertises once registered.
+        $config->set('jsonapi.profiles', self::PROFILES);
         $config->set('jsonapi.atomic_operations.enabled', true);
         $config->set('jsonapi.atomic_operations.path', '/operations');
         $config->set('jsonapi.atomic_operations.scopes', ['batch']);
