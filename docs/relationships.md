@@ -136,6 +136,24 @@ GET /api/users/1?include=playlists.owner
   runs as each resource renders, so it applies only to requests that render the relation,
   and the OpenAPI document still lists the path.
 
+### Computed relations
+
+A relation can take its value from a closure instead of a relation method:
+
+```php
+BelongsTo::make('creator', 'users')
+    ->extractUsing(static fn(Import $import): ?User => $import->createdBy),
+```
+
+The closure runs once per parent, whether the relation is included or renders only its
+linkage, and a closure returning `null` renders `data: null`. When it reads an Eloquent
+relation as a property, the batcher turns on Eloquent's relationship autoloading for the
+parents first, so that read loads for the whole page in one query rather than once per
+parent. A read through the method, `$import->createdBy()->first()`, still queries per parent.
+Autoloading stays on for those models for the rest of the request.
+[Computed relations and relationship autoloading](eloquent.md#computed-relations-and-relationship-autoloading)
+has the details.
+
 ## `?withCount` (the Countable profile)
 
 A `countable()` to-many can report its size from the primary request, pushed down as a `COUNT`

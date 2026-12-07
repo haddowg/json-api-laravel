@@ -26,7 +26,7 @@ Existing tests are the contract: seed correct data to satisfy them, never edit a
 
 ## Conventions
 
-- **Namespace** `haddowg\JsonApiLaravel\`; PHP `^8.3` (8.3 / 8.4 / 8.5); Laravel `^12 || ^13`
+- **Namespace** `haddowg\JsonApiLaravel\`; PHP `^8.3` (8.3 / 8.4 / 8.5); Laravel `^12.8 || ^13`
   via the `illuminate/*` components. PHPUnit 12, PHPStan L9 + Larastan, PER-CS 2.0 (php-cs-fixer).
 - **Conventional Commits** for every commit and PR title (PRs are squash-merged; release-please
   drives versioning). Mark a breaking change with `!` or a `BREAKING CHANGE:` footer. PR

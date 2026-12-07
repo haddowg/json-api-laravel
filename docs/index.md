@@ -39,7 +39,7 @@ documents only the Laravel affordance around it.
 | Requirement | Version | Why |
 | --- | --- | --- |
 | PHP | 8.3, 8.4, or 8.5 | The package uses typed class constants (8.3+). 8.3 is a hard floor. |
-| Laravel | `^12.0 \|\| ^13.0` | Depends on the `illuminate/*` components, not `laravel/framework`. Laravel 11 is EOL. |
+| Laravel | `^12.8 \|\| ^13.0` | Depends on the `illuminate/*` components, not `laravel/framework`. Laravel 11 is EOL. 12.8 is the first release with the Eloquent relationship autoloading the include batcher turns on for computed relations. |
 | `nyholm/psr7` + `symfony/psr-http-message-bridge` | latest | Hard runtime deps. The controller converts the Illuminate request to PSR-7 to drive core, then bridges the PSR-7 response back. |
 
 ## Install

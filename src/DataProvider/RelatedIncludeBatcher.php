@@ -10,7 +10,9 @@ use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Pagination\PaginatorInterface;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Request\RelatedQuery;
+use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
+use haddowg\JsonApi\Resource\Field\PivotRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\FilterDefaults;
 use haddowg\JsonApi\Schema\Profile\RelationshipQueriesProfile;
@@ -105,6 +107,15 @@ use Illuminate\Database\Eloquent\Relations\Relation as EloquentRelation;
  * or off, since nothing else can read them ({@see IdentifiedMorphTargets}): every type's
  * when included, and the nested include walk continues from them, otherwise only the guarded
  * types', so a hidden target's linkage renders as none.
+ *
+ * A computed relation (declared with `extractUsing()`) that renders at a level, included or as
+ * linkage, turns on Eloquent's relationship autoloading for that level's models before any of its
+ * closures run, so a closure reading `$model->relation` loads it for the whole level in one
+ * query. Its closure then runs once per parent here and its value is handed to core as
+ * out-of-band linkage, so the render doesn't run it again, and an included one's targets seed the
+ * next level. One reaching a scoped type, read through a foreign key or a stored pair, or read
+ * through a provider for its order, a filter default, a first page or pivot values keeps that
+ * path, with autoloading still on. Batching off turns both off.
  *
  * The `on()` eager-load pass the bundle also runs (flattened to-one chains) is a
  * flattened-attribute concern with no declarations in this package yet, so it is a
@@ -304,17 +315,28 @@ final class RelatedIncludeBatcher
             ? []
             : \array_flip($resource->getDefaultIncludedRelationships($entities[0]));
 
+        // A relation in the effective ?include tree — includable, requested-or-default,
+        // within the depth cap AND the allowed-paths whitelist (each resolved once off
+        // the first entity as the representative; the transformer stays the per-object
+        // rendering authority) — is loaded AND recursed into for nested includes.
+        $includes = [];
         foreach ($relations as $relation) {
             $childPath = $basePath === '' ? $relation->name() : $basePath . '.' . $relation->name();
-
-            // A relation in the effective ?include tree — includable, requested-or-default,
-            // within the depth cap AND the allowed-paths whitelist (each resolved once off
-            // the first entity as the representative; the transformer stays the per-object
-            // rendering authority) — is loaded AND recursed into for nested includes.
-            $included = $relation->isIncludableFor($request, $entities[0])
+            $includes[$relation->name()] = $relation->isIncludableFor($request, $entities[0])
                 && $request->isIncludedRelationship($basePath, $relation->name(), $defaults)
                 && ($maxDepth === null || (\substr_count($childPath, '.') + 1) <= $maxDepth)
                 && ($allowedPaths === null || \in_array($childPath, $allowedPaths, true));
+        }
+
+        // Decided before any closure runs, since a relation the closures load reports loaded.
+        $computed = $batch ? $this->renderingComputed($server, $entities, $type, $relations, $request, $includes) : [];
+        if ($computed !== []) {
+            self::autoloadRelations($entities);
+        }
+
+        foreach ($relations as $relation) {
+            $childPath = $basePath === '' ? $relation->name() : $basePath . '.' . $relation->name();
+            $included = $includes[$relation->name()];
 
             if (IdentifiedMorphTargets::identifies($relation)) {
                 if (!$included) {
@@ -406,6 +428,17 @@ final class RelatedIncludeBatcher
                 $targets = $this->loadScoped($server, $entities, $type, $relation, $request, $included, $linkages);
                 if ($included) {
                     foreach ($targets as $targetType => $typed) {
+                        $this->preloadLevel($server, $typed, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
+                    }
+                }
+
+                continue;
+            }
+
+            if (\array_key_exists($relation->name(), $computed) && $this->suppliesComputed($server, $type, $entities[0], $relation, $request)) {
+                $targets = $this->supplyComputed($computed[$relation->name()], $relation, $request, $linkages);
+                if ($included) {
+                    foreach ($this->byType($server, $relation, $targets) as $targetType => $typed) {
                         $this->preloadLevel($server, $typed, $targetType, $request, $childPath, $maxDepth, $allowedPaths, true, $batch, $linkages, $reach);
                     }
                 }
@@ -681,6 +714,11 @@ final class RelatedIncludeBatcher
         array &$linkages,
         array &$reach,
     ): void {
+        // The sparse fieldset leaves it out, so nothing renders it.
+        if (!$included && !self::rendersField($request, $type, $relation)) {
+            return;
+        }
+
         $rendering = $included
             ? $entities
             : \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation)));
@@ -1052,6 +1090,120 @@ final class RelatedIncludeBatcher
         $linkages[\spl_object_id($entity)][$relation->name()] = $relation->isToMany()
             ? new RelationshipLinkage($loaded)
             : ($loaded === [] ? ToOneRelationshipLinkage::none() : ToOneRelationshipLinkage::to($loaded[0]));
+    }
+
+    /**
+     * The parents each computed relation of the level renders data for, keyed by relation name:
+     * every parent when it is included, otherwise those whose linkage renders anyway. A relation
+     * that renders for none is left out. A computed relation is one declared with
+     * `extractUsing()`, other than one whose linkage comes from a stored pair or a foreign key.
+     *
+     * @param list<object>            $entities
+     * @param list<RelationInterface> $relations
+     * @param array<string, bool>     $includes  whether each relation is included, by name
+     *
+     * @return array<string, non-empty-list<object>>
+     */
+    private function renderingComputed(Server $server, array $entities, string $type, array $relations, JsonApiRequestInterface $request, array $includes): array
+    {
+        $computed = [];
+        foreach ($relations as $relation) {
+            if (!$relation instanceof AbstractFieldValue || !$relation->extractsThroughHook()
+                || IdentifiedMorphTargets::identifies($relation)
+                || IdentifiedMorphMembers::identifies($relation)
+                || $this->foreignKeys->reads($relation)) {
+                continue;
+            }
+
+            $rendering = match (true) {
+                $includes[$relation->name()] ?? false => $entities,
+                !self::rendersField($request, $type, $relation) => [],
+                default => \array_values(\array_filter($entities, fn(object $entity): bool => $this->rendersData($server, $entity, $relation))),
+            };
+            if ($rendering !== []) {
+                $computed[$relation->name()] = $rendering;
+            }
+        }
+
+        return $computed;
+    }
+
+    /**
+     * Turns on Eloquent's relationship autoloading for the models among `$entities`, one
+     * collection per class, so the first lazy relation a computed relation's closure reads on
+     * one of them loads it for all of them in one query. A model that already has an autoload
+     * callback keeps it. Laravel has no public way to turn it off, so it stays on for the
+     * request.
+     *
+     * @param list<object> $entities
+     */
+    private static function autoloadRelations(array $entities): void
+    {
+        $byClass = [];
+        foreach ($entities as $entity) {
+            if ($entity instanceof Model && !$entity->hasRelationAutoloadCallback()) {
+                $byClass[$entity::class][] = $entity;
+            }
+        }
+
+        foreach ($byClass as $models) {
+            (new EloquentCollection($models))->withRelationshipAutoloading();
+        }
+    }
+
+    /**
+     * Whether a computed relation's closure value is handed to core as out-of-band linkage. One
+     * whose members are read through a provider for their order, a filter default or a first
+     * page, or that renders pivot values, keeps that read.
+     */
+    private function suppliesComputed(Server $server, string $type, object $entity, RelationInterface $relation, JsonApiRequestInterface $request): bool
+    {
+        if ($relation instanceof PivotRelationInterface && ($relation->pivotFields() !== [] || $relation->pivotAdditionalProperties() !== null)) {
+            return false;
+        }
+
+        return !$relation->isToMany()
+            || ($server->linkagePaginator($relation) === null && !$this->ordersLinkage($server, $type, $entity, $relation, $request));
+    }
+
+    /**
+     * Runs a computed relation's closure once for each of `$entities` and hands its value to
+     * core as out-of-band linkage, so the render doesn't run it again. A to-one renders its
+     * object, or none for `null`; a value that is neither is left for core to read. Returns the
+     * targets, to seed the next level.
+     *
+     * @param list<object>                                                            $entities
+     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages
+     *
+     * @return list<object>
+     */
+    private function supplyComputed(array $entities, RelationInterface $relation, JsonApiRequestInterface $request, array &$linkages): array
+    {
+        $targets = [];
+        foreach ($entities as $entity) {
+            $value = $relation->readValue($entity, $request);
+            if ($relation->isToMany()) {
+                $items = [];
+                foreach (\is_iterable($value) ? $value : [] as $item) {
+                    if (\is_object($item)) {
+                        $items[] = $item;
+                        $targets[] = $item;
+                    }
+                }
+                $linkages[\spl_object_id($entity)][$relation->name()] = new RelationshipLinkage($items);
+
+                continue;
+            }
+
+            if ($value === null) {
+                $linkages[\spl_object_id($entity)][$relation->name()] = ToOneRelationshipLinkage::none();
+            } elseif (\is_object($value)) {
+                $linkages[\spl_object_id($entity)][$relation->name()] = ToOneRelationshipLinkage::to($value);
+                $targets[] = $value;
+            }
+        }
+
+        return $targets;
     }
 
     /**
