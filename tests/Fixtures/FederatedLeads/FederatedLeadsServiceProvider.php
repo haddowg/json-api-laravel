@@ -19,6 +19,11 @@ use Illuminate\Support\ServiceProvider;
  */
 final class FederatedLeadsServiceProvider extends ServiceProvider
 {
+    /**
+     * The container key of the agents' provider, for a test to wrap.
+     */
+    public const string AGENTS = 'federated-leads.agents';
+
     public function register(): void
     {
         JsonApi::register([LeadResource::class, AgentResource::class]);
@@ -32,6 +37,8 @@ final class FederatedLeadsServiceProvider extends ServiceProvider
             '3' => new Lead('3', 'Edsger', RemoteResourceObject::identifier('campaigns', 'c1'), agent: $ada),
         ], identify: static fn(object $lead): string => $lead instanceof Lead ? $lead->id : ''));
 
-        JsonApi::provider(new InMemoryDataProvider('agents', ['a1' => $ada, 'a2' => $alan], identify: static fn(object $agent): string => $agent instanceof Agent ? $agent->id : ''));
+        $agents = new InMemoryDataProvider('agents', ['a1' => $ada, 'a2' => $alan], identify: static fn(object $agent): string => $agent instanceof Agent ? $agent->id : '');
+        $this->app->instance(self::AGENTS, $agents);
+        JsonApi::provider($agents);
     }
 }

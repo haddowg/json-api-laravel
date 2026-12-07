@@ -27,6 +27,12 @@
             <directory>tests/ByteCompat</directory>
         </testsuite>
     </testsuites>
+    <groups>
+        <exclude>
+            <!-- Timed reads against real owners, run on their own with the sockets group -->
+            <group>sockets</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>src</directory>

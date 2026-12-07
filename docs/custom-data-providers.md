@@ -245,8 +245,15 @@ descends into all of their targets as one level. Anywhere else, `wait()` calls
 deferred you queued, or `wait()` throws a `\LogicException`. A read that suspends its fiber any
 other way is refused with a `\LogicException`.
 
-The package's [remote provider](#remote-types) implements the interface. Steps over a type
-whose provider doesn't run as plain calls, never in a fiber.
+A provider that starts each read as it queues it, such as a request sent to another service
+without waiting for the answer, can also implement
+[`PollsDeferredInterface`](../src/DataProvider/PollsDeferredInterface.php). The batcher then
+calls its `pollDeferred()` after each step of the level while a step waits on it, so the
+provider can move its reads along between the level's other steps. `pollDeferred()` must not
+wait for anything. `settleDeferred()` still resolves every deferred.
+
+The package's [remote provider](#remote-types) implements both interfaces. Steps over a type
+whose provider doesn't defer run as plain calls, never in a fiber.
 
 ## Remote types
 

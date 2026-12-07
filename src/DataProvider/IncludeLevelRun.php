@@ -12,7 +12,9 @@ namespace haddowg\JsonApiLaravel\DataProvider;
  * a {@see Deferred} it waits on pauses it. Every other step runs as a plain call. A step
  * that finishes without waiting returns its result at once. {@see settle()} then settles
  * every provider a paused step waits on, resumes the steps until they finish, and returns
- * their results in the order the steps started.
+ * their results in the order the steps started. After each step, every provider a step waits
+ * on that implements {@see PollsDeferredInterface} is polled, so reads it started move along
+ * while the other steps run.
  *
  * @internal
  *
@@ -50,7 +52,10 @@ final class IncludeLevelRun
     {
         $order = $this->started++;
         if (!$defers) {
-            return $step();
+            $result = $step();
+            $this->poll();
+
+            return $result;
         }
 
         /** @var \Fiber<mixed, mixed, mixed, mixed> $fiber */
@@ -60,10 +65,13 @@ final class IncludeLevelRun
 
         $suspended = $fiber->start();
         if ($fiber->isTerminated()) {
+            $this->poll();
+
             return self::result($fiber);
         }
 
         $this->waiting[$order] = ['fiber' => $fiber, 'waitsOn' => self::deferred($suspended)];
+        $this->poll();
 
         return null;
     }
@@ -99,6 +107,7 @@ final class IncludeLevelRun
                     continue;
                 }
                 $this->waiting[$order] = ['fiber' => $entry['fiber'], 'waitsOn' => self::deferred($suspended)];
+                $this->poll();
             }
         }
 
@@ -111,6 +120,23 @@ final class IncludeLevelRun
         }
 
         return $next;
+    }
+
+    /**
+     * Polls every provider a waiting step waits on that can move its reads along.
+     */
+    private function poll(): void
+    {
+        $providers = [];
+        foreach ($this->waiting as $entry) {
+            $provider = $entry['waitsOn']->provider();
+            if ($provider instanceof PollsDeferredInterface) {
+                $providers[\spl_object_id($provider)] = $provider;
+            }
+        }
+        foreach ($providers as $provider) {
+            $provider->pollDeferred();
+        }
     }
 
     /**
