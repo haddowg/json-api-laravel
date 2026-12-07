@@ -169,6 +169,10 @@ _Avoid_: remote server, upstream
 An owner served by another application instance of the same app through
 `ApplicationRequestHandler`, never the application handling the request.
 
+**Deferred read**:
+A read a `DefersBatchesInterface` provider queues and answers through a `Deferred`. In a step of an
+include level it waits until the level settles, so the level's deferred reads run together.
+
 ### OpenAPI serving
 
 **Serve decorator**:
