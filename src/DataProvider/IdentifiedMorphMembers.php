@@ -20,6 +20,7 @@ use haddowg\JsonApi\Schema\Relationship\IdentifiedMember;
 use haddowg\JsonApi\Schema\Relationship\RelationshipLinkage;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Authorization\GuardedTypes;
+use haddowg\JsonApiLaravel\Server\ServerRegistry;
 
 /**
  * Serves a `MorphToMany` declared with `identifiedBy()` from the `[type, id]` pairs its parents
@@ -41,6 +42,8 @@ final class IdentifiedMorphMembers
      */
     private \WeakMap $loaded;
 
+    private string $serverName = ServerRegistry::DEFAULT_SERVER;
+
     public function __construct(
         private readonly DataProviderRegistry $providers,
         private readonly GuardedTypes $guarded,
@@ -59,11 +62,13 @@ final class IdentifiedMorphMembers
     }
 
     /**
-     * Sets the server whose serializers render the members, and drops every loaded member.
+     * Sets the server whose serializers render the members and whose scopes it asks about, and
+     * drops every loaded member. A null name is the `default` server.
      */
-    public function bind(?Server $server): void
+    public function bind(?Server $server, ?string $serverName = null): void
     {
         $this->server = $server;
+        $this->serverName = $serverName ?? ServerRegistry::DEFAULT_SERVER;
         $this->forget();
     }
 
@@ -84,7 +89,7 @@ final class IdentifiedMorphMembers
     {
         return \array_values(\array_filter(
             $relation->relatedTypes(),
-            fn(string $type): bool => $this->guarded->isScoped($type),
+            fn(string $type): bool => $this->guarded->isScoped($this->serverName, $type),
         ));
     }
 
