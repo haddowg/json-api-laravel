@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Workbench\App\MusicCatalog\Models;
 
+use haddowg\JsonApi\Remote\RemoteResourceObject;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string|null                     $last_seen_ip
  * @property string|null                     $password
  * @property bool                            $is_admin
+ * @property string|null                     $pinned_favorite_id
  */
 final class User extends Model
 {
@@ -63,5 +65,14 @@ final class User extends Model
     public function library(): HasOne
     {
         return $this->hasOne(Library::class, 'owner_id');
+    }
+
+    /**
+     * The pinned favorite as the admin server's `pinnedFavorite` relation reads it: an
+     * identifier the remote provider loads from the favorites' owner.
+     */
+    public function getPinnedFavoriteAttribute(): ?RemoteResourceObject
+    {
+        return $this->pinned_favorite_id === null ? null : RemoteResourceObject::identifier('favorites', $this->pinned_favorite_id);
     }
 }

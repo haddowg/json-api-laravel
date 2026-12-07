@@ -7,6 +7,7 @@ namespace Workbench\App\MusicCatalog\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Workbench\App\MusicCatalog\Query\PrivateFavoritesScope;
 
 /**
  * The `favorites` Eloquent model (storage table `mc_favorites`) — the polymorphic to-one
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  * @property \Illuminate\Support\Carbon|null $favorited_at
  * @property string|null                     $favoritable_type
  * @property string|null                     $favoritable_id
+ * @property bool                            $is_private
  */
 final class Favorite extends Model
 {
@@ -36,7 +38,16 @@ final class Favorite extends Model
      */
     protected $casts = [
         'favorited_at' => 'datetime',
+        'is_private' => 'boolean',
     ];
+
+    /**
+     * A private favorite is shown to its own user alone ({@see PrivateFavoritesScope}).
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope(new PrivateFavoritesScope());
+    }
 
     /**
      * @return BelongsTo<User, $this>

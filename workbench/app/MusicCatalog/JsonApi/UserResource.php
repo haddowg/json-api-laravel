@@ -11,6 +11,7 @@ use haddowg\JsonApi\Resource\Constraint\Comparison;
 use haddowg\JsonApi\Resource\Constraint\MinLength;
 use haddowg\JsonApi\Resource\Constraint\Pattern;
 use haddowg\JsonApi\Resource\Field\ArrayHash;
+use haddowg\JsonApi\Resource\Field\BelongsTo;
 use haddowg\JsonApi\Resource\Field\Date;
 use haddowg\JsonApi\Resource\Field\Email;
 use haddowg\JsonApi\Resource\Field\HasMany;
@@ -68,6 +69,17 @@ final class UserResource extends AbstractResource
                 ->compareWith('password', Comparison::EqualTo),
             HasMany::make('playlists', 'playlists'),
             HasOne::make('library', 'libraries'),
+
+            // Favorites live on the default server, which this server reads them from as a
+            // remote type (workbench/config/remote/admin/favorites.json). A relation to a
+            // remote type is read-only. `favorites` reads them by the owner's `user` filter, a
+            // cursor page at a time, linking to further pages with the owner's own cursors.
+            // `pinnedFavorite` reads the id the user row stores, and its linkage renders only
+            // once the owner admits the id, since a private favorite's id would otherwise show
+            // to anyone who reads the user.
+            HasMany::make('favorites', 'favorites', 'user')->readOnly()->exampleId('1')
+                ->paginate(CursorPaginator::make()),
+            BelongsTo::make('pinnedFavorite', 'favorites')->readOnly()->withData()->admitsLinkage()->exampleId('1'),
         ];
     }
 
@@ -94,6 +106,6 @@ final class UserResource extends AbstractResource
      */
     public function getAllowedIncludePaths(): array
     {
-        return ['playlists', 'playlists.owner', 'library'];
+        return ['playlists', 'playlists.owner', 'library', 'favorites', 'favorites.user', 'pinnedFavorite', 'pinnedFavorite.user'];
     }
 }

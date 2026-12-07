@@ -23,6 +23,7 @@ final class PartialScopeCatalogServiceProvider extends ServiceProvider
                     'catalog:media' => 'Upload album artwork.',
                     'library:write' => 'Create and change playlists and their tracks.',
                     'library:admin' => 'Delete playlists.',
+                    'favorites:read' => 'Read favorites.',
                 ];
             }
         });

@@ -9,6 +9,7 @@ use haddowg\JsonApi\Scope\OperationScopeResolverInterface;
 use haddowg\JsonApi\Scope\ScopeCatalogInterface;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Workbench\App\MusicCatalog\Federation\CatalogOwner;
 use Workbench\App\MusicCatalog\Security\AuthenticateBearerToken;
 use Workbench\App\MusicCatalog\Security\BearerTokenScopes;
 use Workbench\App\MusicCatalog\Security\CatalogScopes;
@@ -70,6 +71,7 @@ final class CatalogConfig
         $config->set('jsonapi.atomic_operations.path', '/operations');
         $config->set('jsonapi.atomic_operations.scopes', ['batch']);
         $config->set('jsonapi.servers', self::servers());
+        $config->set('jsonapi.federation', self::federation());
         // Serve the document outside debug, as the bundle example does, so its links (and the
         // document's link examples) carry a describedby into it.
         $config->set('jsonapi.openapi.expose_in_prod', true);
@@ -98,6 +100,32 @@ final class CatalogConfig
     }
 
     /**
+     * Federation: the admin server renders `favorites`, which the default server owns, as a
+     * remote type. Its descriptor was imported from the default server's OpenAPI document with
+     * `vendor/bin/json-api remote:import ... --types=favorites --owner=catalog`. The owner
+     * `catalog` is served in process by another application instance
+     * ({@see CatalogOwner}), so every read goes through its routing, middleware and policies,
+     * with the caller's forwarded `Authorization` header. A deployed owner would have a
+     * `base_uri`.
+     *
+     * @return array<string, mixed>
+     */
+    public static function federation(): array
+    {
+        return [
+            'remote_types' => [
+                'admin' => [\dirname(__DIR__, 3) . '/config/remote/admin'],
+            ],
+            'owners' => [
+                'catalog' => ['handler' => CatalogOwner::class],
+            ],
+            'transport' => null,
+            'max_url_length' => 6144,
+            'max_partitions' => 50,
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public static function info(): array
@@ -109,6 +137,23 @@ final class CatalogConfig
             'contact' => ['name' => 'Catalog Team', 'url' => null, 'email' => 'api@music.example'],
             'license' => ['name' => 'MIT', 'identifier' => null, 'url' => null],
         ];
+    }
+
+    /**
+     * Registers the admin server's remote `favorites` ({@see federation()}) when the admin
+     * server is configured and the application names no remote types of its own, since the
+     * admin server's `users` relate to them. Both data-layer wirings call it.
+     */
+    public static function bindFederation(Application $app): void
+    {
+        $app->booting(static function (Application $app): void {
+            /** @var Repository $config */
+            $config = $app->make('config');
+            $servers = $config->get('jsonapi.servers');
+            if (\is_array($servers) && isset($servers['admin']) && $config->get('jsonapi.federation.remote_types', []) === []) {
+                $config->set('jsonapi.federation', self::federation());
+            }
+        });
     }
 
     /**

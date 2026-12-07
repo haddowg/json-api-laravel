@@ -8,6 +8,7 @@ use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\OpenApi\ArtifactStore;
 use haddowg\JsonApiLaravel\Testing\SchemaConformanceTrait;
 use haddowg\JsonApiLaravel\Testing\SchemaDocumentKind;
+use haddowg\JsonApiLaravel\Tests\Support\ServesCatalogOwner;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -32,6 +33,7 @@ use Workbench\App\MusicCatalog\Support\Fixtures;
 abstract class MusicCatalogSmokeTestCase extends Orchestra
 {
     use SchemaConformanceTrait;
+    use ServesCatalogOwner;
 
     public const string MEDIA_TYPE = 'application/vnd.api+json';
 
@@ -48,6 +50,10 @@ abstract class MusicCatalogSmokeTestCase extends Orchestra
             'default' => ['prefix' => 'api', 'middleware' => [], 'domain' => null],
             'admin' => ['prefix' => 'admin', 'middleware' => [], 'domain' => null],
         ]);
+
+        // The in-memory arm renders every relation's linkage, `users.favorites` included,
+        // which the admin server reads from the favorites' owner.
+        $this->bindCatalogOwner($app);
     }
 
     /**

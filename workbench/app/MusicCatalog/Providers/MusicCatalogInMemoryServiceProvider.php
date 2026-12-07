@@ -61,6 +61,7 @@ use Workbench\App\MusicCatalog\Provider\OwnAccountProvider;
 use Workbench\App\MusicCatalog\Provider\StationProvider;
 use Workbench\App\MusicCatalog\Query\ArrayFullTextSearchArm;
 use Workbench\App\MusicCatalog\Security\PlaylistApiPolicy;
+use Workbench\App\MusicCatalog\Security\ProfileVisibility;
 use Workbench\App\MusicCatalog\Serializer\ChartSerializer;
 use Workbench\App\MusicCatalog\Serializer\CountrySerializer;
 use Workbench\App\MusicCatalog\Support\AuditLog;
@@ -95,6 +96,7 @@ final class MusicCatalogInMemoryServiceProvider extends ServiceProvider
     public function register(): void
     {
         CatalogConfig::bindScopes($this->app);
+        CatalogConfig::bindFederation($this->app);
 
         // Ascending type order — see MusicCatalogEloquentServiceProvider: the projected
         // OpenAPI `paths` follow discovery order, and the byte-compat contract requires them
@@ -237,6 +239,9 @@ final class MusicCatalogInMemoryServiceProvider extends ServiceProvider
         Gate::define('curate', [PlaylistApiPolicy::class, 'curate']);
         Gate::define('deletePlaylist', [PlaylistApiPolicy::class, 'deletePlaylist']);
         Gate::define('inspectOwner', [PlaylistApiPolicy::class, 'inspectOwner']);
+
+        // A hidden profile is read by no one (`public-profiles`, FetchOne).
+        Gate::define('viewProfile', static fn(?AuthUser $user, object $profile): bool => ProfileVisibility::visible($profile));
     }
 
     /**
