@@ -142,7 +142,8 @@ abstract class IdentifierMetaTestCase extends Orchestra
     {
         $doc = $this->resolve(DocumentFactory::class)->forServer()->toArray();
 
-        self::assertSame(\max(GeneratorContract::BASELINE, $this->linkageTier()), $this->at($doc, 'info', 'x-generator', 'contract'));
+        // The curator's `role` is guaranteed, so its identifier meta is required.
+        self::assertSame(\max(GeneratorContract::REQUIRED_IDENTIFIER_META, $this->linkageTier()), $this->at($doc, 'info', 'x-generator', 'contract'));
         self::assertSame(['role'], \array_keys($this->arrayAt($doc, 'components', 'schemas', 'ShelvesCuratorIdentifierMeta', 'properties')));
         // The declared object is closed, so on the pivot relation `pivot` is one of its own properties.
         self::assertSame(['slot', 'featured', 'pivot'], \array_keys($this->arrayAt($doc, 'components', 'schemas', 'ShelvesBooksIdentifierMeta', 'properties')));
@@ -157,8 +158,9 @@ abstract class IdentifierMetaTestCase extends Orchestra
             ['type' => 'object', 'properties' => ['pivot' => ['$ref' => '#/components/schemas/ShelvesBooksWritePivot']]],
             $this->arrayAt($doc, 'components', 'schemas', 'ShelvesBooksWriteRelationship', 'properties', 'data', 'items', 'allOf', 1, 'properties', 'meta'),
         );
+        // A response identifier carries the guaranteed `role`, so its `meta` is required.
         self::assertSame(
-            ['type' => 'object', 'properties' => ['meta' => ['$ref' => '#/components/schemas/ShelvesCuratorIdentifierMeta']]],
+            ['type' => 'object', 'properties' => ['meta' => ['$ref' => '#/components/schemas/ShelvesCuratorIdentifierMeta']], 'required' => ['meta']],
             $this->arrayAt($doc, 'components', 'schemas', 'ShelvesCuratorRelationship', 'properties', 'data', 'anyOf', 0, 'allOf', 1),
         );
     }
