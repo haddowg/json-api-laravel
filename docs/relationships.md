@@ -150,7 +150,8 @@ linkage, and a closure returning `null` renders `data: null`. When it reads an E
 relation as a property, the batcher turns on Eloquent's relationship autoloading for the
 parents first, so that read loads for the whole page in one query rather than once per
 parent. A read through the method, `$import->createdBy()->first()`, still queries per parent.
-Autoloading stays on for those models for the rest of the request.
+Autoloading stays on for those models for the rest of the request. A parent the caller may not
+read the relation on runs no closure.
 [Computed relations and relationship autoloading](eloquent.md#computed-relations-and-relationship-autoloading)
 has the details.
 

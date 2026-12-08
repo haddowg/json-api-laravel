@@ -28,8 +28,10 @@ jobs:
         include:
           - laravel: '12'
             testbench: '^10.0'
+            floor: '12.10.0'
           - laravel: '13'
             testbench: '^11.0'
+            floor: '13.0.0'
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -53,10 +55,23 @@ jobs:
       - name: Pin the Laravel line
         run: composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}"
 
+      # Left to itself the lowest resolution picks a far newer Laravel, so the lowest jobs
+      # pin laravel/framework, which replaces every illuminate/* component, to the floor.
+      # The lowest testbench that accepts it follows.
+      - name: Pin the Laravel floor
+        if: matrix.dependencies == 'lowest'
+        run: composer require --dev --no-update "laravel/framework:${{ matrix.floor }}"
+
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
         with:
           dependency-versions: ${{ matrix.dependencies }}
+
+      - name: Show the installed Laravel
+        run: |
+          for package in laravel/framework orchestra/testbench orchestra/testbench-core; do
+            composer show "$package" | grep -E '^(name|versions)'
+          done
 
       - name: Run tests
         run: composer test

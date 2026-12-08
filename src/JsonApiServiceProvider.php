@@ -40,6 +40,7 @@ use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\WriteTransactionContext;
+use haddowg\JsonApiLaravel\DataProvider\ComputedRelationValues;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
@@ -894,6 +895,7 @@ final class JsonApiServiceProvider extends ServiceProvider
         $this->app->singleton(IdentifiedMorphTargets::class);
         $this->app->singleton(IdentifiedMorphMembers::class);
         $this->app->singleton(ForeignKeyReads::class);
+        $this->app->singleton(ComputedRelationValues::class);
         $this->app->singleton(ScopedToOneTargets::class);
         $this->app->singleton(RequestScopedRelationshipLinkage::class);
 
@@ -907,6 +909,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                 toOne: $app->make(ScopedToOneTargets::class),
                 windows: $app->make(RelationshipWindowBatcher::class),
                 foreignKeys: $app->make(ForeignKeyReads::class),
+                computed: $app->make(ComputedRelationValues::class),
             );
         });
 
@@ -918,6 +921,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                 $app->make(ScopedPolymorphicMembers::class),
                 $app->make(IdentifiedMorphMembers::class),
                 $app->make(ForeignKeyReads::class),
+                $app->make(ComputedRelationValues::class),
             );
         });
 

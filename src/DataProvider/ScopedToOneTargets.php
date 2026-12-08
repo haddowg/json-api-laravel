@@ -50,9 +50,12 @@ final class ScopedToOneTargets
 
     private readonly ForeignKeyReads $foreignKeys;
 
-    public function __construct(private readonly DataProviderRegistry $providers, ?ForeignKeyReads $foreignKeys = null)
+    private readonly ComputedRelationValues $computed;
+
+    public function __construct(private readonly DataProviderRegistry $providers, ?ForeignKeyReads $foreignKeys = null, ?ComputedRelationValues $computed = null)
     {
         $this->foreignKeys = $foreignKeys ?? new ForeignKeyReads($providers);
+        $this->computed = $computed ?? new ComputedRelationValues();
         $this->memo = new \WeakMap();
         $this->batched = new \WeakMap();
     }
@@ -189,7 +192,7 @@ final class ScopedToOneTargets
     {
         $linkage = $this->linkageFor($model, $relation, $request);
 
-        return $linkage !== null ? $linkage->target : $relation->readValue($model, $request);
+        return $linkage !== null ? $linkage->target : $this->computed->read($model, $relation, $request);
     }
 
     /**
@@ -218,7 +221,7 @@ final class ScopedToOneTargets
 
     private function resolve(object $model, RelationInterface $relation, JsonApiRequestInterface $request): ?ToOneRelationshipLinkage
     {
-        $target = $relation->readValue($model, $request);
+        $target = $this->computed->read($model, $relation, $request);
         if (!\is_object($target)) {
             return ToOneRelationshipLinkage::none();
         }

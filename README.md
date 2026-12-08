@@ -23,7 +23,7 @@ for an identical domain, so a client generator consumes either backend unchanged
 ## Requirements
 
 - PHP `^8.3` (8.3 / 8.4 / 8.5)
-- Laravel `^12.8 || ^13.0` (via the `illuminate/*` components)
+- Laravel `^12.10 || ^13.0` (via the `illuminate/*` components)
 
 ## Install
 

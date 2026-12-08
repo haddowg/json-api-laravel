@@ -942,6 +942,12 @@ once and hands the result to the document, so the render doesn't run it again an
 relation's targets seed the next level. `GET /api/imports?include=creator.team` over a page
 of imports runs one query for the creators and one for their teams.
 
+A closure runs once per parent for the whole operation. The scoped check on a to-one reaching a
+type with its own provider reuses the value the batcher read, and so does a `?withCount` count
+of a to-many with no `relatedQuery` filter. A parent the authorizer withholds the relation from
+runs no closure at all: the batcher asks the relation authorizer the same question the render
+asks, and loads nothing for that parent.
+
 Some limits:
 
 - Only property-style access batches. `$import->createdBy` autoloads, while
@@ -952,6 +958,10 @@ Some limits:
   callback, from `Model::automaticallyEagerLoadRelationships()` or an earlier level, keeps it.
 - Autoloading runs before `Model::preventLazyLoading()` checks for a violation, so a read it
   answers doesn't throw. A read on a model the batcher never reached still does.
+- A relation the closure loads is loaded on the model like any other. A lazy JSON:API relation
+  over the same Eloquent relation, which renders its linkage only once loaded, now renders it.
+  `creator` computed from `$import->createdBy` loads `createdBy`, so a lazy relation declared
+  over `createdBy` on the same type renders its `data` too.
 - A computed relation to a type served by its own scoping provider keeps that provider's
   narrowing. So do a paginated to-many, one with a default sort or filter default, and one with
   pivot fields: they keep their own read, with autoloading on for the closure.
