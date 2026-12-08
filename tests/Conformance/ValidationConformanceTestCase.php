@@ -326,6 +326,30 @@ abstract class ValidationConformanceTestCase extends Orchestra
 
     #[Test]
     #[Group('spec:fetching-filtering')]
+    #[Group('spec:errors')]
+    public function aSetMemberWithANewlineIsRefused(): void
+    {
+        // Only spaces and tabs pad a member of a delimited set, so a newline before or
+        // after a member stays part of it and fails the member's integer() check.
+        foreach (['1,3%0A', '%0A1,3', '1,%0A3'] as $value) {
+            $response = $this->getJsonApi('/api/articles?filter[ids]=' . $value);
+
+            $response->assertStatus(400);
+            self::assertSame('FILTER_VALUE_INVALID', $response->json('errors.0.code'), $value);
+            self::assertSame('filter[ids]', $response->json('errors.0.source.parameter'));
+        }
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function aSetMemberMayBePaddedWithSpacesAndTabs(): void
+    {
+        $this->getJsonApi('/api/articles?filter[ids]=1,%203')->assertStatus(200);
+        $this->getJsonApi('/api/articles?filter[ids]=1,%093%20')->assertStatus(200);
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
     public function aFilterPatternCountsAMultibyteValueByCharacters(): void
     {
         // shortTitle allows one to three characters; "été" is three characters but five
