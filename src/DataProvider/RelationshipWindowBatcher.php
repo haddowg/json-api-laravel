@@ -13,8 +13,6 @@ use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Request\RelatedQuery;
-use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
-use haddowg\JsonApi\Resource\Field\FieldState;
 use haddowg\JsonApi\Resource\Field\ForeignKey;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\FilterInterface;
@@ -515,14 +513,7 @@ final class RelationshipWindowBatcher
      */
     private static function computes(RelationInterface $relation): bool
     {
-        if (!$relation instanceof AbstractFieldValue) {
-            return false;
-        }
-
-        // Core exposes no accessor for the closure, so it is read off the field's state.
-        $state = (new \ReflectionProperty(AbstractFieldValue::class, 'state'))->getValue($relation);
-
-        return $state instanceof FieldState && $state->extractUsing !== null;
+        return ComputedRelationValues::computes($relation);
     }
 
     /**

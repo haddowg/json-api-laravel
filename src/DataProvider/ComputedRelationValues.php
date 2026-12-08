@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\DataProvider;
 
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
-use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
+use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 
 /**
@@ -33,7 +33,7 @@ final class ComputedRelationValues
      */
     public static function computes(RelationInterface $relation): bool
     {
-        return $relation instanceof AbstractFieldValue && $relation->extractsThroughHook();
+        return $relation instanceof HookedRelationInterface && $relation->extractsValue();
     }
 
     /**

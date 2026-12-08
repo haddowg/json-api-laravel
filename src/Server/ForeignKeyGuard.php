@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Server;
 
 use haddowg\JsonApi\Resource\AbstractResource;
-use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
 use haddowg\JsonApi\Resource\Field\AbstractRelationValue;
 use haddowg\JsonApi\Resource\Field\BelongsToMany;
-use haddowg\JsonApi\Resource\Field\FieldState;
 use haddowg\JsonApi\Resource\Field\ForeignKey;
 use haddowg\JsonApi\Resource\Field\HasMany;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
@@ -179,7 +177,7 @@ final class ForeignKeyGuard
 
         $model = new $class();
         \assert($model instanceof Model);
-        if (self::extractsValue($relation) || $model->getGlobalScopes() === [] || ($unread !== null && $unread($relation))) {
+        if ($relation->extractsValue() || $model->getGlobalScopes() === [] || ($unread !== null && $unread($relation))) {
             return;
         }
 
@@ -211,20 +209,5 @@ final class ForeignKeyGuard
         $provider = $providers->forType($type);
 
         return $provider instanceof EloquentDataProvider && $provider->modelClassFor($type) !== null;
-    }
-
-    /**
-     * Whether `$relation` computes its value with an `extractUsing()` closure, which core keeps
-     * on the field's state.
-     */
-    private static function extractsValue(RelationInterface $relation): bool
-    {
-        if (!$relation instanceof AbstractFieldValue) {
-            return false;
-        }
-
-        $state = (new \ReflectionProperty(AbstractFieldValue::class, 'state'))->getValue($relation);
-
-        return $state instanceof FieldState && $state->extractUsing !== null;
     }
 }
