@@ -9,6 +9,8 @@ use haddowg\JsonApi\Resource\Field\BelongsTo;
 use haddowg\JsonApi\Resource\Field\HasMany;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
+use haddowg\JsonApi\Resource\Sort\SortByField;
+use haddowg\JsonApi\Resource\Sort\SortDirective;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
 
 /**
@@ -46,6 +48,24 @@ final class ImportResource extends AbstractResource
                 ->countable()
                 ->extractUsing(static function (Import|ImportRecord $import): iterable {
                     self::count('entries');
+
+                    return $import->lines;
+                }),
+            // Linkage on every read, in descending label order, read through the provider.
+            HasMany::make('sortedEntries', 'entries')
+                ->withData()
+                ->withoutPagination()
+                ->countable()
+                ->defaultSort(new SortDirective(SortByField::make('label'), descending: true))
+                ->extractUsing(static function (Import|ImportRecord $import): iterable {
+                    self::count('sortedEntries');
+
+                    return $import->lines;
+                }),
+            // Paginated with the default paginator, so its linkage is cut to a first page.
+            HasMany::make('pagedEntries', 'entries')
+                ->extractUsing(static function (Import|ImportRecord $import): iterable {
+                    self::count('pagedEntries');
 
                     return $import->lines;
                 }),

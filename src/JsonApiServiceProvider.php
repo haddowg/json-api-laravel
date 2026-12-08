@@ -40,6 +40,7 @@ use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\WriteTransactionContext;
+use haddowg\JsonApiLaravel\DataProvider\AbstractDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\ComputedRelationValues;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
@@ -703,6 +704,9 @@ final class JsonApiServiceProvider extends ServiceProvider
                         \is_string($candidate) ? $candidate : \get_debug_type($candidate),
                     ));
                 }
+                if ($provider instanceof AbstractDataProvider) {
+                    $provider->shareComputedValues($app->make(ComputedRelationValues::class));
+                }
                 $providers[] = $provider;
             }
 
@@ -938,6 +942,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                 $app->make(ScopedToOneTargets::class),
                 $app->make(ScopedPolymorphicMembers::class),
                 $app->make(ForeignKeyReads::class),
+                $app->make(ComputedRelationValues::class),
             );
         });
     }

@@ -96,6 +96,14 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
     }
 
     /**
+     * Drops the computed relations' closure values, so the echo of a write reads what it left.
+     */
+    public function forgetComputed(): void
+    {
+        $this->computed->forget();
+    }
+
+    /**
      * Drops the scoped backing and every to-one answer before a render's preload, so a target a
      * write just changed is decided again and the preload walks what the render will show.
      */

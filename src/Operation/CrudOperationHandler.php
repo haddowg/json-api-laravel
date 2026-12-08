@@ -2704,6 +2704,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         if ($parent instanceof AcceptedForProcessing) {
             return $this->accepted($parent, $server);
         }
+        $this->relationshipLinkage->forgetComputed();
         if ($this->foreignKeys()->reads($relation)) {
             // The echo reads the members the write left, not an answer read before it.
             $this->relationshipLinkage->resetScope();

@@ -35,6 +35,20 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
  */
 abstract class AbstractDataProvider implements DataProviderInterface
 {
+    private ?ComputedRelationValues $computedValues = null;
+
+    /**
+     * Shares the operation's kept closure values, so a computed relation this provider reads
+     * through {@see readRelation()} runs its closure once per parent per operation. The package
+     * calls it on every registered provider.
+     *
+     * @internal
+     */
+    public function shareComputedValues(ComputedRelationValues $values): void
+    {
+        $this->computedValues = $values;
+    }
+
     abstract public function supports(string $type): bool;
 
     /**
@@ -170,5 +184,16 @@ abstract class AbstractDataProvider implements DataProviderInterface
     public function fetchRelationshipPivot(string $type, object $parent, RelationInterface $relation): array
     {
         return [];
+    }
+
+    /**
+     * `$relation`'s value on `$parent`: a computed relation's closure value kept for the
+     * operation when the package shared it, otherwise the relation's own read.
+     */
+    protected function readRelation(object $parent, RelationInterface $relation, JsonApiRequestInterface $request): mixed
+    {
+        return $this->computedValues !== null
+            ? $this->computedValues->read($parent, $relation, $request)
+            : $relation->readValue($parent, $request);
     }
 }

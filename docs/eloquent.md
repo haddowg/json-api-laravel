@@ -942,9 +942,13 @@ once and hands the result to the document, so the render doesn't run it again an
 relation's targets seed the next level. `GET /api/imports?include=creator.team` over a page
 of imports runs one query for the creators and one for their teams.
 
-A closure runs once per parent for the whole operation. The scoped check on a to-one reaching a
-type with its own provider reuses the value the batcher read, and so does a `?withCount` count
-of a to-many with no `relatedQuery` filter. A parent the authorizer withholds the relation from
+A closure runs once per parent for the whole operation. Its value is kept for the operation and
+read again from there: by the scoped check on a to-one reaching a type with its own provider, by
+the reference providers when they read a to-many for its order, a filter default or a first page,
+by the Relationship Queries window, and by a `?withCount` count. A relationship write forgets the
+kept values, so its response reads what the write left. A computed to-many whose data renders
+without an include is windowed under the Relationship Queries profile like an included one, so
+its `relatedQuery` sort and filter apply. A parent the authorizer withholds the relation from
 runs no closure at all: the batcher asks the relation authorizer the same question the render
 asks, and loads nothing for that parent.
 
@@ -964,7 +968,8 @@ Some limits:
   over `createdBy` on the same type renders its `data` too.
 - A computed relation to a type served by its own scoping provider keeps that provider's
   narrowing. So do a paginated to-many, one with a default sort or filter default, and one with
-  pivot fields: they keep their own read, with autoloading on for the closure.
+  pivot fields: they keep their own read, with autoloading on for the closure. That read loads
+  the targets even when only the linkage renders, since the closure's reads are the load.
 - Turning include batching off turns this off too.
 
 ## Windowed relationship queries — SQL push-down only

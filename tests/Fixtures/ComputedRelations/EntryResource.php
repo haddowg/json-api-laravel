@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
+use haddowg\JsonApi\Resource\Filter\Where;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
 
 #[AsJsonApiResource(readOnly: true)]
@@ -18,7 +19,12 @@ final class EntryResource extends AbstractResource
     {
         return [
             Id::make()->build(),
-            Str::make('label'),
+            Str::make('label')->sortable(),
         ];
+    }
+
+    public function filters(): array
+    {
+        return [Where::make('label')];
     }
 }

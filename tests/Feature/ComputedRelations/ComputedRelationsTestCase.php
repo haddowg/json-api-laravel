@@ -8,6 +8,7 @@ use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations\AccountResource;
 use haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations\ComputedRelationsServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations\ImportResource;
+use haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations\LedgerResource;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\Test;
@@ -20,6 +21,8 @@ use PHPUnit\Framework\Attributes\Test;
 abstract class ComputedRelationsTestCase extends Orchestra
 {
     private const string COUNTABLE = 'https://haddowg.github.io/json-api/profiles/countable/';
+
+    private const string RELATIONSHIP_QUERIES = 'https://haddowg.github.io/json-api/profiles/relationship-queries/';
 
     /**
      * `eloquent` or `memory`.
@@ -46,7 +49,86 @@ abstract class ComputedRelationsTestCase extends Orchestra
         parent::setUp();
 
         ImportResource::$calls = [];
+        LedgerResource::$calls = [];
         AccountResource::$squadCalls = 0;
+    }
+
+    #[Test]
+    public function aComputedToManyReadInItsOrderRunsItsClosureOncePerParent(): void
+    {
+        $response = $this->fetch('/api/imports?fields[imports]=sortedEntries');
+
+        $response->assertOk();
+        self::assertSame(['2', '1'], \array_column((array) $response->json('data.0.relationships.sortedEntries.data'), 'id'));
+        self::assertSame(4, self::calls('sortedEntries'));
+    }
+
+    #[Test]
+    public function withCountOfAComputedToManyReadInItsOrderReusesItsValues(): void
+    {
+        $response = $this->fetch('/api/imports?fields[imports]=sortedEntries&withCount=sortedEntries', self::COUNTABLE);
+
+        $response->assertOk();
+        self::assertSame([2, 1, 0, 1], [
+            $response->json('data.0.relationships.sortedEntries.meta.total'),
+            $response->json('data.1.relationships.sortedEntries.meta.total'),
+            $response->json('data.2.relationships.sortedEntries.meta.total'),
+            $response->json('data.3.relationships.sortedEntries.meta.total'),
+        ]);
+        self::assertSame(4, self::calls('sortedEntries'));
+    }
+
+    #[Test]
+    public function theRelationshipQueriesWindowReadsAComputedToManyOncePerParent(): void
+    {
+        $response = $this->fetch('/api/imports?fields[imports]=sortedEntries&relatedQuery[sortedEntries][sort]=label', self::RELATIONSHIP_QUERIES);
+
+        $response->assertOk();
+        self::assertSame(['1', '2'], \array_column((array) $response->json('data.0.relationships.sortedEntries.data'), 'id'));
+        self::assertSame(4, self::calls('sortedEntries'));
+    }
+
+    #[Test]
+    public function aWindowSortAppliesToALazyComputedToManyThatRendersItsData(): void
+    {
+        $response = $this->fetch('/api/ledgers?relatedQuery[lines][sort]=-label', self::RELATIONSHIP_QUERIES);
+
+        $response->assertOk();
+        self::assertSame(['2', '1'], \array_column((array) $response->json('data.0.relationships.lines.data'), 'id'));
+        // Eloquent windows a relation named after a model relation through that relation.
+        self::assertLessThanOrEqual(4, LedgerResource::$calls['lines'] ?? 0);
+    }
+
+    #[Test]
+    public function aWindowFilterAppliesToALazyComputedToManyThatRendersItsData(): void
+    {
+        $response = $this->fetch('/api/ledgers?relatedQuery[lines][filter][label]=b', self::RELATIONSHIP_QUERIES);
+
+        $response->assertOk();
+        self::assertSame(['2'], \array_column((array) $response->json('data.0.relationships.lines.data'), 'id'));
+        self::assertSame([], $response->json('data.1.relationships.lines.data'));
+    }
+
+    #[Test]
+    public function aWindowSortOrdersAPaginatedComputedToManyBeforeItsFirstPage(): void
+    {
+        $response = $this->fetch('/api/ledgers?relatedQuery[pagedLines][sort]=-label', self::RELATIONSHIP_QUERIES);
+
+        $response->assertOk();
+        self::assertSame(['2'], \array_column((array) $response->json('data.0.relationships.pagedLines.data'), 'id'));
+        self::assertLessThanOrEqual(4, LedgerResource::$calls['pagedLines'] ?? 0);
+    }
+
+    #[Test]
+    public function theRelatedEndpointOfAComputedToManySortsAndFilters(): void
+    {
+        $sorted = $this->fetch('/api/imports/1/entries?sort=-label');
+        $sorted->assertOk();
+        self::assertSame(['2', '1'], \array_column((array) $sorted->json('data'), 'id'));
+
+        $filtered = $this->fetch('/api/imports/1/entries?filter[label]=a');
+        $filtered->assertOk();
+        self::assertSame(['1'], \array_column((array) $filtered->json('data'), 'id'));
     }
 
     #[Test]

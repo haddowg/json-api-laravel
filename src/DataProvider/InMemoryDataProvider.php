@@ -233,7 +233,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         // paginator's withCount() opt-in, or ?withCount=_self_ under a countable()
         // relation). A to-many whose related value is null/absent is an empty collection —
         // normalise via asIterator() (null/scalar → empty), mirroring countRelated().
-        $related = $relation->readValue($parent, $request);
+        $related = $this->readRelation($parent, $relation, $request);
         $items = \is_array($related)
             ? \array_values($related)
             : \iterator_to_array($this->asIterator($related), false);
@@ -282,7 +282,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             }
 
             if (!$relation->isToMany()) {
-                $related = $relation->readValue($parent, $request);
+                $related = $this->readRelation($parent, $relation, $request);
                 $results[$wireId] = new CollectionResult(\is_object($related) ? [$related] : []);
 
                 continue;
@@ -425,7 +425,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
                 continue;
             }
 
-            $related = $relation->readValue($parent, $request);
+            $related = $this->readRelation($parent, $relation, $request);
             $items = \is_array($related)
                 ? \array_values($related)
                 : \iterator_to_array($this->asIterator($related), false);
@@ -483,7 +483,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
                 continue;
             }
 
-            $related = $relation->readValue($parent, $request);
+            $related = $this->readRelation($parent, $relation, $request);
             $matches[$wireId] = \is_object($related) && $this->matchesOne($criteria, $related);
         }
 

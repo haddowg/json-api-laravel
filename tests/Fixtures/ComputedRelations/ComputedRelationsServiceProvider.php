@@ -12,9 +12,9 @@ use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 
 /**
- * Serves imports, accounts, teams and entries over the store `computed_relations.store` names,
- * `eloquent` or `memory`, and `auditors` (accounts again) through a scoping provider that hides
- * account 4.
+ * Serves imports, ledgers (imports again), accounts, teams and entries over the store
+ * `computed_relations.store` names, `eloquent` or `memory`, and `auditors` (accounts again)
+ * through a scoping provider that hides account 4.
  *
  * Seed: imports 1 "Jan" (creator 1, auditor 3, entries a and b), 2 "Feb" (creator 2, auditor 4,
  * entry c), 3 "Mar" (creator 3, auditor 1, no entries) and 4 "Apr" (no creator or auditor, entry
@@ -26,7 +26,7 @@ final class ComputedRelationsServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        JsonApi::register([ImportResource::class, AccountResource::class, TeamResource::class, EntryResource::class, AuditorResource::class]);
+        JsonApi::register([ImportResource::class, LedgerResource::class, AccountResource::class, TeamResource::class, EntryResource::class, AuditorResource::class]);
         JsonApi::provider(new HidingAuditorProvider(['4']));
 
         if (config('computed_relations.store') === 'memory') {
@@ -44,18 +44,21 @@ final class ComputedRelationsServiceProvider extends ServiceProvider
             JsonApi::provider(new InMemoryDataProvider('teams', ['1' => $core, '2' => $edge]));
             JsonApi::provider(new InMemoryDataProvider('accounts', ['1' => $ada, '2' => $brian, '3' => $cleo, '4' => $dan]));
             JsonApi::provider(new InMemoryDataProvider('entries', ['1' => $a, '2' => $b, '3' => $c, '4' => $d]));
-            JsonApi::provider(new InMemoryDataProvider('imports', [
+            $imports = [
                 '1' => new ImportRecord('1', 'Jan', $ada, $cleo, [$a, $b]),
                 '2' => new ImportRecord('2', 'Feb', $brian, $dan, [$c]),
                 '3' => new ImportRecord('3', 'Mar', $cleo, $ada),
                 '4' => new ImportRecord('4', 'Apr', null, null, [$d]),
-            ]));
+            ];
+            JsonApi::provider(new InMemoryDataProvider('imports', $imports));
+            JsonApi::provider(new InMemoryDataProvider('ledgers', $imports));
 
             return;
         }
 
         JsonApi::provider(new EloquentDataProvider([
             'imports' => Import::class,
+            'ledgers' => Ledger::class,
             'accounts' => Account::class,
             'teams' => Team::class,
             'entries' => Entry::class,

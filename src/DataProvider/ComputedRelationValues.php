@@ -54,7 +54,9 @@ final class ComputedRelationValues
         }
 
         if (!isset($values[$relation])) {
-            $values[$relation] = [$relation->readValue($parent, $request)];
+            $value = $relation->readValue($parent, $request);
+            // A generator can't be iterated twice, so it is kept as the list it yields.
+            $values[$relation] = [$value instanceof \Generator ? \iterator_to_array($value, false) : $value];
         }
 
         return $values[$relation][0];

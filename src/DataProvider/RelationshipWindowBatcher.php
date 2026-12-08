@@ -99,6 +99,8 @@ final class RelationshipWindowBatcher
 
     private readonly ForeignKeyReads $foreignKeys;
 
+    private readonly ComputedRelationValues $computed;
+
     public function __construct(
         private readonly DataProviderRegistry $providers,
         private readonly TypeMetadataResolver $types,
@@ -112,7 +114,9 @@ final class RelationshipWindowBatcher
         private readonly ?ScopedToOneTargets $toOne = null,
         ?ScopedPolymorphicMembers $polymorphicMembers = null,
         ?ForeignKeyReads $foreignKeys = null,
+        ?ComputedRelationValues $computed = null,
     ) {
+        $this->computed = $computed ?? new ComputedRelationValues();
         $this->polymorphicMembers = $polymorphicMembers ?? new ScopedPolymorphicMembers($providers);
         $this->foreignKeys = $foreignKeys ?? new ForeignKeyReads($providers);
     }
@@ -158,13 +162,15 @@ final class RelationshipWindowBatcher
         $this->excludeFilteredToOnes($server, $type, $parents, $toOneFiltered, $request, $linkages);
 
         // The to-many relations to window — restricted to those whose linkage DATA renders for
-        // THIS request: a relation included at the primary level (honouring default-includes) or
-        // one that renders data unconditionally (`withData()`). A lazy, links-only, not-included
-        // to-many is NOT windowed — windowing it would waste a fetch AND leak, because supplying
-        // page 1 through the seam only helps if core renders the data; a not-included lazy
-        // relation renders links-only, so the fetch is wasted. Resolved off the non-empty page's
-        // first parent as the representative, mirroring RelatedIncludeBatcher.
-        $relations = $this->windowableRelations($server, $type, $allRelations, $parents[0], $request);
+        // THIS request: a relation included at the primary level (honouring default-includes),
+        // one that renders data unconditionally (`withData()`), or a computed one over the
+        // parents whose data renders. A lazy, links-only, not-included to-many is NOT windowed —
+        // windowing it would waste a fetch AND leak, because supplying page 1 through the seam
+        // only helps if core renders the data; a not-included lazy relation renders links-only,
+        // so the fetch is wasted. Resolved off the non-empty page's first parent as the
+        // representative, mirroring RelatedIncludeBatcher.
+        $windowedParents = [];
+        $relations = $this->windowableRelations($server, $type, $allRelations, $parents, $request, $windowedParents);
 
         // A to-many that is addressed by a relatedQuery sort/filter but NOT windowed (it renders
         // links-only this request) must STILL reject an unknown sort/filter KEY with the
@@ -184,7 +190,7 @@ final class RelationshipWindowBatcher
         // seam, so a relation sharing the column renders its OWN membership.
         $pages = [];
         foreach ($relations as $relation) {
-            foreach ($this->windowRelationOverPage($server, $type, $parents, $relation, $request) as $objectId => $window) {
+            foreach ($this->windowRelationOverPage($server, $type, $windowedParents[$relation->name()] ?? $parents, $relation, $request) as $objectId => $window) {
                 if ($window['page'] !== null) {
                     $pages[$objectId][$relation->name()] = $window['page'];
                 }
@@ -491,7 +497,7 @@ final class RelationshipWindowBatcher
     {
         $candidates = [];
         foreach ($parents as $index => $parent) {
-            $value = $relation->readValue($parent, $request);
+            $value = $this->computed->read($parent, $relation, $request);
             $candidates[$index] = [];
             foreach (\is_iterable($value) ? $value : [] as $member) {
                 if (\is_object($member)) {
@@ -544,7 +550,13 @@ final class RelationshipWindowBatcher
      * is unaffected — a filtered `?withCount` on a not-included to-many still counts the filtered
      * set without loading.
      *
-     * @param list<RelationInterface> $allRelations
+     * A computed relation renders its data wherever {@see LinkageRendering::rendersData()} says
+     * so, the rule the include walk uses, so it is windowed over the parents whose data renders,
+     * which go into `$windowedParents` by relation name.
+     *
+     * @param list<RelationInterface>     $allRelations
+     * @param non-empty-list<object>      $parents
+     * @param array<string, list<object>> $windowedParents
      *
      * @return list<RelationInterface>
      */
@@ -552,10 +564,11 @@ final class RelationshipWindowBatcher
         Server $server,
         string $type,
         array $allRelations,
-        object $representative,
+        array $parents,
         JsonApiRequestInterface $request,
+        array &$windowedParents,
     ): array {
-        $defaults = \array_flip($server->serializerFor($type)->getDefaultIncludedRelationships($representative));
+        $defaults = \array_flip($server->serializerFor($type)->getDefaultIncludedRelationships($parents[0]));
 
         $relations = [];
         foreach ($allRelations as $relation) {
@@ -573,10 +586,16 @@ final class RelationshipWindowBatcher
             // the primary level (default-includes honoured), or withData and kept by the sparse
             // fieldset. An included relation is windowed whatever the fieldset, since its page
             // decides the included members.
-            if (
-                !$request->isIncludedRelationship('', $relation->name(), $defaults)
-                && ($relation->emitsDataOnlyWhenLoaded() || !self::inFieldset($request, $type, $relation))
-            ) {
+            $included = $request->isIncludedRelationship('', $relation->name(), $defaults);
+            if (!$included && self::computes($relation)) {
+                $rendering = self::inFieldset($request, $type, $relation)
+                    ? \array_values(\array_filter($parents, static fn(object $parent): bool => LinkageRendering::rendersData($server, $parent, $relation)))
+                    : [];
+                if ($rendering === []) {
+                    continue;
+                }
+                $windowedParents[$relation->name()] = $rendering;
+            } elseif (!$included && ($relation->emitsDataOnlyWhenLoaded() || !self::inFieldset($request, $type, $relation))) {
                 continue;
             }
 
