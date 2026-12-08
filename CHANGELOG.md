@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.28.0](https://github.com/haddowg/json-api-laravel/compare/v2.27.0...v2.28.0) (2026-12-08)
+
+
+### Features
+
+* batch-load the relations a computed relation reads; when a document level renders a computed (extractUsing()) relation, the level's Eloquent models get relationship autoloading, so a closure's lazy relation read loads for the whole level in one query. Autoloading stays on for the rest of the request and batches other lazy relation reads on those models, a batched read is not reported by preventLazyLoading, and a lazy relation a closure autoloaded now renders its linkage. illuminate/* now requires ^12.10 || ^13.0 ([4dc2bff](https://github.com/haddowg/json-api-laravel/commit/4dc2bff486402ecc2b2ceed31607c1fbb9122911))
+* let a custom persister declare which write refusals it can raise; EloquentDataPersister::canMissLinkage() now takes the type first, so a subclass that overrides it with the old one-argument signature must widen its parameters ([a34401a](https://github.com/haddowg/json-api-laravel/commit/a34401adedd1428a72d295374f7800b1f63b6f15))
+* read each computed closure once per parent per request on every read path, and skip it for a relation the caller may not read ([4dc2bff](https://github.com/haddowg/json-api-laravel/commit/4dc2bff486402ecc2b2ceed31607c1fbb9122911))
+
+
+### Bug Fixes
+
+* build on core 2.32 and expect its required identifier meta ([#364](https://github.com/haddowg/json-api-laravel/issues/364)) ([1c09b82](https://github.com/haddowg/json-api-laravel/commit/1c09b822dc2b055cc546f8879ed9bdc53ac86bf0))
+* build the windowed result from linkage that is never empty ([#358](https://github.com/haddowg/json-api-laravel/issues/358)) ([8f41275](https://github.com/haddowg/json-api-laravel/commit/8f412759fc2b3915d853dc0a2ca3e310fd69ac83))
+* refuse a trailing newline in pattern-constrained values; a value with a trailing newline that used to pass a pattern() or a pattern-checked filter is now refused (422 or 400), patterns count characters rather than bytes, and a value that isn't valid UTF-8 fails the pattern ([993f1ce](https://github.com/haddowg/json-api-laravel/commit/993f1ce884dade98a0f8fb844b52a5058a5b6bc0))
+* render a computed to-many with a default sort in that order on Eloquent ([4dc2bff](https://github.com/haddowg/json-api-laravel/commit/4dc2bff486402ecc2b2ceed31607c1fbb9122911))
+* trim only spaces and tabs from set filter members; a set filter member with a newline is now refused rather than trimmed ([899ffdf](https://github.com/haddowg/json-api-laravel/commit/899ffdf436fbfc40de83c103243604ed44f614ea))
+
+
+### Miscellaneous Chores
+
+* pin the bundle's documents to 2.28.0 ([#365](https://github.com/haddowg/json-api-laravel/issues/365)) ([f1fe94b](https://github.com/haddowg/json-api-laravel/commit/f1fe94bc6ee9a4d17ea5eb84880cdfbeac7e078e))
+
 ## [2.27.0](https://github.com/haddowg/json-api-laravel/compare/v2.26.0...v2.27.0) (2026-12-02)
 
 
