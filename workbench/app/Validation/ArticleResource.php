@@ -13,6 +13,7 @@ use haddowg\JsonApi\Resource\Field\Map;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Field\StrBuilder;
 use haddowg\JsonApi\Resource\Filter\Where;
+use haddowg\JsonApi\Resource\Filter\WhereIdIn;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
 use haddowg\JsonApiLaravel\Validation\Constraint\UniqueEntity;
 
@@ -105,6 +106,7 @@ final class ArticleResource extends AbstractResource
     {
         return [
             Where::make('numericId', 'id')->integer(),
+            WhereIdIn::make('ids', 'id')->integer(),
             Where::make('byCategory', 'category')->pattern('^(?:guide|news|opinion)$'),
             // A pattern that counts characters, so a multibyte value is measured by length.
             Where::make('shortTitle', 'title')->pattern('^.{1,3}$'),
