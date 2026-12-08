@@ -17,6 +17,9 @@ use haddowg\JsonApi\OpenApi\Metadata\OperationKind;
 use haddowg\JsonApi\OpenApi\Metadata\RelationMetadataInterface;
 use haddowg\JsonApi\OpenApi\Metadata\ServerMetadataInterface;
 use haddowg\JsonApi\OpenApi\Metadata\TypeMetadataInterface;
+use haddowg\JsonApi\Resource\Field\HasMany;
+use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Tests\Support\PinsCatalogClock;
@@ -161,6 +164,18 @@ final class ErrorCoverageFactsTest extends Orchestra
         self::assertFalse($tracks->canRefuseDetachment());
         // An integer id that isn't one of the related type's is a 404.
         self::assertTrue($tracks->canMissLinkage());
+    }
+
+    #[Test]
+    public function theEloquentPersisterDeclaresItsLinkageMissesWithTheTypeFirst(): void
+    {
+        $persister = $this->app?->make(DataPersisterRegistry::class)->forType('albums') ?? self::fail('No application.');
+        self::assertInstanceOf(EloquentDataPersister::class, $persister);
+        $tracks = HasMany::make('tracks', 'tracks')->build();
+
+        self::assertTrue($persister->canMissLinkage('albums', $tracks));
+        // The relation-only form still answers the same.
+        self::assertTrue($persister->canMissLinkage($tracks));
     }
 
     private function server(): ServerMetadataInterface

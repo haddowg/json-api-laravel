@@ -227,6 +227,34 @@ refused. `rollback()` has to undo everything since the matching `beginTransactio
 a transaction a listener opened inside it and left open, and must be safe to call after a
 failed `commit()`.
 
+A persister that implements
+[`DeclaresWriteRefusalsInterface`](../src/DataPersister/DeclaresWriteRefusalsInterface.php)
+tells the OpenAPI document which relationship write refusals it can raise.
+`canRefuseDetachment()` answers whether a write to a relation can be refused for leaving a
+member without a parent it needs, which adds `403` `FULL_REPLACEMENT_PROHIBITED` and
+`REMOVAL_PROHIBITED`. `canMissLinkage()` answers whether the persister can answer `404` for
+linkage naming a related resource; linkage to a related type a provider serves is checked
+against that provider first, so the `404` stays there whatever it returns. A persister without
+the interface gets every one of these codes in its document, since the package can't see what
+it does. Both shipped persisters implement it: the Eloquent one answers from the schema and the
+model, and the in-memory one returns `false` for both. A persister that never refuses either
+write says so:
+
+```php
+public function canRefuseDetachment(string $type, RelationInterface $relation): bool
+{
+    return false; // clearing or replacing a relation always succeeds
+}
+
+public function canMissLinkage(string $type, RelationInterface $relation): bool
+{
+    return false; // every related type it links to is served by a provider
+}
+```
+
+A relation declared with a foreign key asks the related type's persister instead, through
+`WritesForeignKeysInterface::requiresForeignKey()`.
+
 If your store has relations where a related row has one parent (a has-many over a foreign key
 on the related row), implement `ReportsCurrentOwners`. Its `currentOwners()` returns the
 incoming linkage members the parent doesn't hold yet, each with the parent that holds it now or
