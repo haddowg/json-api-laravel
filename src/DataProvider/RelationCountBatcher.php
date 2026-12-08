@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\DataProvider;
 use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
+use haddowg\JsonApi\Resource\Filter\FilterDefaults;
 use haddowg\JsonApi\Serializer\RelationshipPaginationInterface;
 use haddowg\JsonApi\Serializer\SerializerInterface;
 use haddowg\JsonApi\Server\Server;
@@ -49,11 +50,15 @@ final class RelationCountBatcher
         private readonly ?ScopedPolymorphicMembers $polymorphicMembers = null,
         private readonly ?IdentifiedMorphMembers $identifiedMembers = null,
         ?ForeignKeyReads $foreignKeys = null,
+        ?ComputedRelationValues $computed = null,
     ) {
         $this->foreignKeys = $foreignKeys ?? new ForeignKeyReads($providers);
+        $this->computed = $computed ?? new ComputedRelationValues();
     }
 
     private readonly ForeignKeyReads $foreignKeys;
+
+    private readonly ComputedRelationValues $computed;
 
     /**
      * Builds the per-page count seam for the `?withCount`-named countable relations of
@@ -118,6 +123,7 @@ final class RelationCountBatcher
                 // Counted by the related type's provider over the rows holding each parent's key.
                 $this->foreignKeys->reads($relation) => $this->foreignKeys->counts($server, $type, $parents, $relation, $criteria, $request),
                 $this->providers->relatesToScopedType($type, $relation) => $this->countScoped($server, $type, $parents, $relation, $criteria, $request, $serializer),
+                $this->readComputed($parents, $relation, $criteria) => $this->countComputed($parents, $relation, $request, $serializer),
                 default => $provider->countRelated($type, $parents, $relation, $criteria, $request),
             };
             if ($relationCounts === [] && $this->providers->readsOffModel($type, $relation)) {
@@ -178,7 +184,7 @@ final class RelationCountBatcher
         if (\count($relation->relatedTypes()) !== 1) {
             $candidates = [];
             foreach ($parents as $parent) {
-                $value = $relation->readValue($parent, $request);
+                $value = $this->computed->read($parent, $relation, $request);
                 $candidates[$serializer->getId($parent)] = \is_iterable($value) ? $value : [];
             }
 
@@ -201,6 +207,46 @@ final class RelationCountBatcher
             $wireId = $serializer->getId($parent);
             $result = $batch->for($wireId);
             $counts[$wireId] = \is_array($result->items) ? \count($result->items) : \iterator_count($result->items);
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Whether `$relation` counts the members its closure already returned for every one of
+     * `$parents` this operation: a computed relation the include preload read, counted with no
+     * filter. A filtered count goes to the provider, whose filter vocabulary it is.
+     *
+     * @param list<object> $parents
+     */
+    private function readComputed(array $parents, RelationInterface $relation, CollectionCriteria $criteria): bool
+    {
+        if (!ComputedRelationValues::computes($relation) || $criteria->queryParameters->filter !== [] || FilterDefaults::apply([], $criteria->filters) !== []) {
+            return false;
+        }
+
+        foreach ($parents as $parent) {
+            if (!$this->computed->has($parent, $relation)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Counts the members a computed `$relation`'s closure returned for each of `$parents`.
+     *
+     * @param list<object> $parents
+     *
+     * @return array<string, int>
+     */
+    private function countComputed(array $parents, RelationInterface $relation, JsonApiRequestInterface $request, SerializerInterface $serializer): array
+    {
+        $counts = [];
+        foreach ($parents as $parent) {
+            $value = $this->computed->read($parent, $relation, $request);
+            $counts[$serializer->getId($parent)] = \is_iterable($value) ? \iterator_count($value) : 0;
         }
 
         return $counts;

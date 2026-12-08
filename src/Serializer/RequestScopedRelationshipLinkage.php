@@ -12,6 +12,7 @@ use haddowg\JsonApi\Serializer\RelationshipLinkageInterface;
 use haddowg\JsonApi\Serializer\ToOneRelationshipLinkageInterface;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Authorization\ViewableRows;
+use haddowg\JsonApiLaravel\DataProvider\ComputedRelationValues;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphMembers;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphTargets;
 use haddowg\JsonApiLaravel\DataProvider\ScopedToOneTargets;
@@ -68,6 +69,7 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
         private readonly ViewableRows $rows,
         private readonly IdentifiedMorphTargets $identified,
         private readonly IdentifiedMorphMembers $members,
+        private readonly ComputedRelationValues $computed = new ComputedRelationValues(),
     ) {}
 
     /**
@@ -90,6 +92,15 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
         $this->identified->bind($server, $serverName);
         $this->members->bind($server);
         $this->rows->bind($server, $serverName);
+        $this->computed->forget();
+    }
+
+    /**
+     * Drops the computed relations' closure values, so the echo of a write reads what it left.
+     */
+    public function forgetComputed(): void
+    {
+        $this->computed->forget();
     }
 
     /**
@@ -103,6 +114,7 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
         $this->identified->forget();
         $this->members->forget();
         $this->rows->forget();
+        $this->computed->forget();
     }
 
     /**
@@ -202,7 +214,11 @@ final class RequestScopedRelationshipLinkage implements ToOneRelationshipLinkage
             return $linkage;
         }
 
-        $target = $linkage !== null ? $linkage->target : ($identified ? null : $relation->readValue($model, $request));
+        $target = $linkage !== null ? $linkage->target : match (true) {
+            $identified => null,
+            \is_object($model) => $this->computed->read($model, $relation, $request),
+            default => $relation->readValue($model, $request),
+        };
         // The pair names the target's type, which its object may not report.
         $type = $identified && \is_object($target) ? $relation->storedIdentifier($model, $request)[0] ?? null : null;
 

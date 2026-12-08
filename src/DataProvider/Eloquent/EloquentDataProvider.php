@@ -2075,7 +2075,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     private function computedMembers(CollectionCriteria $criteria, object $parent, RelationInterface $relation, JsonApiRequestInterface $request): array
     {
-        $related = $relation->readValue($parent, $request);
+        $related = $this->readRelation($parent, $relation, $request);
         $items = match (true) {
             \is_array($related) => \array_values($related),
             $related instanceof \Traversable => \iterator_to_array($related, false),

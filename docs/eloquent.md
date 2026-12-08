@@ -926,6 +926,52 @@ whole level in one bounded query per relation (see the next section) and handed 
 document beside the model, never written onto it. The write-back above describes a relation
 that keeps its whole set: one declared `withoutPagination()`, or one exposing no endpoint.
 
+### Computed relations and relationship autoloading
+
+A relation declared with `extractUsing()` gets its value from a closure, so the batcher can't
+load it through a relation method. When the closure reads an Eloquent relation, say
+`fn (Import $import) => $import->createdBy`, the read happens inside the closure, and without
+help it would run one query per parent even when only the linkage id renders.
+
+At each level of the document where such a relation renders, included or as linkage alone, the
+batcher calls Eloquent's `withRelationshipAutoloading()` on that level's models before any
+closure runs. The first lazy relation read in a closure then loads that relation for every
+model of the level in one query, and a nested read such as `$import->createdBy->team` loads
+the next relation for all of them in one more. The batcher then runs each parent's closure
+once and hands the result to the document, so the render doesn't run it again and an included
+relation's targets seed the next level. `GET /api/imports?include=creator.team` over a page
+of imports runs one query for the creators and one for their teams.
+
+A closure runs once per parent for the whole operation. Its value is kept for the operation and
+read again from there: by the scoped check on a to-one reaching a type with its own provider, by
+the reference providers when they read a to-many for its order, a filter default or a first page,
+by the Relationship Queries window, and by a `?withCount` count. A relationship write forgets the
+kept values, so its response reads what the write left. A computed to-many whose data renders
+without an include is windowed under the Relationship Queries profile like an included one, so
+its `relatedQuery` sort and filter apply. A parent the authorizer withholds the relation from
+runs no closure at all: the batcher asks the relation authorizer the same question the render
+asks, and loads nothing for that parent.
+
+Some limits:
+
+- Only property-style access batches. `$import->createdBy` autoloads, while
+  `$import->createdBy()->first()` builds a fresh query and still runs once per parent.
+- Autoloading stays on for those models for the rest of the request, and Laravel has no public
+  way to turn it off. Any other lazy relation read on them later in the request, in a
+  serializer or a hook, also loads for the whole level. A model that already has an autoload
+  callback, from `Model::automaticallyEagerLoadRelationships()` or an earlier level, keeps it.
+- Autoloading runs before `Model::preventLazyLoading()` checks for a violation, so a read it
+  answers doesn't throw. A read on a model the batcher never reached still does.
+- A relation the closure loads is loaded on the model like any other. A lazy JSON:API relation
+  over the same Eloquent relation, which renders its linkage only once loaded, now renders it.
+  `creator` computed from `$import->createdBy` loads `createdBy`, so a lazy relation declared
+  over `createdBy` on the same type renders its `data` too.
+- A computed relation to a type served by its own scoping provider keeps that provider's
+  narrowing. So do a paginated to-many, one with a default sort or filter default, and one with
+  pivot fields: they keep their own read, with autoloading on for the closure. That read loads
+  the targets even when only the linkage renders, since the closure's reads are the load.
+- Turning include batching off turns this off too.
+
 ## Windowed relationship queries — SQL push-down only
 
 Per-parent relationship paging (the Relationship Queries profile, `?withCount`, a related

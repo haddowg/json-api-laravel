@@ -6,8 +6,7 @@ namespace haddowg\JsonApiLaravel\Operation;
 
 use haddowg\JsonApi\Hydrator\Relationship\ToManyRelationship;
 use haddowg\JsonApi\Hydrator\Relationship\ToOneRelationship;
-use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
-use haddowg\JsonApi\Resource\Field\FieldState;
+use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 
@@ -21,27 +20,11 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
 final class RelationFillHook
 {
     /**
-     * @var \WeakMap<AbstractFieldValue, bool>|null
-     */
-    private static ?\WeakMap $declared = null;
-
-    /**
      * Whether `$relation` declares a `fillUsing()` hook.
      */
     public static function declaredBy(RelationInterface $relation): bool
     {
-        if (!$relation instanceof AbstractFieldValue) {
-            return false;
-        }
-
-        self::$declared ??= new \WeakMap();
-        if (!isset(self::$declared[$relation])) {
-            // Core exposes no accessor for the hook, so it is read off the field's state.
-            $state = (new \ReflectionProperty(AbstractFieldValue::class, 'state'))->getValue($relation);
-            self::$declared[$relation] = $state instanceof FieldState && $state->fillUsing !== null;
-        }
-
-        return self::$declared[$relation];
+        return $relation instanceof HookedRelationInterface && $relation->fillsValue();
     }
 
     /**

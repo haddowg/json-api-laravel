@@ -9,7 +9,7 @@ opposite of the Symfony bundle, where you import a route type by hand.
 | Requirement | Constraint |
 | --- | --- |
 | PHP | `^8.3` (8.3 / 8.4 / 8.5) |
-| Laravel | `^12.0 \|\| ^13.0` (via the `illuminate/*` components) |
+| Laravel | `^12.10 \|\| ^13.0` (via the `illuminate/*` components) |
 
 The hard runtime dependencies beyond Laravel are the PSR-7 bridge the controller uses:
 `nyholm/psr7` and `symfony/psr-http-message-bridge`. Both are direct `require` entries, so
