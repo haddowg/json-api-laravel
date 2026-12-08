@@ -56,7 +56,7 @@ Core's constraint VOs translate to the natural Laravel rule:
 | `nullable()` | `nullable` |
 | `minLength()` / `maxLength()` | `min:` / `max:` (string length) |
 | `min()` / `max()` (numeric) | `min:` / `max:` |
-| `Pattern` | `regex:` |
+| `Pattern` / `SlugFormat` | `regex:~…~Du`, so `$` refuses a trailing newline and `.` counts characters, as ECMA-262 does |
 | `In` | `Rule::in(...)` |
 | `enum(BackedEnum::class)` | `Rule::enum(...)` |
 | `After` / `Before` / date bounds | closure rules coercing to `DateTimeImmutable` |

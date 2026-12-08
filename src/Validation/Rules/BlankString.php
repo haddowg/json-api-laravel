@@ -23,6 +23,7 @@ use haddowg\JsonApi\Resource\Constraint\SlugFormat;
 use haddowg\JsonApi\Resource\Constraint\UlidFormat;
 use haddowg\JsonApi\Resource\Constraint\UrlFormat;
 use haddowg\JsonApi\Resource\Constraint\UuidFormat;
+use haddowg\JsonApiLaravel\Validation\ConstraintTranslator;
 use Illuminate\Contracts\Validation\ValidationRule;
 
 /**
@@ -98,7 +99,7 @@ final class BlankString implements ValidationRule
             $constraint instanceof MaxLength => \mb_strlen($value) > \max(0, $constraint->value)
                 ? $fail('validation.max.string')->translate(['max' => (string) \max(0, $constraint->value)])
                 : null,
-            $constraint instanceof Pattern, $constraint instanceof SlugFormat => $value !== '' && \preg_match('~' . \str_replace('~', '\\~', $constraint->regex) . '~', $value) !== 1
+            $constraint instanceof Pattern, $constraint instanceof SlugFormat => $value !== '' && \preg_match(ConstraintTranslator::delimit($constraint->regex), $value) !== 1
                 ? $fail('validation.regex')->translate()
                 : null,
             // No format accepts a whitespace-only string; an empty one is skipped, as the

@@ -169,16 +169,48 @@ final class ConstraintTranslatorTest extends Orchestra
     public function itTranslatesPatternAndSlugToADelimitedRegexRule(): void
     {
         self::assertEquals(
-            ['regex:~[a-z]+~', new BlankString(new Pattern('[a-z]+'))],
+            ['regex:~[a-z]+~Du', new BlankString(new Pattern('[a-z]+'))],
             $this->translator->translate(new Pattern('[a-z]+')),
         );
         self::assertEquals(
-            ['regex:~^[a-z0-9]+(?:-[a-z0-9]+)*$~', new BlankString(new SlugFormat())],
+            ['regex:~^[a-z0-9]+(?:-[a-z0-9]+)*$~Du', new BlankString(new SlugFormat())],
             $this->translator->translate(new SlugFormat()),
         );
 
         self::assertTrue($this->fails($this->translator->translate(new Pattern('^[0-9]{5}$')), 'ABCDE'));
         self::assertFalse($this->fails($this->translator->translate(new Pattern('^[0-9]{5}$')), '12345'));
+    }
+
+    #[Test]
+    public function aPatternAnchorRefusesATrailingNewline(): void
+    {
+        // ECMA-262's `$` matches only at the end of input; PCRE's also matches before a
+        // final newline unless the pattern carries `D`.
+        self::assertFalse($this->fails($this->translator->translate(new Pattern('^[a-z]+$')), 'abc'));
+        self::assertTrue($this->fails($this->translator->translate(new Pattern('^[a-z]+$')), "abc\n"));
+        self::assertTrue($this->fails($this->translator->translate(new SlugFormat()), "my-slug\n"));
+        self::assertTrue($this->fails($this->translator->translate(new Pattern('^-?[0-9]+$')), "2024\n"));
+    }
+
+    #[Test]
+    public function aPatternCountsCharactersNotBytes(): void
+    {
+        self::assertFalse($this->fails($this->translator->translate(new Pattern('^.{3}$')), 'été'));
+        self::assertTrue($this->fails($this->translator->translate(new Pattern('^.{3}$')), 'étés'));
+    }
+
+    #[Test]
+    public function aValueThatIsNotValidUtf8FailsAPattern(): void
+    {
+        self::assertTrue($this->fails($this->translator->translate(new Pattern('^.+$')), "\xFF"));
+    }
+
+    #[Test]
+    public function aBlankStringCompanionAppliesTheSameAnchors(): void
+    {
+        // A whitespace-only value reaches the BlankString companion, not the regex rule.
+        self::assertFalse($this->fails($this->translator->translate(new Pattern('^ +$')), '  '));
+        self::assertTrue($this->fails($this->translator->translate(new Pattern('^ +$')), "  \n"));
     }
 
     #[Test]
