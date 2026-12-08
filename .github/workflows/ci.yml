@@ -55,12 +55,15 @@ jobs:
       - name: Pin the Laravel line
         run: composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}"
 
-      # Left to itself the lowest resolution picks a far newer Laravel, so the lowest jobs
-      # pin laravel/framework, which replaces every illuminate/* component, to the floor.
-      # The lowest testbench that accepts it follows.
+      # Composer skips releases with security advisories, which left the lowest resolution
+      # on a far newer Laravel than the floor. The lowest jobs pin laravel/framework, which
+      # replaces every illuminate/* component, to the floor and let Composer load it; the
+      # lowest testbench that accepts it follows.
       - name: Pin the Laravel floor
         if: matrix.dependencies == 'lowest'
-        run: composer require --dev --no-update "laravel/framework:${{ matrix.floor }}"
+        run: |
+          composer config --global policy.advisories.block false
+          composer require --dev --no-update "laravel/framework:${{ matrix.floor }}"
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
