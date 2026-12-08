@@ -12,6 +12,7 @@ use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Map;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Field\StrBuilder;
+use haddowg\JsonApi\Resource\Filter\Where;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
 use haddowg\JsonApiLaravel\Validation\Constraint\UniqueEntity;
 
@@ -73,7 +74,7 @@ final class ArticleResource extends AbstractResource
             // JSON/array member via the Map-level serialize/fill hooks.
             Map::make('address')->nullable()->fields(
                 Str::make('street')->required()->minLength(3),
-                Str::make('postcode')->required()->pattern('[0-9]{5}'),
+                Str::make('postcode')->required()->pattern('^[0-9]{5}$'),
             )->serializeUsing(static function (mixed $model): mixed {
                 $address = \is_object($model) ? Accessor::get($model, 'address') : null;
 
@@ -97,6 +98,16 @@ final class ArticleResource extends AbstractResource
             // Eloquent table. Realised as a pre-hydration Rule::unique (self-excluded on
             // update); inert on the in-memory provider.
             Str::make('slug')->nullable()->constrain(new UniqueEntity(['slug'])),
+        ];
+    }
+
+    public function filters(): array
+    {
+        return [
+            Where::make('numericId', 'id')->integer(),
+            Where::make('byCategory', 'category')->pattern('^(?:guide|news|opinion)$'),
+            // A pattern that counts characters, so a multibyte value is measured by length.
+            Where::make('shortTitle', 'title')->pattern('^.{1,3}$'),
         ];
     }
 }

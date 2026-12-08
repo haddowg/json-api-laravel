@@ -295,6 +295,58 @@ abstract class ValidationConformanceTestCase extends Orchestra
 
     #[Test]
     #[Group('spec:crud')]
+    public function aTrailingNewlineDoesNotSatisfyAnAnchoredAttributePattern(): void
+    {
+        // postcode's pattern is `^[0-9]{5}$`; under ECMA-262 `$` matches only at the end
+        // of the value, so "12345\n" is refused.
+        $response = $this->writeJsonApi('POST', '/api/articles', [
+            'data' => ['type' => 'articles', 'attributes' => [
+                'title' => 'A fine title', 'category' => 'news',
+                'address' => ['street' => '1 High Street', 'postcode' => "12345\n"],
+            ]],
+        ]);
+
+        $response->assertStatus(422);
+        self::assertSame(['/data/attributes/address/postcode'], $this->pointers($response));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    #[Group('spec:errors')]
+    public function aTrailingNewlineDoesNotSatisfyAnAnchoredFilterPattern(): void
+    {
+        foreach (['byCategory' => 'news%0A', 'numericId' => '3%0A'] as $key => $value) {
+            $response = $this->getJsonApi('/api/articles?filter[' . $key . ']=' . $value);
+
+            $response->assertStatus(400);
+            self::assertSame('FILTER_VALUE_INVALID', $response->json('errors.0.code'));
+            self::assertSame('filter[' . $key . ']', $response->json('errors.0.source.parameter'));
+        }
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function aFilterPatternCountsAMultibyteValueByCharacters(): void
+    {
+        // shortTitle allows one to three characters; "été" is three characters but five
+        // bytes.
+        $this->getJsonApi('/api/articles?filter[shortTitle]=%C3%A9t%C3%A9')->assertStatus(200);
+        $this->getJsonApi('/api/articles?filter[shortTitle]=%C3%A9t%C3%A9s')->assertStatus(400);
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    #[Group('spec:errors')]
+    public function aFilterValueThatIsNotValidUtf8FailsAPattern(): void
+    {
+        $response = $this->getJsonApi('/api/articles?filter[shortTitle]=%FF');
+
+        $response->assertStatus(400);
+        self::assertSame('FILTER_VALUE_INVALID', $response->json('errors.0.code'));
+    }
+
+    #[Test]
+    #[Group('spec:crud')]
     public function creatingWithATooShortNestedChildReturns422AtTheNestedPointer(): void
     {
         $response = $this->writeJsonApi('POST', '/api/articles', [
@@ -640,5 +692,13 @@ abstract class ValidationConformanceTestCase extends Orchestra
             'Accept' => self::MEDIA_TYPE,
             'CONTENT_TYPE' => self::MEDIA_TYPE,
         ]);
+    }
+
+    /**
+     * @return TestResponse<\Symfony\Component\HttpFoundation\Response>
+     */
+    protected function getJsonApi(string $uri): TestResponse
+    {
+        return $this->get($uri, ['Accept' => self::MEDIA_TYPE]);
     }
 }

@@ -171,8 +171,8 @@ final class ConstraintTranslator
                 6 => 'ipv6',
                 default => 'ip',
             }],
-            $constraint instanceof Pattern => ['regex:' . $this->delimit($constraint->regex)],
-            $constraint instanceof SlugFormat => ['regex:' . $this->delimit($constraint->regex)],
+            $constraint instanceof Pattern => ['regex:' . self::delimit($constraint->regex)],
+            $constraint instanceof SlugFormat => ['regex:' . self::delimit($constraint->regex)],
             $constraint instanceof Each => [new EachElement($this->translateAll($constraint->constraints, $request))],
             $constraint instanceof Sequentially => ['bail', ...$this->translateAll($constraint->constraints, $request)],
             $constraint instanceof AtLeastOneOf => [new AtLeastOneOfRule($this->alternatives($constraint->constraints, $request))],
@@ -314,10 +314,16 @@ final class ConstraintTranslator
      * escaping the delimiter where it appears literally. The pattern is passed as its
      * OWN rule-array element (never a pipe-joined string), so a `|` inside it is never
      * mistaken for a rule separator.
+     *
+     * `D` keeps `$` from matching before a trailing newline and `u` counts characters
+     * rather than bytes, as ECMA-262 with the `u` flag does. A value that isn't valid
+     * UTF-8 makes `preg_match()` return false, which the `regex` rule reports as a failure.
+     *
+     * @internal
      */
-    private function delimit(string $regex): string
+    public static function delimit(string $regex): string
     {
-        return '~' . \str_replace('~', '\\~', $regex) . '~';
+        return '~' . \str_replace('~', '\\~', $regex) . '~Du';
     }
 
     /**
