@@ -28,6 +28,7 @@ use haddowg\JsonApi\Resource\Field\Time;
 use haddowg\JsonApi\Resource\Field\Union;
 use haddowg\JsonApi\Schema\ResourceIdentifier;
 use haddowg\JsonApiLaravel\DataPersister\AbstractDataPersister;
+use haddowg\JsonApiLaravel\DataPersister\DeclaresWriteRefusalsInterface;
 use haddowg\JsonApiLaravel\DataPersister\PositionColumn;
 use haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners;
 use haddowg\JsonApiLaravel\DataPersister\SoftDeleteCapable;
@@ -87,7 +88,7 @@ use Illuminate\Support\Facades\DB;
  * An application may extend it to override {@see instantiate()} or {@see delete()} for the
  * types it registers the subclass for, keeping every other write and capability.
  */
-class EloquentDataPersister extends AbstractDataPersister implements WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, WritesForeignKeysInterface
+class EloquentDataPersister extends AbstractDataPersister implements DeclaresWriteRefusalsInterface, WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, WritesForeignKeysInterface
 {
     /**
      * @var array<string, class-string<Model>>
@@ -425,9 +426,21 @@ class EloquentDataPersister extends AbstractDataPersister implements WritesLinkR
      * type whose ids pass an encoder, or whose key is an integer, can be sent one that names
      * no row ({@see decodeLinkageId()}), and one whose model has global scopes may hide the
      * row ({@see assertUnscoped()}).
+     *
+     * The relation-only form, `canMissLinkage($relation)`, still works: it is deprecated
+     * since 2.28 and removed in the next major.
      */
-    public function canMissLinkage(RelationInterface $relation): bool
+    public function canMissLinkage(string|RelationInterface $type, ?RelationInterface $relation = null): bool
     {
+        if ($type instanceof RelationInterface) {
+            if ($relation !== null) {
+                throw new \InvalidArgumentException(\sprintf('%s() takes one relation, after the type.', __METHOD__));
+            }
+            $relation = $type;
+        } elseif ($relation === null) {
+            throw new \InvalidArgumentException(\sprintf('%s() takes the relation after the type "%s".', __METHOD__, $type));
+        }
+
         foreach ($relation->relatedTypes() as $relatedType) {
             $class = $this->modelByType[$relatedType] ?? null;
             if ($class === null || $this->encoderFor($relatedType) !== null || $this->hasIntegerKey($relatedType) || (new $class())->getGlobalScopes() !== []) {

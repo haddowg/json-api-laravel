@@ -26,8 +26,7 @@ use haddowg\JsonApiLaravel\Attribute\AsJsonApiSerializer;
 use haddowg\JsonApiLaravel\Authorization\OperationSecurityFacts;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
-use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
-use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
+use haddowg\JsonApiLaravel\DataPersister\DeclaresWriteRefusalsInterface;
 use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
@@ -699,7 +698,7 @@ final class MetadataSource
             $alwaysCounts,
             $ownerServesEndpoints,
             fn(): bool => $this->refusesForeignKeyDetachment($server, $relation) ?? self::canRefuseDetachment($persister, $type, $relation),
-            fn(): bool => $this->canMissLinkage($persister, $relation),
+            fn(): bool => $this->canMissLinkage($persister, $type, $relation),
         );
     }
 
@@ -722,25 +721,24 @@ final class MetadataSource
     }
 
     /**
-     * The Eloquent persister reads the foreign key's column, the in-memory one never
-     * refuses, and a persister of the application's own may.
+     * A persister that declares its write refusals answers for itself, and one that
+     * doesn't may refuse.
      */
     private static function canRefuseDetachment(?DataPersisterInterface $persister, string $type, RelationInterface $relation): bool
     {
-        return match (true) {
-            $persister === null, $persister instanceof InMemoryDataPersister => false,
-            $persister instanceof EloquentDataPersister => $persister->canRefuseDetachment($type, $relation),
-            default => true,
-        };
+        if ($persister === null) {
+            return false;
+        }
+
+        return !$persister instanceof DeclaresWriteRefusalsInterface || $persister->canRefuseDetachment($type, $relation);
     }
 
     /**
-     * Linkage to a related type a provider serves is checked against it before the write,
-     * and the Eloquent persister refuses an id it can't decode or a global scope hides. The
-     * in-memory persister finds nothing to refuse, and a persister of the application's own
-     * may.
+     * Linkage to a related type a provider serves is checked against it before the write.
+     * Otherwise a persister that declares its write refusals answers for itself, and one
+     * that doesn't may refuse.
      */
-    private function canMissLinkage(?DataPersisterInterface $persister, RelationInterface $relation): bool
+    private function canMissLinkage(?DataPersisterInterface $persister, string $type, RelationInterface $relation): bool
     {
         foreach ($relation->relatedTypes() as $relatedType) {
             if ($this->providers === null || $this->providers->supportsType($relatedType)) {
@@ -748,11 +746,11 @@ final class MetadataSource
             }
         }
 
-        return match (true) {
-            $persister === null, $persister instanceof InMemoryDataPersister => false,
-            $persister instanceof EloquentDataPersister => $persister->canMissLinkage($relation),
-            default => true,
-        };
+        if ($persister === null) {
+            return false;
+        }
+
+        return !$persister instanceof DeclaresWriteRefusalsInterface || $persister->canMissLinkage($type, $relation);
     }
 
     /**

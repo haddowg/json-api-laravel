@@ -177,6 +177,10 @@ tells core what decides that from its own runtime:
 What the package can't see offers the codes it might raise: a middleware it doesn't know, a
 persister of your own, or a table that isn't there when the document is built. Export the
 document with the database migrated and the detachment codes follow the schema.
+A persister of your own that implements
+[`DeclaresWriteRefusalsInterface`](custom-data-providers.md#the-write-interface) answers for
+itself, so the detachment codes and the linkage `404` appear only where it says it can raise
+them.
 
 An error that wants a place in the catalogue implements core's `DescribedErrorInterface`,
 which reads the code, status and title off the class — nothing is constructed to describe

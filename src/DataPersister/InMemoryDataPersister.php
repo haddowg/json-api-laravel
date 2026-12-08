@@ -45,7 +45,7 @@ use Illuminate\Container\Container;
  *
  * @template-covariant TModel of object = object
  */
-final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersisterInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
+final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersisterInterface, DeclaresWriteRefusalsInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
 {
     /**
      * @param InMemoryStore<TModel>                    $store           the store shared with the read provider
@@ -63,6 +63,22 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
     public function supports(string $type): bool
     {
         return $type === $this->type;
+    }
+
+    /**
+     * The store never refuses to detach a member.
+     */
+    public function canRefuseDetachment(string $type, RelationInterface $relation): bool
+    {
+        return false;
+    }
+
+    /**
+     * The persister itself never answers `404` for linkage.
+     */
+    public function canMissLinkage(string $type, RelationInterface $relation): bool
+    {
+        return false;
     }
 
     /**
