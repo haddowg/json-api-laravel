@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Lets Composer install the patched laravel/framework releases despite advisories whose
+# Packagist range is malformed. Packagist joins each advisory's 12.x and 13.x bounds with `|`,
+# which Composer reads as "any of", so `<12.76.0|<13.46.0` also covers 12.76.0, the release
+# that fixes it, and every release of both lines is blocked. Each entry below names the range
+# the advisory's GitHub source gives; the patched release lies outside it. The entries stop
+# blocking but still show in `composer audit`. Remove each one once Packagist's range for it
+# is corrected. An advisory whose own range covers a release still blocks it.
+set -euo pipefail
+
+config="$(composer config --global home)/config.json"
+[ -f "$config" ] || echo '{}' > "$config"
+
+ignores='{
+  "PKSA-h3t8-9js4-fnmt": {"on-audit": false, "reason": "GHSA-fm9p-5jp3-v552 lists <12.76.0 fixed in 12.76.0 and <13.46.0 fixed in 13.46.0; Packagist lists <12.76.0|<13.46.0"},
+  "PKSA-xdzw-wz88-g4fr": {"on-audit": false, "reason": "GHSA-ghf7-h74p-xxrm lists <12.76.0 fixed in 12.76.0 and <13.46.0 fixed in 13.46.0; Packagist lists <12.76.0|<13.46.0"},
+  "PKSA-wc5q-4dzj-9kcd": {"on-audit": false, "reason": "GHSA-584h-q53v-xhgf lists <12.76.0 fixed in 12.76.0 and <13.46.0 fixed in 13.46.0; Packagist lists <12.76.0|<13.46.0"},
+  "PKSA-5dj2-fd25-jhbd": {"on-audit": false, "reason": "GHSA-95r9-r7qm-3h5q lists <12.76.0 fixed in 12.76.0 and <13.46.0 fixed in 13.46.0; Packagist lists <12.76.0|<13.46.0"},
+  "PKSA-3hwq-8887-7jyg": {"on-audit": false, "reason": "GHSA-mgcq-m6gm-6rf9 lists <12.76.0 fixed in 12.76.0 and <13.46.0 fixed in 13.46.0; Packagist lists <12.76.0|<13.46.0"},
+  "PKSA-9k58-88tz-n56v": {"on-audit": false, "reason": "GHSA-w89r-9vfr-qfrm lists <12.75.0 fixed in 12.75.0 and <13.45.0 fixed in 13.45.0; Packagist lists <12.75.0|<13.45.0"},
+  "PKSA-72qz-99bg-gc1h": {"on-audit": false, "reason": "GHSA-jrc9-gpx2-4p3r lists <12.75.0 fixed in 12.75.0 and <13.45.0 fixed in 13.45.0; Packagist lists <12.75.0|<13.45.0"},
+  "PKSA-8xww-thk8-8pd2": {"on-audit": false, "reason": "GHSA-c7rh-m4h3-jw44 lists <12.75.0 fixed in 12.75.0 and <13.45.0 fixed in 13.45.0; Packagist lists <12.75.0|<13.45.0"},
+  "PKSA-7567-ypy7-f3yn": {"on-audit": false, "reason": "GHSA-c25c-x5r7-2v5m affects <12.74.0 || >=13.0.0,<13.44.1; Packagist lists <12.74.0|<13.44.1"},
+  "PKSA-nbbk-znnv-3y2b": {"on-audit": false, "reason": "GHSA-cq3g-fj94-c8p3 affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-273f-gxck-7gpy": {"on-audit": false, "reason": "GHSA-8h64-cpq2-9h2g affects >=13.0.0,<13.38.0 || <12.74.0; Packagist lists <13.38.0|<12.74.0"},
+  "PKSA-sr9t-nhyt-2gqs": {"on-audit": false, "reason": "GHSA-ch34-gjmh-c4hp affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-16fm-tg19-kz9f": {"on-audit": false, "reason": "GHSA-h84h-g58v-xg2h affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-7fhc-d1t3-wccc": {"on-audit": false, "reason": "GHSA-h2hg-mfj4-rg7q affects <12.67.0 || >=13.0.0,<13.26.0; Packagist lists <12.67.0|<13.26.0"},
+  "PKSA-nrwf-drgv-dtyn": {"on-audit": false, "reason": "GHSA-wwq3-m3j5-wv66 affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-6gnv-zb3x-x4nv": {"on-audit": false, "reason": "GHSA-f3ph-5p6j-34xr affects >=13.0.0,<13.43.0 || <12.72.0; Packagist lists <13.43.0|<12.72.0"},
+  "PKSA-zqv1-wb2k-m778": {"on-audit": false, "reason": "GHSA-cgwv-q695-mj8g affects <12.73.0 || >=13.0.0,<13.43.0; Packagist lists <12.73.0|<13.43.0"},
+  "PKSA-c3qv-pyjx-rn63": {"on-audit": false, "reason": "GHSA-hv67-wfqj-w9xv affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-4zx3-v5y3-4kd2": {"on-audit": false, "reason": "GHSA-hxc4-wvjf-r59p affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-3x2y-3rbt-8qtd": {"on-audit": false, "reason": "GHSA-9966-43cq-4mpr affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-4wqj-2k6d-zyg3": {"on-audit": false, "reason": "GHSA-gvpq-g4gw-8p4x affects >=13.0.0,<13.26.0 || <12.67.0; Packagist lists <13.26.0|<12.67.0"},
+  "PKSA-xggw-63vc-6cjz": {"on-audit": false, "reason": "GHSA-cvfq-f547-rv2g affects <12.72.0 || >=13.0.0,<13.43.0; Packagist lists <12.72.0|<13.43.0"},
+  "PKSA-gzfy-jkc7-87gz": {"on-audit": false, "reason": "GHSA-hmj2-jgmw-v4m4 affects >=13.0.0,<13.24.0 || <12.67.0; Packagist lists <13.24.0|<12.67.0"},
+  "PKSA-2jm5-zg8t-gmsk": {"on-audit": false, "reason": "GHSA-559m-v249-7qw2 affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-zz6c-99qn-3hnd": {"on-audit": false, "reason": "GHSA-5xc4-gpwg-p8wq affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-qvhs-ry2j-51w5": {"on-audit": false, "reason": "GHSA-6pxv-c29g-cc5h affects >=13.0.0,<13.43.0 || <12.73.0; Packagist lists <13.43.0|<12.73.0"},
+  "PKSA-yxbx-3c9s-cjt9": {"on-audit": false, "reason": "GHSA-63hm-g96r-2m2q affects <12.71.0 || >=13.0.0,<13.40.0; Packagist lists <v13.40.0"},
+  "PKSA-4hy6-m98j-dz9f": {"on-audit": false, "reason": "GHSA-5wcm-3v2w-8362 affects >=12.45.0,<12.68.0 || >=13.0.0,<13.27.0; Packagist lists >=12.45.0|<13.27.0"},
+  "PKSA-b41t-wbzk-9q51": {"on-audit": false, "reason": "GHSA-f9x3-7vq9-cph6 affects >=13.0.0,<13.27.0 || >=12.0.0,<12.68.0 || >=11.0.0,<11.56.1 || <10.50.4; Packagist lists <13.29.0|<12.68.0|>=10.0.0,<10.50.4"},
+  "PKSA-d5tc-s1qs-h781": {"on-audit": false, "reason": "GHSA-jh5r-qr3c-85q8 affects <12.69.0 || >=13.0.0,<13.30.0; Packagist lists <v12.69.0|<v13.30.0"},
+  "PKSA-m5cs-t1y6-qpcs": {"on-audit": false, "reason": "GHSA-crmm-hgp2-wgrp affects >=13.0.0,<13.12.0 || <12.61.1; Packagist lists <13.12.0|<12.61.1"},
+  "PKSA-8qx3-n5y5-vvnd": {"on-audit": false, "reason": "GHSA-78fx-h6xr-vch4 affects >=12.0.0,<12.1.1 || >=11.0.0,<11.44.1 || <10.48.29; Packagist lists <11.44.1|>=12|<12.1.1"}
+}'
+
+jq --argjson ignores "$ignores" \
+  '.config.policy.advisories["ignore-id"] = ((.config.policy.advisories["ignore-id"] // {}) + $ignores)' \
+  "$config" > "$config.tmp"
+mv "$config.tmp" "$config"
