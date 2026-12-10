@@ -59,6 +59,13 @@ final class KeysFirst
      */
     private \WeakMap $keysCounts;
 
+    /**
+     * Each parent's row count, as a counted window of {@see match()} read it.
+     *
+     * @var \WeakMap<Model, int>
+     */
+    private \WeakMap $keysTotals;
+
     private bool $probedMore = false;
 
     /**
@@ -83,6 +90,7 @@ final class KeysFirst
         $this->model = $builder->getModel();
         $this->keysRows = new \WeakMap();
         $this->keysCounts = new \WeakMap();
+        $this->keysTotals = new \WeakMap();
     }
 
     /**
@@ -272,13 +280,16 @@ final class KeysFirst
      * partitions keys rows onto each parent, selecting the column it partitions by, then each
      * parent's `$method` relation holds the loaded rows in their place. With a `$limit`, each
      * parent keeps its first `$limit` keys rows, and {@see keysCount()} says how many it read.
+     * With `$rows`, each parent's keys rows are numbered after any `DISTINCT` and cut to rows
+     * `$offset + 1` to `$offset + $rows`, and when `$counted` {@see keysTotal()} holds each
+     * parent's count.
      *
      * @param Relation<Model, Model, *> $eager the relation {@see forRelation()} was given
      * @param list<Model>               $models
      *
      * @return list<Model>
      */
-    public function match(Relation $eager, array $models, string $method, ?int $limit = null): array
+    public function match(Relation $eager, array $models, string $method, ?int $limit = null, ?int $rows = null, int $offset = 0, bool $counted = false): array
     {
         $eager->addEagerConstraints($models);
         $models = \array_values($eager->initRelation($models, $method));
@@ -293,9 +304,20 @@ final class KeysFirst
         }
 
         $related = $eager->getRelated();
-        $rows = $related->newCollection($this->keys($query));
-        EagerMatch::align($eager, $models, $rows);
-        $eager->match($models, $rows, $method);
+        $window = null;
+        if ($rows !== null) {
+            $partition = match (true) {
+                $eager instanceof HasOneOrMany => $eager->getQualifiedForeignKeyName(),
+                $eager instanceof HasOneOrManyThrough => $eager->getQualifiedFirstKeyName(),
+                $eager instanceof BelongsToMany => $eager->getQualifiedForeignPivotKeyName(),
+                default => throw new \LogicException(\sprintf('%s has no column to partition its rows by.', $eager::class)),
+            };
+            $window = ['partition' => $partition, 'offset' => $offset, 'rows' => $rows, 'counted' => $counted];
+        }
+
+        $read = $related->newCollection($this->keys($query, $window));
+        EagerMatch::align($eager, $models, $read);
+        $eager->match($models, $read, $method);
 
         $partitions = [];
         foreach ($models as $position => $model) {
@@ -303,6 +325,7 @@ final class KeysFirst
             if ($matched instanceof EloquentCollection) {
                 $keys = \array_values($matched->all());
                 $this->keysCounts[$model] = \count($keys);
+                $this->keysTotals[$model] = $keys !== [] ? self::total($keys[0]) : 0;
                 $partitions[$position] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
             }
         }
@@ -312,6 +335,38 @@ final class KeysFirst
         }
 
         return $models;
+    }
+
+    /**
+     * How many rows `$parent` holds, as the counted window of {@see match()} read it.
+     */
+    public function keysTotal(Model $parent): int
+    {
+        return $this->keysTotals[$parent] ?? 0;
+    }
+
+    /**
+     * The rows of each parent's window of the read, keyed by the stored value `$partition`
+     * selects: rows `$offset + 1` to `$offset + $rows` after any `DISTINCT`, each holding its
+     * parent's row count in `jsonapi_total` when `$counted`.
+     *
+     * @param Expression<float|int|literal-string>|string $partition
+     *
+     * @return list<Model>
+     */
+    public function windowRows(string|Expression $partition, int $offset, int $rows, bool $counted): array
+    {
+        return $this->keys(clone $this->builder, ['partition' => $partition, 'offset' => $offset, 'rows' => $rows, 'counted' => $counted]);
+    }
+
+    /**
+     * The row count a counted window read with `$row`.
+     */
+    public static function total(Model $row): int
+    {
+        $total = $row->getAttributes()['jsonapi_total'] ?? 0;
+
+        return \is_numeric($total) ? (int) $total : 0;
     }
 
     /**
@@ -335,38 +390,33 @@ final class KeysFirst
     /**
      * Runs the keys query `$query` makes, each row hydrated as a model holding only what it
      * selected, with its join row when the read is over a pivot relation. No event fires and
-     * no relation loads for these rows.
+     * no relation loads for these rows. Given a `$window`, each parent's rows are numbered
+     * after any `DISTINCT` applies and cut to the window.
      *
-     * @param Builder<Model> $query
+     * @param Builder<Model>                                                                  $query
+     * @param array{partition: Expression<float|int|literal-string>|string, offset: int, rows: int, counted: bool}|null $window
      *
      * @return list<Model>
      */
-    private function keys(Builder $query): array
+    private function keys(Builder $query, ?array $window = null): array
     {
-        $base = $query->getQuery();
-        $kept = \array_values(\array_filter(
-            $base->columns ?? [],
-            fn(mixed $column): bool => !\in_array($column, ['*', $this->model->qualifyColumn('*')], true),
-        ));
-        $base->columns = [
-            $this->model->getQualifiedKeyName(),
-            ...\array_map(fn(string $column): string => $this->model->qualifyColumn($column), \array_values(\array_diff($this->values, [$this->model->getKeyName()]))),
-            ...$kept,
-        ];
+        $base = $query->toBase();
+        $this->selectKeys($base);
 
         // A key-only select may read an index other than the one the whole rows would, so an
         // unordered read is ordered by key to keep its pages stable.
         if ($base->groupLimit === null && ($base->orders ?? []) === []) {
-            $query->orderBy($this->model->getQualifiedKeyName());
+            $base->orderBy($this->model->getQualifiedKeyName());
         }
 
-        if ($base->groupLimit === null && $this->repeatsRows($base)) {
-            $this->orderBySelected($base);
+        if ($window !== null) {
+            $base = $this->window($base, $window['partition'], $window['offset'], $window['rows'], $window['counted']);
+        } elseif ($base->groupLimit === null && $this->repeatsRows($base) && $this->orderBySelected($base)) {
             $base->distinct();
         }
 
         $rows = [];
-        foreach ($query->toBase()->get() as $row) {
+        foreach ($base->get() as $row) {
             $partial = $this->model->newInstance([], true);
             $partial->setRawAttributes((array) $row, true);
             if ($this->pivot !== null) {
@@ -376,6 +426,99 @@ final class KeysFirst
         }
 
         return $rows;
+    }
+
+    /**
+     * Narrows `$query`'s select to the key, the values the caller reads off a keys row, and
+     * what the read selected besides the model's columns: a join row, a cursor's selected
+     * values. A subquery select such as a `withCount()` aggregate stays off unless the read
+     * orders or filters by it, since the load query selects it.
+     */
+    private function selectKeys(QueryBuilder $query): void
+    {
+        $grammar = $query->getGrammar();
+        $referenced = '';
+        foreach ([...$query->orders ?? [], ...$query->havings ?? []] as $clause) {
+            foreach (['column', 'sql'] as $part) {
+                $value = $clause[$part] ?? null;
+                $referenced .= ' ' . ($value instanceof Expression ? (string) $value->getValue($grammar) : (\is_string($value) ? $value : ''));
+            }
+        }
+
+        $columns = [
+            $this->model->getQualifiedKeyName(),
+            ...\array_map(fn(string $column): string => $this->model->qualifyColumn($column), \array_values(\array_diff($this->values, [$this->model->getKeyName()]))),
+        ];
+        $bindings = $query->getRawBindings()['select'];
+        $kept = [];
+        foreach ($query->columns ?? [] as $column) {
+            if (\in_array($column, ['*', $this->model->qualifyColumn('*')], true)) {
+                continue;
+            }
+            if ($column instanceof Expression) {
+                $sql = (string) $column->getValue($grammar);
+                $own = \array_splice($bindings, 0, \substr_count($sql, '?'));
+                $alias = \preg_match('/\bas\s+[`"\[]?(\w+)[`"\]]?\s*$/i', $sql, $match) === 1 ? $match[1] : null;
+                if ($alias !== null && !\str_starts_with($alias, 'jsonapi_') && !\str_contains($referenced, $alias)) {
+                    continue;
+                }
+                \array_push($kept, ...$own);
+            }
+            if (!\in_array($column, $columns, true)) {
+                $columns[] = $column;
+            }
+        }
+
+        $query->columns = $columns;
+        $query->setBindings([...$kept, ...$bindings], 'select');
+    }
+
+    /**
+     * `$query` numbered per parent and cut to the window: an inner query selecting the keys,
+     * the parent `$partition` names and the order values, distinct when an arm's join may repeat
+     * a row, numbered by `ROW_NUMBER() OVER (PARTITION BY ...)` and, when `$counted`, counted
+     * by `COUNT(*) OVER` into `jsonapi_total`, then bounded to rows `$offset + 1` to
+     * `$offset + $rows` of each parent.
+     *
+     * @param Expression<float|int|literal-string>|string $partition
+     */
+    private function window(QueryBuilder $query, string|Expression $partition, int $offset, int $rows, bool $counted): QueryBuilder
+    {
+        $grammar = $query->getGrammar();
+        $query->selectSub($partition instanceof Expression ? (string) $partition->getValue($grammar) : $grammar->wrap($partition), 'jsonapi_parent');
+
+        if (!$this->orderBySelected($query)) {
+            // An order this can't restate keeps Eloquent's own window, numbered before any
+            // distinct would apply.
+            if ($offset > 0) {
+                $query->offset($offset);
+            }
+
+            $query->groupLimit($rows, $partition);
+
+            return $query;
+        }
+
+        if ($this->repeatsRows($query)) {
+            $query->distinct();
+        }
+        $orders = \implode(', ', \array_map(
+            static fn(array $order): string => $grammar->wrap('jsonapi_keys.' . $order['column']) . ' ' . $order['direction'],
+            $query->orders ?? [],
+        ));
+        $query->orders = null;
+
+        $over = 'partition by ' . $grammar->wrap('jsonapi_keys.jsonapi_parent');
+        $numbered = $query->newQuery()->fromSub($query, 'jsonapi_keys')->select('jsonapi_keys.*')
+            ->selectSub('row_number() over (' . $over . ' order by ' . $orders . ')', 'jsonapi_row');
+        if ($counted) {
+            $numbered->selectSub('count(*) over (' . $over . ')', 'jsonapi_total');
+        }
+
+        return $query->newQuery()->fromSub($numbered, 'jsonapi_window')
+            ->where('jsonapi_row', '>', new Expression($offset))
+            ->where('jsonapi_row', '<=', new Expression($offset + $rows))
+            ->orderBy('jsonapi_row');
     }
 
     /**
@@ -506,8 +649,9 @@ final class KeysFirst
      * Selects each of `$query`'s order expressions under an alias and orders by the aliases,
      * which a distinct query needs: it may order only by what it selects, and an expression
      * with bindings repeated in the order would not match its selected copy on PostgreSQL.
+     * False, changing nothing, when an order has a shape this can't restate.
      */
-    private function orderBySelected(QueryBuilder $query): void
+    private function orderBySelected(QueryBuilder $query): bool
     {
         $grammar = $query->getGrammar();
         $terms = [];
@@ -522,7 +666,7 @@ final class KeysFirst
                 $terms[] = [$grammar->wrap($order['column']), $order['direction'] ?? 'asc'];
             } else {
                 // An order this can't restate stays as it is, selected or not.
-                return;
+                return false;
             }
         }
 
@@ -537,6 +681,8 @@ final class KeysFirst
 
         $query->orders = $orders;
         $query->setBindings([], 'order');
+
+        return true;
     }
 
     /**

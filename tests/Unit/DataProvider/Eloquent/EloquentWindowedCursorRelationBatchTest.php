@@ -77,22 +77,28 @@ final class EloquentWindowedCursorRelationBatchTest extends EloquentTestCase
         $sql = $this->normalise($this->windowSql());
 
         // The derived-table ROW_NUMBER window, partitioned by the qualified parent FK.
-        self::assertStringContainsString('row_number() over (partition by "cursor_widgets"."group_id"', $sql);
+        self::assertStringContainsString('("cursor_widgets"."group_id") as "jsonapi_parent"', $sql);
+        self::assertStringContainsString('row_number() over (partition by "jsonapi_keys"."jsonapi_parent"', $sql);
         // The forced NULL=largest keyset ordering term (the `CASE … IS NULL …` #21 feared)
         // composed verbatim into the OVER clause, then the plain column order, then the PK
         // tiebreak — all ascending (priority asc, id asc). The raw CASE term qualifies the
         // column unquoted (its verbatim orderByRaw form), the plain term quoted — exactly
         // the shape the per-parent runCursor keyset emits, so the two mint byte-identically.
         self::assertStringContainsString(
-            'order by case when cursor_widgets.priority is null then 1 else 0 end asc, '
-            . '"cursor_widgets"."priority" asc, '
-            . 'case when cursor_widgets.id is null then 1 else 0 end asc, '
-            . '"cursor_widgets"."id" asc',
+            '(case when cursor_widgets.priority is null then 1 else 0 end) as "jsonapi_order_0", '
+            . '("cursor_widgets"."priority") as "jsonapi_order_1", '
+            . '(case when cursor_widgets.id is null then 1 else 0 end) as "jsonapi_order_2", '
+            . '("cursor_widgets"."id") as "jsonapi_order_3"',
+            $sql,
+        );
+        self::assertStringContainsString(
+            'order by "jsonapi_keys"."jsonapi_order_0" asc, "jsonapi_keys"."jsonapi_order_1" asc, '
+            . '"jsonapi_keys"."jsonapi_order_2" asc, "jsonapi_keys"."jsonapi_order_3" asc',
             $sql,
         );
         // A cursor page is count-free by definition, so the window probes limit + 1 (2 + 1 =
         // 3) rows per partition for the hasMore signal — never a bare `limit`.
-        self::assertStringContainsString('as "laravel_table" where "laravel_row" <= 3', $sql);
+        self::assertStringContainsString('as "jsonapi_window" where "jsonapi_row" > 0 and "jsonapi_row" <= 3', $sql);
     }
 
     #[Test]
@@ -116,12 +122,11 @@ final class EloquentWindowedCursorRelationBatchTest extends EloquentTestCase
         $sql = $this->normalise($this->windowSql());
 
         self::assertStringContainsString(
-            'order by case when cursor_widgets.priority is null then 1 else 0 end desc, '
-            . '"cursor_widgets"."priority" desc, '
-            . 'case when cursor_widgets.id is null then 1 else 0 end desc, '
-            . '"cursor_widgets"."id" desc',
+            'order by "jsonapi_keys"."jsonapi_order_0" desc, "jsonapi_keys"."jsonapi_order_1" desc, '
+            . '"jsonapi_keys"."jsonapi_order_2" desc, "jsonapi_keys"."jsonapi_order_3" desc',
             $sql,
         );
+        self::assertStringContainsString('("cursor_widgets"."id") as "jsonapi_order_3"', $sql);
     }
 
     // --- belongsToMany cursor include through the pivot join ------------------
@@ -147,9 +152,10 @@ final class EloquentWindowedCursorRelationBatchTest extends EloquentTestCase
         // The group-limit partitions by the qualified foreign PIVOT key; the keyset order
         // still qualifies off the RELATED table (never the pivot), so the cursor walks the
         // widget columns while the partition rides the join.
-        self::assertStringContainsString('row_number() over (partition by "cursor_board_widget"."board_id"', $sql);
-        self::assertStringContainsString('case when cursor_widgets.priority is null then 1 else 0 end asc', $sql);
-        self::assertStringContainsString('as "laravel_table" where "laravel_row" <= 3', $sql);
+        self::assertStringContainsString('("cursor_board_widget"."board_id") as "jsonapi_parent"', $sql);
+        self::assertStringContainsString('row_number() over (partition by "jsonapi_keys"."jsonapi_parent"', $sql);
+        self::assertStringContainsString('(case when cursor_widgets.priority is null then 1 else 0 end) as "jsonapi_order_0"', $sql);
+        self::assertStringContainsString('as "jsonapi_window" where "jsonapi_row" > 0 and "jsonapi_row" <= 3', $sql);
     }
 
     // --- correctness: the batch mints a per-parent cursor page ----------------

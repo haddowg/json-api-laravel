@@ -68,11 +68,13 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
         $sql = $this->normalise($this->windowQuery());
 
         // The derived-table ROW_NUMBER window, partitioned by the qualified parent FK.
-        self::assertStringContainsString('row_number() over (partition by "albums"."artist_id"', $sql);
+        self::assertStringContainsString('("albums"."artist_id") as "jsonapi_parent"', $sql);
+        self::assertStringContainsString('row_number() over (partition by "jsonapi_keys"."jsonapi_parent"', $sql);
         // The relation's default order (released_at DESC) then the deterministic id tiebreak.
-        self::assertStringContainsString('order by "albums"."released_at" desc, "albums"."id" asc', $sql);
+        self::assertStringContainsString('("albums"."released_at") as "jsonapi_order_0", ("albums"."id") as "jsonapi_order_1"', $sql);
+        self::assertStringContainsString('order by "jsonapi_keys"."jsonapi_order_0" desc, "jsonapi_keys"."jsonapi_order_1" asc', $sql);
         // A count-free window probes limit + 1 (2 + 1 = 3) rows per partition for the hasMore signal.
-        self::assertStringContainsString('as "laravel_table" where "laravel_row" <= 3', $sql);
+        self::assertStringContainsString('as "jsonapi_window" where "jsonapi_row" > 0 and "jsonapi_row" <= 3', $sql);
         // Eloquent raw-inlines an all-integer parent IN-list (whereIntegerInRaw), so the six
         // seeded artist keys appear literally in the SQL and the query carries NO bindings (the
         // row cap is inlined too) — pinning the bindings for the integer-key case.
@@ -94,9 +96,9 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
             $this->request(),
         );
 
-        // A countable window bounds to exactly `limit` rows (the total rides the separate
-        // grouped COUNT), so the cap is 2 not 3 — no probe row.
-        self::assertStringContainsString('where "laravel_row" <= 2', $this->normalise($this->windowQuery()));
+        // A countable window bounds to exactly `limit` rows (the total rides the window's own
+        // COUNT(*) OVER), so the cap is 2 not 3 — no probe row.
+        self::assertStringContainsString('where "jsonapi_row" > 0 and "jsonapi_row" <= 2', $this->normalise($this->windowQuery()));
     }
 
     // --- per-parent bounding + hasMore + empty partitions ---------------------

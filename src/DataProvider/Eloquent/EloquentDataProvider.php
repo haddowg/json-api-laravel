@@ -548,6 +548,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
         $method = $this->relationMethod($relation);
 
+        // A to-many reads its keys first, then its rows by key, counting the joins its relation
+        // makes before the criteria add any.
+        $keys = $relation->isToMany() ? KeysFirst::forRelation($eager) : null;
+
         // A to-many reads in its order: the relation's own default, else the related type's,
         // pushed onto the eager query exactly as the related endpoint orders its page.
         if ($relation->isToMany()) {
@@ -557,9 +561,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         }
 
         // Eloquent's own eager pipeline: one query for the whole page, then the ORM-correct
-        // dictionary partition + setRelation per parent (Builder::eagerLoadRelation's shape). A
-        // to-many reads its keys first, then its rows by key.
-        $keys = $relation->isToMany() ? KeysFirst::forRelation($eager) : null;
+        // dictionary partition + setRelation per parent (Builder::eagerLoadRelation's shape).
         $models = $keys !== null ? $keys->match($eager, $models, $method) : EagerMatch::run($eager, $models, $method);
 
         $encoder = $this->encoderFor($parentType);
@@ -678,6 +680,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // the endpoint's same 400). The relation's own get() adds the correct projection
         // (related.* plus, for a belongsToMany, the aliased pivot columns), so the SELECT is
         // left untouched here — overriding it would drop the FK/pivot the partition needs.
+        $keys = KeysFirst::forRelation($eager);
         $this->replaceMethodOrder($eager->getQuery(), $relation, $criteria);
         [$filterHandler, $sortHandler] = $this->handlersFor($eager, $models[0], $relation);
         $this->applier->apply($criteria, $eager->getQuery(), $filterHandler, $sortHandler);
@@ -691,16 +694,18 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $countable = $criteria->wantsCount;
         $limit = $window->limit;
 
-        // A real offset (a non-include caller) rides the group-limit's own `laravel_row >
-        // offset` bound; the profile pins page 1, so offset is 0 in practice.
-        if ($window->offset > 0) {
-            $eager->getQuery()->offset($window->offset);
-        }
-
-        // The window as a group-limit: a multi-parent eager relation's parent does not exist,
-        // so limit() routes to groupLimit(PARTITION BY <existence compare key>). A count-free
+        // A relation read keys first numbers each parent's keys itself, after any DISTINCT, and
+        // counts them in the same query. Any other relation's window is a group-limit: a
+        // multi-parent eager relation's parent does not exist, so limit() routes to
+        // groupLimit(PARTITION BY <existence compare key>), and a real offset (a non-include
+        // caller) rides its `laravel_row > offset` bound; the profile pins page 1. A count-free
         // relation probes one extra row per partition for the hasMore signal.
-        $eager->limit($countable ? $limit : $limit + 1);
+        if ($keys === null) {
+            if ($window->offset > 0) {
+                $eager->getQuery()->offset($window->offset);
+            }
+            $eager->limit($countable ? $limit : $limit + 1);
+        }
 
         // Eloquent's own eager pipeline: ONE group-limit query for the whole page, then the
         // ORM-correct dictionary partition — run over lightweight CLONES of the parents, NOT the
@@ -713,12 +718,13 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // contract the batcher + WindowedRelationshipLinkage stake. The page reaches
         // the wire through the relationship-linkage seam; the parents stay untouched.
         $clones = \array_map(static fn(Model $model): Model => clone $model, $models);
-        $keys = KeysFirst::forRelation($eager);
-        $clones = $keys !== null ? $keys->match($eager, $clones, $method, $limit) : EagerMatch::run($eager, $clones, $method);
+        $clones = $keys !== null
+            ? $keys->match($eager, $clones, $method, $limit, $countable ? $limit : $limit + 1, $window->offset, $countable)
+            : EagerMatch::run($eager, $clones, $method);
 
-        // A countable relation's per-parent total is the SAME grouped, filtered COUNT the
-        // ?withCount path builds (zero-filled for an empty partition).
-        $totals = $countable
+        // A countable relation's per-parent total is the window's own count, or the SAME
+        // grouped, filtered COUNT the ?withCount path builds (zero-filled for an empty partition).
+        $totals = $countable && $keys === null
             ? $this->countRelated($parentType, $parents, $relation, $criteria, $request)
             : [];
 
@@ -734,7 +740,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
                 // The group-limit already bounded the partition to `limit` rows.
                 $results[$wireId] = new CollectionResult(
                     \array_slice($items, 0, $limit),
-                    total: $totals[$wireId] ?? 0,
+                    total: $keys !== null ? $keys->keysTotal($model) : $totals[$wireId] ?? 0,
                     windowed: true,
                 );
 
@@ -865,6 +871,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // projection (related.* plus, for a belongsToMany, the aliased pivot columns), so
         // the SELECT is left untouched — overriding it would drop the FK/pivot the partition
         // needs.
+        $keys = KeysFirst::forRelation($eager)?->selecting(self::keysetValues($columns));
         $this->replaceMethodOrder($eager->getQuery(), $relation, $criteria);
         [$filterHandler, $sortHandler] = $this->handlersFor($eager, $models[0], $relation);
         $pivot = $eager instanceof EloquentBelongsToMany && $this->pivotRelation($models[0], $relation) !== null ? $eager : null;
@@ -875,14 +882,15 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // A cursor page is count-free by definition (a CursorPaginator never counts), so the
         // window always probes limit + 1 per partition for the hasMore signal.
         $limit = $window->limit;
-        $eager->limit($limit + 1);
+        if ($keys === null) {
+            $eager->limit($limit + 1);
+        }
 
         // ONE group-limit query for the whole page, matched onto lightweight CLONES so the
         // windowed (limit + 1)-probe page is setRelation'd onto the clones, never the
         // caller's models — identical to the offset path's clone discipline.
         $clones = \array_map(static fn(Model $model): Model => clone $model, $models);
-        $keys = KeysFirst::forRelation($eager)?->selecting(self::keysetValues($columns));
-        $clones = $keys !== null ? $keys->match($eager, $clones, $method, $limit) : EagerMatch::run($eager, $clones, $method);
+        $clones = $keys !== null ? $keys->match($eager, $clones, $method, $limit, $limit + 1) : EagerMatch::run($eager, $clones, $method);
 
         // The SAME row → keyset-value reader the per-parent path (runCursor) mints with, so
         // the single-window tokens are byte-identical to the per-parent tokens.
@@ -1204,25 +1212,19 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         if ($window instanceof OffsetWindow) {
             $related = $builder->getModel();
             $builder->orderBy($related->qualifyColumn($related->getKeyName()), 'asc');
-            if ($window->offset > 0) {
-                $builder->offset($window->offset);
-            }
 
+            // Each parent's page, its further page and its count are read off the keys rows,
+            // holding the foreign key they partition by, before the page's rows load.
             $countable = $criteria->wantsCount;
-            $builder->getQuery()->groupLimit($countable ? $window->limit : $window->limit + 1, $scope->partition($builder->getQuery()->getGrammar()));
-            $totals = $countable ? $this->countByForeignKey($relatedType, $relation, $foreignKey, $parents, $criteria, $request) : [];
-
-            // Each parent's page and its further page are read off the keys rows, holding the
-            // foreign key they partition by, before the page's rows load.
             $keys = KeysFirst::of($builder)->selecting([$scope->attribute]);
-            $pages = $this->partitionByForeignKey($keys->keyRows(), $scope);
+            $pages = $this->partitionByForeignKey($keys->windowRows($scope->partition($builder->getQuery()->getGrammar()), $window->offset, $countable ? $window->limit : $window->limit + 1, $countable), $scope);
             $loaded = $keys->loadPartitions(\array_map(static fn(array $page): array => \array_slice($page, 0, $window->limit), $pages));
 
             $results = [];
             foreach ($pages as $wireId => $page) {
                 $results[$wireId] = new CollectionResult(
                     $loaded[$wireId] ?? [],
-                    total: $countable ? ($totals[$wireId] ?? 0) : null,
+                    total: $countable ? KeysFirst::total($page[0]) : null,
                     windowed: true,
                     hasMore: !$countable && \count($page) > $window->limit,
                 );
@@ -1306,12 +1308,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $this->applier->apply($this->filtersOnly($criteria), $builder, $this->filterHandler, $this->sortHandler);
         $keyset = new EloquentKeyset($related, $paths !== null ? $this->sortHandler->forPaths($paths) : $this->sortHandler);
         $keyset->orderBy($builder, $columns);
-        $builder->getQuery()->groupLimit($window->limit + 1, $scope->partition($builder->getQuery()->getGrammar()));
         $keys = KeysFirst::of($builder)->selecting([...self::keysetValues($columns), $scope->attribute]);
 
         $readValue = static fn(object $row, string $keysetColumn): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($keys->keysRow($row), $keysetColumn, null));
 
-        $pages = $this->partitionByForeignKey($keys->keyRows(), $scope);
+        $pages = $this->partitionByForeignKey($keys->windowRows($scope->partition($builder->getQuery()->getGrammar()), 0, $window->limit + 1, false), $scope);
         $loaded = $keys->loadPartitions(\array_map(static fn(array $page): array => \array_slice($page, 0, $window->limit), $pages));
 
         $results = [];

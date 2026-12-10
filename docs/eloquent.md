@@ -997,9 +997,8 @@ another order.
 
 - A filter or sort arm that joins another table may repeat a row. When a read joins more tables
   than its relation does, the keys query selects `DISTINCT` keys and its order values under
-  aliases, orders by those aliases, and a counted total counts distinct keys. A window function
-  numbers rows before `DISTINCT` applies, so an included first page under such a join isn't
-  deduplicated.
+  aliases, orders by those aliases, and a counted total counts distinct keys. An included page
+  numbers its distinct keys per parent, so it's full and never repeats a resource either.
 - An arm whose joins reach at most one row per row, such as the row a foreign key holds, can say
   so by implementing `JoinsWithoutRepeatingRows`, on a filter arm, a sort arm or a filter that
   applies itself. When every arm that joined the query declares it, the keys query skips the
@@ -1013,6 +1012,15 @@ another order.
 - A row deleted between the two queries drops out of the page, which comes back one short. The
   keys query read one key past the page, so whether a further page follows stays right.
 - `retrieved` fires for each loaded row, never for a keys row.
+- The keys query leaves off a model's default `$withCount` and any other `withCount()`,
+  `withSum()` or subquery select, which the load query selects, unless the read orders or filters
+  by it. A plain column a global scope's `addSelect()` adds stays on the keys query too, since
+  the scope runs on both.
+- A `hasManyThrough` row reads its parent's key from the keys query, so the loaded rows no longer
+  carry a `laravel_through_key` attribute.
+- A collection action's `each()` pages by the key as stored, compared past any cast on it.
+- A relation whose class isn't a `hasOne`/`hasMany`, a `belongsToMany` or a `hasManyThrough`
+  family relation reads its included rows whole, in one query, as Eloquent loads it.
 - The load query applies the same global scopes the read did: a relation method's
   `withGlobalScope()`, `withTrashed()` and `withoutGlobalScope()` carry over, and so do its
   eager loads.
@@ -1023,10 +1031,12 @@ another order.
 
 Per-parent relationship paging (the Relationship Queries profile, `?withCount`, a related
 collection with its own `page[]`) is a **SQL push-down only** — no toggle, no PHP fallback.
-It uses Eloquent's relation `limit()` → `Builder::groupLimit()` →
-`ROW_NUMBER() OVER (PARTITION BY …)` with the relation's order plus a deterministic id
-tie-breaker; `hasMore` is an N+1 probe on the same query; countable totals are a grouped
-`COUNT`.
+The keys query selects each row's key, its parent's key and its order values, distinct when an
+arm's join can repeat a row, and an outer `ROW_NUMBER() OVER (PARTITION BY <parent> ORDER BY …)`
+numbers them with the relation's order plus a deterministic id tie-breaker; `hasMore` is an N+1
+probe on the same query, and a countable total is a `COUNT(*) OVER (PARTITION BY <parent>)` in
+it. A relation of a class the provider doesn't read keys first keeps Eloquent's relation
+`limit()` → `Builder::groupLimit()` window.
 
 Every rendered to-many's first page takes the same path: one bounded keys query per relation
 for the whole page of parents, at every level of a nested include, then one load of those rows
@@ -1035,7 +1045,8 @@ relation with no default order is cut in the order its relation method's `orderB
 the order the related endpoint serves. Relations over one relation method read with the same
 page, order and count share one query, and a first cursor page, a `belongsToMany`'s included,
 is the same window ordered by the keyset. A `?withCount` total a counted first page already
-holds is taken from the page rather than counted again. Every first-party Laravel driver has window functions, so the Doctrine toggle's
+holds is taken from the page rather than counted again. The window uses only derived tables and
+standard window functions. Every first-party Laravel driver has window functions, so the Doctrine toggle's
 portability rationale does not transfer. The in-memory witness runs core's `WindowExecutor`
 with the same id tiebreak, so the conformance suite referees SQL vs PHP windowing on every
 run.

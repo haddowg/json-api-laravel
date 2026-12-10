@@ -122,6 +122,47 @@ final class EloquentKeysFirstTest extends EloquentTestCase
     }
 
     #[Test]
+    public function anIncludeUnderAJoinThatRepeatsRowsNumbersDistinctKeysSoEachPageIsFull(): void
+    {
+        DB::table('cursor_board_widget')->insert([
+            ['board_id' => 2, 'widget_id' => 1, 'position' => 1],
+            ['board_id' => 2, 'widget_id' => 2, 'position' => 2],
+        ]);
+        $provider = $this->provider();
+        $groups = \array_values(CursorGroup::query()->orderBy('id')->get()->all());
+        $widgets = HasMany::make('widgets', 'cursorWidgets')->build();
+
+        [$batch, $statements] = $this->statements(fn() => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->onBoards(new OffsetWindow(0, 3)), $this->request()));
+        self::assertSame(['1', '2', '3'], $this->ids($batch->for('1')));
+        self::assertTrue($batch->for('1')->hasMore);
+        self::assertSame(['6', '8'], $this->ids($batch->for('2')));
+        self::assertStringContainsString('from (select distinct "cursor_widgets"."id"', $statements[0]);
+
+        $counted = $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->onBoards(new OffsetWindow(0, 3), wantsCount: true), $this->request());
+        self::assertSame(['1', '2', '3'], $this->ids($counted->for('1')));
+        self::assertSame(6, $counted->for('1')->total);
+        self::assertSame(2, $counted->for('2')->total);
+
+        $cursor = $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->onBoards(new CursorWindow(3)), $this->request());
+        self::assertSame(['1', '2', '3'], $this->ids($cursor->for('1')));
+        self::assertTrue($cursor->for('1')->hasMore);
+    }
+
+    #[Test]
+    public function aModelsDefaultCountsStayOffTheKeysQueryUnlessTheReadSortsByThem(): void
+    {
+        $provider = $this->provider();
+        [$result, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('countedGroups', $this->firstTwo([], [])));
+        self::assertStringNotContainsString('count(', $statements[0]);
+        self::assertStringContainsString('as "widgets_count"', $statements[1]);
+        self::assertSame([6, 2], \array_map(static fn(object $row): mixed => $row instanceof Model ? $row->getAttribute('widgets_count') : null, \iterator_to_array($result->items, false)));
+
+        [$result, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('countedGroups', $this->firstTwo(['fewestWidgets'], [new KeysFirstFewestWidgetsSort()])));
+        self::assertStringContainsString('as "widgets_count"', $statements[0]);
+        self::assertSame(['2', '1'], $this->ids($result));
+    }
+
+    #[Test]
     public function aListWithNoSortReadsItsKeysInKeyOrder(): void
     {
         [$result, $statements] = $this->statements(fn(): CollectionResult => $this->provider()->fetchCollection('cursorWidgets', new CollectionCriteria(new QueryParameters([], [], [], [], []), window: new OffsetWindow(0, 3))));
@@ -354,7 +395,17 @@ final class EloquentKeysFirstTest extends EloquentTestCase
             'cursorGroups' => CursorGroup::class,
             'cursorWidgets' => CursorWidget::class,
             'cursorBoards' => CursorBoard::class,
-        ], sortArms: [new KeysFirstComputedSortArm(), new KeysFirstBoardPositionArm()]);
+            'countedGroups' => KeysFirstCountedGroup::class,
+        ], sortArms: [new KeysFirstComputedSortArm(), new KeysFirstBoardPositionArm(), new KeysFirstFewestWidgetsArm()]);
+    }
+
+    /**
+     * @param list<string>        $sort
+     * @param list<SortInterface> $sorts
+     */
+    private function firstTwo(array $sort, array $sorts): CollectionCriteria
+    {
+        return new CollectionCriteria(new QueryParameters([], [], $sort, [], []), sorts: $sorts, window: new OffsetWindow(0, 2));
     }
 
     private function byPriority(?WindowInterface $window): CollectionCriteria
@@ -418,17 +469,22 @@ final class EloquentKeysFirstTest extends EloquentTestCase
     }
 
     /**
-     * The columns a keys query selects, inside the window a group limit wraps it in.
+     * The columns a keys query selects, inside the window that numbers it per parent.
      *
      * @return list<string>
      */
     private static function projection(string $sql): array
     {
-        $inner = \str_starts_with($sql, 'select * from (') ? \substr($sql, \strlen('select * from (')) : $sql;
-        self::assertMatchesRegularExpression('/^select (.+?)(, row_number\(\) over .*)? from "cursor_widgets"/', $inner);
-        \preg_match('/^select (.+?)(?:, row_number\(\) over .*)? from "cursor_widgets"/', $inner, $match);
+        // A window's keys are its innermost select.
+        $inner = \str_contains($sql, 'from (select ') ? \substr($sql, (int) \strrpos($sql, 'from (select ') + \strlen('from (')) : $sql;
+        self::assertMatchesRegularExpression('/^select (.+?) from "cursor_widgets"/', $inner);
+        \preg_match('/^select (.+?) from "cursor_widgets"/', $inner, $match);
 
-        return \explode(', ', $match[1] ?? '');
+        // The window's own partition and order values are selected under `jsonapi_` aliases.
+        return \array_values(\array_filter(
+            \explode(', ', $match[1] ?? ''),
+            static fn(string $column): bool => \preg_match('/\) as "jsonapi_(parent|order_\d+)"$/', $column) !== 1,
+        ));
     }
 
     /**
@@ -633,5 +689,58 @@ final class KeysFirstGroup extends Model
     {
         return $this->hasMany(CursorWidget::class, 'group_id')
             ->withGlobalScope('notFive', static fn(Builder $query): Builder => $query->where('cursor_widgets.id', '!=', 5));
+    }
+}
+
+/**
+ * A cursor group that counts its widgets on every read.
+ *
+ * @internal
+ */
+final class KeysFirstCountedGroup extends Model
+{
+    public $timestamps = false;
+
+    protected $table = 'cursor_groups';
+
+    protected $withCount = ['widgets'];
+
+    /**
+     * @return EloquentHasMany<CursorWidget, $this>
+     */
+    public function widgets(): EloquentHasMany
+    {
+        return $this->hasMany(CursorWidget::class, 'group_id');
+    }
+}
+
+/**
+ * Orders groups by how many widgets they hold, fewest first.
+ *
+ * @internal
+ */
+final readonly class KeysFirstFewestWidgetsSort implements SortInterface
+{
+    public function key(): string
+    {
+        return 'fewestWidgets';
+    }
+}
+
+/**
+ * @internal
+ *
+ * @implements EloquentSortArmInterface<Model>
+ */
+final class KeysFirstFewestWidgetsArm implements EloquentSortArmInterface
+{
+    public function supports(SortInterface $sort): bool
+    {
+        return $sort instanceof KeysFirstFewestWidgetsSort;
+    }
+
+    public function apply(SortInterface $sort, Builder $query, bool $descending): void
+    {
+        $query->orderBy('widgets_count', $descending ? 'desc' : 'asc');
     }
 }
