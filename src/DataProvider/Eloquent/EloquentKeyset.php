@@ -63,11 +63,13 @@ final class EloquentKeyset
      * @param Model                $model the query's model (its table qualifies columns; its `$casts` flag date columns)
      * @param ?EloquentSortHandler $sorts      the handler whose arms supply a custom sort's expression
      * @param ?string              $pivotTable the join table a `pivot.` column names, on a pivot relation's query
+     * @param bool                 $selectsExpressions whether every custom level selects its expression, for a cursor minted from the query's rows
      */
     public function __construct(
         private readonly Model $model,
         private readonly ?EloquentSortHandler $sorts = null,
         private readonly ?string $pivotTable = null,
+        private readonly bool $selectsExpressions = false,
     ) {}
 
     /**
@@ -82,7 +84,7 @@ final class EloquentKeyset
             $direction = $column->descending ? 'DESC' : 'ASC';
             if ($column->sort !== null) {
                 [$sql, $bindings, $expression] = $this->expression($builder, $column);
-                if ($expression->readsValueFromQuery() && !isset($this->selected[$column->column])) {
+                if (($this->selectsExpressions || $expression->readsValueFromQuery()) && !isset($this->selected[$column->column])) {
                     $alias = 'jsonapi_keyset_' . \count($this->selected);
                     if ($builder->getQuery()->columns === null) {
                         $builder->select($builder->getModel()->qualifyColumn('*'));

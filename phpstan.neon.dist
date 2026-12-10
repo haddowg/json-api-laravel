@@ -25,7 +25,7 @@ parameters:
                 - src/DataProvider/Eloquent/EloquentDataProvider.php
         -
             message: '#^Parameter \#2 \$column of method Illuminate\\Database\\Query\\Builder::groupLimit\(\) expects string, Illuminate\\Database\\Query\\Expression<.+>\|string given\.$#'
-            path: src/DataProvider/Eloquent/EloquentDataProvider.php
+            path: src/DataProvider/Eloquent/KeysFirst.php
         # Laravel types orderByRaw() $sql as `literal-string` to guard against SQL
         # injection. The forced NULL=largest keyset ORDER BY (`CASE WHEN col IS NULL
         # …`) has no query-builder equivalent — Laravel has no `orderByNullsLast`, and

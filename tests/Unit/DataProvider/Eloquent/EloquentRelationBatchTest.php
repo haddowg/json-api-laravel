@@ -90,8 +90,9 @@ final class EloquentRelationBatchTest extends EloquentTestCase
             $this->request(),
         );
 
-        // One eager `where artist_id in (…)` for the whole page — never one query per parent.
-        self::assertCount(1, DB::getQueryLog());
+        // One eager `where artist_id in (…)` for the whole page, never one query per parent,
+        // then one load of its rows by key.
+        self::assertCount(2, DB::getQueryLog());
         DB::disableQueryLog();
     }
 

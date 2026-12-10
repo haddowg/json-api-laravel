@@ -584,7 +584,8 @@ needs its own filter/sort translation is covered in
 A cursor page builds its own `ORDER BY` and keyset `WHERE`, so it never calls a sort arm's
 `apply()`. A custom sort only orders cursor pages when both halves opt in. The sort implements
 core's [`KeysetSortInterface`](https://github.com/haddowg/json-api/blob/main/src/Resource/Sort/KeysetSortInterface.php),
-whose `keysetValue($row)` gives the value the cursor token stores for a boundary row. Its arm
+whose `keysetValue($row)` gives the value the in-memory provider orders by and stores in a
+cursor token. On Eloquent the token stores the value the arm's expression selects. Its arm
 implements [`EloquentKeysetSortArmInterface`](https://github.com/haddowg/json-api-laravel/blob/main/src/DataProvider/Eloquent/EloquentKeysetSortArmInterface.php),
 which adds one method to `EloquentSortArmInterface`:
 
@@ -595,9 +596,9 @@ public function keysetExpression(KeysetSortInterface $sort, Builder $query): Elo
 The provider calls it once per query and uses the expression wherever it would use a column.
 It orders by `CASE WHEN (expr) IS NULL THEN 1 ELSE 0 END` and then the expression, so null sorts
 as the largest value, and compares the expression with the token's boundary value in the same
-four null-aware cases a column gets. The arm may add joins to `$query`. When it does and the
-query selects nothing yet, the provider selects the model's own columns, so a joined `id` can't
-overwrite the model's. Use a left join, so rows without a value stay in the page and sort as
+four null-aware cases a column gets. The arm may add joins to `$query`. The page's
+[keys query](#list-reads-select-keys-first) still selects only the model's key, so a joined `id`
+can't overwrite the model's. Use a left join, so rows without a value stay in the page and sort as
 null. The provider wraps the expression in parentheses, so a `CASE`, a `COALESCE` or a
 subquery such as `select max(score) from members where members.team_id = teams.id` works as
 written.
@@ -628,16 +629,20 @@ bound depends on the expression:
 | `castUsing(fn)` | whatever the callable returns for the token value |
 
 A string that doesn't parse as a date binds verbatim. Nothing converts a custom expression's
-date-time to another timezone unless the arm asks for `asNaiveDateTime()`. The expression and
-`keysetValue()` must agree on every row, nulls included, or pages skip or repeat rows.
+date-time to another timezone unless the arm asks for `asNaiveDateTime()`.
 
-`valueFromQuery()` takes `keysetValue()` out of that agreement on Eloquent. The provider
-selects the expression beside the model's columns, writes the boundary row's selected value
-into the token, and drops the selected value from the models before they render. Use it for a
-value PHP can't compute from the model without loading more, such as a count from a subquery.
-With `asDateTime()` or `asNaiveDateTime()` a selected string is read in PHP's default timezone,
-the zone the connection wrote it in. `keysetValue()` still orders the sort on the in-memory
-provider.
+The keys query selects every custom level's expression beside the model's key, and the cursor
+token carries the boundary row's selected value, so a page mints its cursors from the keys
+query even when its rows are gone before they load. The selected value never reaches the
+rendered rows. With `asDateTime()` or `asNaiveDateTime()` a selected string is read as a date-time
+in PHP's default timezone, the zone the connection wrote it in. An arm whose `keysetValue()`
+disagrees with its expression gets its Eloquent cursors from the SQL; keep the two in step on
+every row, nulls included, so the in-memory provider pages the same rows.
+
+`valueFromQuery()` marks an expression whose value PHP can't compute from the model without
+loading more, such as a count from a subquery. Eloquent reads every custom level from the query
+already, so on Eloquent it changes nothing; `keysetValue()` still orders the sort on the
+in-memory provider.
 
 ```php
 public function keysetExpression(KeysetSortInterface $sort, Builder $query): EloquentKeysetExpression
@@ -972,23 +977,84 @@ Some limits:
   the targets even when only the linkage renders, since the closure's reads are the load.
 - Turning include batching off turns this off too.
 
+## List reads select keys first
+
+Every list read the provider runs is two queries. The first is the read itself, with the
+model's global scopes, the filters, the sort and the page window, selecting only the key and
+what the provider reads before it loads a row: a pivot relation's join row, the values a cursor
+token holds, and the column an included page is partitioned by. The second loads the whole rows
+with `whereKey()` under the model's global scopes and eager loads, and the provider puts them
+back in the first query's order. A page costs one query more than a single select would.
+
+The sort is why. When no index serves the `ORDER BY`, MySQL sorts the matching rows in its sort
+buffer, and one row wider than `sort_buffer_size` (256 KB by default) fails the request with
+`Out of sort memory`. Sorting keys keeps that buffer small whatever the rows hold.
+
+Collection pages and the `limit + 1` probe of a count-free page take this path, as do cursor
+pages, related pages (a `belongsToMany` with pivot fields too), the first pages a `ROW_NUMBER()`
+window cuts for an include, reads through a foreign key, link-row pages, unpaged reads, which load
+1000 keys at a time, and the rows a collection action's `each()` walks. A single resource fetch
+is still one query.
+
+A list with no sort is read in key order: a keys query with no `ORDER BY` gets one on the key,
+since a select of the key alone may read an index the whole rows wouldn't and come back in
+another order. A sorted list orders the rows its sort leaves tied by key, ascending, after the
+sort, unless the sort already ends on the key, so a tie split across two pages splits the same
+way every time. The in-memory provider orders ties the same way.
+
+- A filter or sort arm that joins another table may repeat a row. When a read joins more tables
+  than its relation does, the keys query selects `DISTINCT` keys and its order values under
+  aliases, orders by those aliases, and a counted total counts distinct keys. An included page
+  numbers its distinct keys per parent, so it's full and never repeats a resource either.
+- An arm whose joins reach at most one row per row, such as the row a foreign key holds, can say
+  so by implementing `JoinsWithoutRepeatingRows`, on a filter arm, a sort arm or a filter that
+  applies itself. When every arm that joined the query declares it, the keys query skips the
+  `DISTINCT`. Declare it only for to-one joins: on a join that repeats rows it gives pages that
+  repeat a resource or come back short.
+- A key can still repeat when an arm orders by a column of a to-many join, since each joined
+  value is its own distinct row. The page keeps the key where it first appears and drops the
+  rest, so it comes back that many rows short. Order by an aggregate of the to-many instead,
+  such as `select min(position) from ...` in a subquery, so each row has one value. A pivot
+  relation's rows are the exception: a member that holds two join rows appears once with each.
+- A row deleted between the two queries drops out of the page, which comes back one short. The
+  keys query read one key past the page, so whether a further page follows stays right.
+- `retrieved` fires for each loaded row, never for a keys row.
+- The keys query leaves off a model's default `$withCount` and any other `withCount()`,
+  `withSum()` or subquery select, which the load query selects, unless the read orders or filters
+  by it. A plain column a global scope's `addSelect()` adds stays on the keys query too, since
+  the scope runs on both.
+- A `hasManyThrough` row reads its parent's key from the keys query, so the loaded rows no longer
+  carry a `laravel_through_key` attribute.
+- A collection action's `each()` pages by the key as stored, compared past any cast on it.
+- A relation whose class isn't a `hasOne`/`hasMany`, a `belongsToMany` or a `hasManyThrough`
+  family relation reads its included rows whole, in one query, as Eloquent loads it.
+- The load query applies the same global scopes the read did: a relation method's
+  `withGlobalScope()`, `withTrashed()` and `withoutGlobalScope()` carry over, and so do its
+  eager loads.
+- A cursor reads every value off the keys rows: a plain column, a `pivot.` column, and the
+  expression each custom level selects. A page whose rows are all gone before they load still
+  mints its cursors.
+
 ## Windowed relationship queries — SQL push-down only
 
 Per-parent relationship paging (the Relationship Queries profile, `?withCount`, a related
 collection with its own `page[]`) is a **SQL push-down only** — no toggle, no PHP fallback.
-It uses Eloquent's relation `limit()` → `Builder::groupLimit()` →
-`ROW_NUMBER() OVER (PARTITION BY …)` with the relation's order plus a deterministic id
-tie-breaker; `hasMore` is an N+1 probe on the same query; countable totals are a grouped
-`COUNT`.
+The keys query selects each row's key, its parent's key and its order values, distinct when an
+arm's join can repeat a row, and an outer `ROW_NUMBER() OVER (PARTITION BY <parent> ORDER BY …)`
+numbers them with the relation's order plus a deterministic id tie-breaker; `hasMore` is an N+1
+probe on the same query, and a countable total is a `COUNT(*) OVER (PARTITION BY <parent>)` in
+it. A relation of a class the provider doesn't read keys first keeps Eloquent's relation
+`limit()` → `Builder::groupLimit()` window.
 
-Every rendered to-many's first page takes the same path: one bounded query per relation for
-the whole page of parents, at every level of a nested include. The related model's global
-scopes run inside that query, so a row a scope hides never takes a place on the page. A
+Every rendered to-many's first page takes the same path: one bounded keys query per relation
+for the whole page of parents, at every level of a nested include, then one load of those rows
+by key. The related model's global scopes run inside the bounded query, so a row a scope hides never takes a place on the page. A
 relation with no default order is cut in the order its relation method's `orderBy` gives it,
 the order the related endpoint serves. Relations over one relation method read with the same
 page, order and count share one query, and a first cursor page, a `belongsToMany`'s included,
 is the same window ordered by the keyset. A `?withCount` total a counted first page already
-holds is taken from the page rather than counted again. Every first-party Laravel driver has window functions, so the Doctrine toggle's
+holds is taken from the page rather than counted again. The window uses only derived tables and
+standard window functions. Every first-party Laravel driver has window functions, so the Doctrine toggle's
 portability rationale does not transfer. The in-memory witness runs core's `WindowExecutor`
 with the same id tiebreak, so the conformance suite referees SQL vs PHP windowing on every
 run.

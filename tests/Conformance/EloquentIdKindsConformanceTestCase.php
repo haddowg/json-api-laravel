@@ -84,7 +84,7 @@ abstract class EloquentIdKindsConformanceTestCase extends IdKindsConformanceTest
 
         self::assertCount(1, $statements, \implode("\n", $statements));
         self::assertCount(1, $windowed, \implode("\n", $statements));
-        self::assertSame(\in_array(IdKinds::kind(), ['uuid', 'object', 'upper'], true), \str_contains($windowed[0], 'partition by lower(ik_books.origin_id)'), $windowed[0]);
+        self::assertSame(\in_array(IdKinds::kind(), ['uuid', 'object', 'upper'], true), \str_contains($windowed[0], '(lower(ik_books.origin_id)) as jsonapi_parent'), $windowed[0]);
     }
 
     /**

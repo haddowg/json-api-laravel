@@ -77,7 +77,7 @@ final class EloquentLinkRowsConformanceTest extends LinkRowsConformanceTestCase
         $this->get('/api/boards/1/relationships/items?sort=-position&filter[label]=trip&page[size]=1', ['Accept' => self::MEDIA_TYPE])->assertOk();
 
         $rowQueries = \array_filter(DB::getQueryLog(), static fn(array $query): bool => \str_contains($query['query'], 'lr_board_items'));
-        self::assertCount(1, $rowQueries);
+        self::assertCount(2, $rowQueries);
         $query = \array_values($rowQueries)[0]['query'];
         self::assertStringContainsString('order by "lr_board_items"."position" desc', $query);
         self::assertStringContainsString('limit 2', $query);

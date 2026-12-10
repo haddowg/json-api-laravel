@@ -75,7 +75,7 @@ final class EloquentNestedPivotTest extends NestedPivotTestCase
 
         // records renders data unasked, so the profile windows it in its relatedQuery order;
         // keptRecords, never sparse, renders whatever the fieldset.
-        $sorted = static fn(array $queries): array => \array_values(\array_filter($queries, static fn(string $query): bool => \str_contains($query, '"pivot_position" desc') || \str_contains($query, '"position" desc')));
+        $sorted = static fn(array $queries): array => \array_values(\array_filter($queries, static fn(string $query): bool => \str_contains($query, '"pivot_position" desc') || \str_contains($query, '"position" desc') || (\str_contains($query, '"position") as "jsonapi_order_0"') && \str_contains($query, '"jsonapi_order_0" desc'))));
         self::assertCount(1, $sorted($this->profileQueries($query, $accept)));
         self::assertSame([], $sorted($this->profileQueries($query . '&fields[npBins]=title', $accept)));
         $this->get($query . '&relatedQuery[records][filter][nope]=1&fields[npBins]=title', $accept)->assertStatus(400);

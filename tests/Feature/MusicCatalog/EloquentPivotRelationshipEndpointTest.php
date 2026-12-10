@@ -180,9 +180,10 @@ final class EloquentPivotRelationshipEndpointTest extends Orchestra
 
             $this->assertPivotMeta($response);
 
-            // One query loads the parent, one the page with its pivot columns, whatever the
-            // page size: the pivot meta needs no query of its own, per member or otherwise.
-            self::assertCount(2, $queries, $uri . "\n" . \implode("\n", $queries));
+            // One query loads the parent, one the page's keys with its pivot columns and one its
+            // rows, whatever the page size: the pivot meta needs no query of its own, per member
+            // or otherwise.
+            self::assertCount(3, $queries, $uri . "\n" . \implode("\n", $queries));
             self::assertCount(1, \array_filter($queries, static fn(string $sql): bool => \str_contains($sql, 'mc_playlist_track')));
         }
     }

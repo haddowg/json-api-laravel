@@ -61,7 +61,9 @@ final class EloquentThroughFilterConformanceTest extends ThroughFilterConformanc
         }
 
         self::assertCount(1, $counts);
-        self::assertStringContainsString('(select count(*) from "tf_leads" where "tf_campaigns"."id" = "tf_leads"."campaign_id" and exists (select * from "tf_templates"', $counts[0]);
+        // The counted first page counts each campaign's filtered leads in its own window.
+        self::assertStringContainsString('(count(*) over (partition by "jsonapi_keys"."jsonapi_parent")) as "jsonapi_total"', $counts[0]);
+        self::assertStringContainsString('from "tf_leads" where exists (select * from "tf_templates"', $counts[0]);
         self::assertStringContainsString('where "tf_leads"."id" = "tf_lead_template"."lead_id" and "tf_templates"."id" in (?, ?)', $counts[0]);
     }
 
@@ -144,7 +146,7 @@ final class EloquentThroughFilterConformanceTest extends ThroughFilterConformanc
         $selects = [];
         foreach (DB::getQueryLog() as $entry) {
             $sql = \strtolower($entry['query']);
-            if (\str_starts_with($sql, 'select "tf_leads".*') || \str_starts_with($sql, 'select * from "tf_leads"')) {
+            if (\str_starts_with($sql, 'select "tf_leads"."id" from "tf_leads"')) {
                 $selects[] = $sql;
             }
         }

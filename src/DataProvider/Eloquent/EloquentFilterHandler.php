@@ -283,7 +283,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             // A self-applying filter carries its own Eloquent query fragment (a named
             // scope, a where closure) — consulted before the arm registry, so no
             // separate arm service is needed.
-            $filter instanceof AppliesToEloquentQueryBuilder => $filter->applyToQueryBuilder($query, $value),
+            $filter instanceof AppliesToEloquentQueryBuilder => $this->applySelf($filter, $query, $value),
             default => $this->applyArm($filter, $query, $value),
         };
 
@@ -539,6 +539,19 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
     }
 
     /**
+     * Runs a self-applying filter, noting whether the joins it adds can repeat a row.
+     *
+     * @param AppliesToEloquentQueryBuilder<Model> $filter
+     * @param Builder<Model>                       $query
+     */
+    private function applySelf(AppliesToEloquentQueryBuilder $filter, Builder $query, mixed $value): void
+    {
+        $joins = KeysFirst::joinsOf($query);
+        $filter->applyToQueryBuilder($query, $value);
+        KeysFirst::joinedBy($query, $joins, $filter);
+    }
+
+    /**
      * Delegates a custom {@see FilterInterface} to the first registered
      * {@see EloquentFilterArmInterface} that supports it; {@see UnsupportedFilter}
      * when none does.
@@ -549,7 +562,9 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
     {
         foreach ($this->arms as $arm) {
             if ($arm->supports($filter)) {
+                $joins = KeysFirst::joinsOf($query);
                 $arm->apply($filter, $query, $value);
+                KeysFirst::joinedBy($query, $joins, $arm);
 
                 return;
             }

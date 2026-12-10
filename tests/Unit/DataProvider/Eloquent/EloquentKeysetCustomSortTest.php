@@ -23,6 +23,7 @@ use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentKeysetExpression;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentKeysetSortArmInterface;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentSortArmInterface;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentSortHandler;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\JoinsWithoutRepeatingRows;
 use haddowg\JsonApiLaravel\Tests\Eloquent\EloquentTestCase;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -275,7 +276,7 @@ final readonly class NegatedPrioritySort implements KeysetSortInterface
  *
  * @implements EloquentKeysetSortArmInterface<Model>
  */
-final class NegatedPriorityArm implements EloquentKeysetSortArmInterface
+final class NegatedPriorityArm implements EloquentKeysetSortArmInterface, JoinsWithoutRepeatingRows
 {
     public function supports(SortInterface $sort): bool
     {
