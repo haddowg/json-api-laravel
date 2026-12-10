@@ -422,8 +422,9 @@ final class KeysFirst
         $this->selectKeys($base);
 
         // A key-only select may read an index other than the one the whole rows would, so an
-        // unordered read is ordered by key to keep its pages stable.
-        if ($base->groupLimit === null && ($base->orders ?? []) === []) {
+        // unordered read is ordered by key, and rows a sort leaves tied are ordered by key
+        // after it, keeping pages stable.
+        if ($base->groupLimit === null && !$this->endsOnKey($base)) {
             $base->orderBy($this->model->getQualifiedKeyName());
         }
 
@@ -444,6 +445,18 @@ final class KeysFirst
         }
 
         return $rows;
+    }
+
+    /**
+     * Whether `$query`'s order ends on the model's key, so no two rows tie.
+     */
+    private function endsOnKey(QueryBuilder $query): bool
+    {
+        $orders = $query->orders ?? [];
+        $last = $orders !== [] ? $orders[\array_key_last($orders)] : null;
+        $column = \is_array($last) ? $last['column'] ?? null : null;
+
+        return \in_array($column, [$this->model->getQualifiedKeyName(), $this->model->getKeyName()], true);
     }
 
     /**

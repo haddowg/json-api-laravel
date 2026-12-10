@@ -216,7 +216,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         // author opt-in, or ?withCount=_self_ under a countable() resource);
         // otherwise the executor fetches count-free via the window+1 probe and
         // reports `hasMore`.
-        return $this->applyAndWindow($criteria, $this->store->all(), countable: $criteria->wantsCount);
+        return $this->applyAndWindow($this->withSortTiebreak($criteria), $this->store->all(), countable: $criteria->wantsCount);
     }
 
     public function fetchRelatedCollection(
@@ -247,7 +247,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             return $this->runCursor($criteria, \array_values(\array_filter($items, \is_object(...))));
         }
 
-        return $this->applyAndWindow($criteria, $items, $criteria->wantsCount);
+        return $this->applyAndWindow($this->withSortTiebreak($criteria), $items, $criteria->wantsCount);
     }
 
     /**
@@ -571,6 +571,18 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
     }
 
     /**
+     * `$criteria` with the PK tiebreak appended when it sorts, by a requested or a default
+     * order, so rows tied on the sort order by id as the Eloquent provider's offset pages do. A
+     * sort requested of a type that declares none is left to fail as unsupported.
+     */
+    private function withSortTiebreak(CollectionCriteria $criteria): CollectionCriteria
+    {
+        return ($criteria->queryParameters->sort !== [] && $criteria->sorts !== []) || $criteria->defaultSort !== []
+            ? $this->withPkTiebreak($criteria)
+            : $criteria;
+    }
+
+    /**
      * Returns `$criteria` with a final PK-tiebreak sort appended (the in-memory witness's
      * half of the windowed-batch determinism fix): a synthetic `id` sort is added to the
      * declared vocabulary AND to the resolved order (after the requested sort, or after the
@@ -582,6 +594,11 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
     private function withPkTiebreak(CollectionCriteria $criteria): CollectionCriteria
     {
         $tiebreak = new SortByField('__jsonapi_pk_tiebreak', $this->idColumn);
+        foreach ($criteria->sorts as $sort) {
+            if ($sort->key() === $tiebreak->key()) {
+                return $criteria;
+            }
+        }
 
         $requested = $criteria->queryParameters->sort;
 

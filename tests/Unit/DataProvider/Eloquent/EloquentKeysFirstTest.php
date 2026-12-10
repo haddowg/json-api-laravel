@@ -193,6 +193,31 @@ final class EloquentKeysFirstTest extends EloquentTestCase
     }
 
     #[Test]
+    public function rowsASortLeavesTiedSplitAcrossPagesByKey(): void
+    {
+        $provider = $this->provider();
+        $group = CursorGroup::query()->findOrFail(1);
+        $widgets = HasMany::make('widgets', 'cursorWidgets')->build();
+        $byCategory = static fn(string $sort, int $offset): CollectionCriteria => new CollectionCriteria(
+            new QueryParameters([], [], [$sort], [], []),
+            sorts: [SortByField::make('category')],
+            window: new OffsetWindow($offset, 3),
+        );
+
+        // Guides are 1, 2, 4 and 7, news 3, 5, 6 and 8: a tie crosses each page boundary.
+        [$first, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $byCategory('category', 0)));
+        self::assertSame(['1', '2', '4'], $this->ids($first));
+        self::assertStringContainsString('order by "cursor_widgets"."category" asc, "cursor_widgets"."id" asc limit 4', $statements[0]);
+        self::assertSame(['7', '3', '5'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('category', 3))));
+        self::assertSame(['3', '5', '6'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('-category', 0))));
+        self::assertSame(['8', '1', '2'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('-category', 3))));
+
+        // Group 1 holds guides 1, 2, 4 and 7 and news 3 and 5.
+        self::assertSame(['1', '2', '4'], $this->ids($provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $byCategory('category', 0), $this->request())));
+        self::assertSame(['7', '3', '5'], $this->ids($provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $byCategory('category', 3), $this->request())));
+    }
+
+    #[Test]
     public function aListWithNoSortReadsItsKeysInKeyOrder(): void
     {
         [$result, $statements] = $this->statements(fn(): CollectionResult => $this->provider()->fetchCollection('cursorWidgets', new CollectionCriteria(new QueryParameters([], [], [], [], []), window: new OffsetWindow(0, 3))));

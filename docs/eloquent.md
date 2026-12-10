@@ -998,7 +998,9 @@ is still one query.
 
 A list with no sort is read in key order: a keys query with no `ORDER BY` gets one on the key,
 since a select of the key alone may read an index the whole rows wouldn't and come back in
-another order.
+another order. A sorted list orders the rows its sort leaves tied by key, ascending, after the
+sort, unless the sort already ends on the key, so a tie split across two pages splits the same
+way every time. The in-memory provider orders ties the same way.
 
 - A filter or sort arm that joins another table may repeat a row. When a read joins more tables
   than its relation does, the keys query selects `DISTINCT` keys and its order values under
