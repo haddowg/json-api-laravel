@@ -63,16 +63,11 @@ jobs:
           composer require --dev --no-update "laravel/framework:${{ matrix.floor }}"
 
       # Packagist's ranges for some laravel/framework advisories cover the releases that fix
-      # them, which blocks every Laravel release. Remove once the upstream ranges are corrected.
-      - name: Ignore laravel/framework advisories whose ranges cover patched releases
+      # them, and one advisory has no 12.x fix, which blocks the Laravel releases these jobs
+      # install. The script says why each one is ignored and when to drop it.
+      - name: Ignore the laravel/framework advisories that block installs
         if: matrix.dependencies == 'highest'
-        run: .github/scripts/ignore-malformed-laravel-advisories
-
-      # GHSA-4829-mfp9-g3rr has no 12.x fix and concerns calls the package never makes, so only
-      # the Laravel 12 jobs ignore it. Remove once a 12.x release fixes it.
-      - name: Ignore the advisory no Laravel 12 release fixes
-        if: matrix.dependencies == 'highest' && matrix.laravel == '12'
-        run: .github/scripts/ignore-laravel-12-unfixed-advisory
+        run: .github/scripts/ignore-laravel-advisories ${{ matrix.laravel == '12' && '--laravel-12' || '' }}
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
@@ -112,10 +107,8 @@ jobs:
       - name: Resolve haddowg/json-api from GitHub
         run: composer config --global repositories.haddowg-json-api '{"type":"vcs","url":"https://github.com/haddowg/json-api","no-api":true}'
 
-      # Packagist's ranges for some laravel/framework advisories cover the releases that fix
-      # them, which blocks every Laravel release. Remove once the upstream ranges are corrected.
-      - name: Ignore laravel/framework advisories whose ranges cover patched releases
-        run: .github/scripts/ignore-malformed-laravel-advisories
+      - name: Ignore the laravel/framework advisories that block installs
+        run: .github/scripts/ignore-laravel-advisories
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
@@ -147,10 +140,8 @@ jobs:
       - name: Resolve haddowg/json-api from GitHub
         run: composer config --global repositories.haddowg-json-api '{"type":"vcs","url":"https://github.com/haddowg/json-api","no-api":true}'
 
-      # Packagist's ranges for some laravel/framework advisories cover the releases that fix
-      # them, which blocks every Laravel release. Remove once the upstream ranges are corrected.
-      - name: Ignore laravel/framework advisories whose ranges cover patched releases
-        run: .github/scripts/ignore-malformed-laravel-advisories
+      - name: Ignore the laravel/framework advisories that block installs
+        run: .github/scripts/ignore-laravel-advisories
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
@@ -237,10 +228,8 @@ jobs:
           echo "The bundle documents were projected by haddowg/json-api ${core}."
           composer require --no-update --no-interaction "haddowg/json-api:${core#v}"
 
-      # Packagist's ranges for some laravel/framework advisories cover the releases that fix
-      # them, which blocks every Laravel release. Remove once the upstream ranges are corrected.
-      - name: Ignore laravel/framework advisories whose ranges cover patched releases
-        run: .github/scripts/ignore-malformed-laravel-advisories
+      - name: Ignore the laravel/framework advisories that block installs
+        run: .github/scripts/ignore-laravel-advisories
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
