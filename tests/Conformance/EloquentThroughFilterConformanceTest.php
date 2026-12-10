@@ -144,7 +144,7 @@ final class EloquentThroughFilterConformanceTest extends ThroughFilterConformanc
         $selects = [];
         foreach (DB::getQueryLog() as $entry) {
             $sql = \strtolower($entry['query']);
-            if (\str_starts_with($sql, 'select "tf_leads".*') || \str_starts_with($sql, 'select * from "tf_leads"')) {
+            if (\str_starts_with($sql, 'select "tf_leads"."id" from "tf_leads"')) {
                 $selects[] = $sql;
             }
         }

@@ -82,15 +82,15 @@ final class EloquentFirstPageTest extends FirstPageTestCase
         // `cards` and `featured` read the same association with the same page, so they share
         // one bounded read.
         $cards = $this->selectsFrom($statements, 'fp_cards');
-        self::assertCount(1, $cards, \implode("\n", $cards));
+        self::assertCount(2, $cards, \implode("\n", $cards));
         self::assertCount(1, $this->windowed($cards));
 
         $comments = $this->selectsFrom($statements, 'fp_comments');
-        self::assertCount(1, $comments, \implode("\n", $comments));
+        self::assertCount(2, $comments, \implode("\n", $comments));
         self::assertCount(1, $this->windowed($comments));
 
         $labels = $this->selectsFrom($statements, 'fp_labels');
-        self::assertCount(1, $labels, \implode("\n", $labels));
+        self::assertCount(2, $labels, \implode("\n", $labels));
         self::assertCount(1, $this->windowed($labels));
     }
 
@@ -108,7 +108,7 @@ final class EloquentFirstPageTest extends FirstPageTestCase
         }
 
         $cards = $this->selectsFrom($statements, 'fp_cards');
-        self::assertCount(1, $cards, \implode("\n", $cards));
+        self::assertCount(2, $cards, \implode("\n", $cards));
         self::assertCount(1, $this->windowed($cards));
         self::assertStringContainsString('"fp_cards"."id" != ?', $cards[0]);
 
@@ -136,7 +136,7 @@ final class EloquentFirstPageTest extends FirstPageTestCase
     {
         $cards = $this->selectsFrom($this->statements('/desk?include=cards'), 'fp_cards');
 
-        self::assertCount(1, $cards, \implode("\n", $cards));
+        self::assertCount(2, $cards, \implode("\n", $cards));
         self::assertCount(1, $this->windowed($cards));
     }
 
@@ -145,7 +145,7 @@ final class EloquentFirstPageTest extends FirstPageTestCase
     {
         $labels = $this->selectsFrom($this->statements('/fp-boards?include=cursorLabels'), 'fp_labels');
 
-        self::assertCount(1, $labels, \implode("\n", $labels));
+        self::assertCount(2, $labels, \implode("\n", $labels));
         self::assertCount(1, $this->windowed($labels));
     }
 

@@ -100,13 +100,14 @@ final class EloquentRelationshipReadConformanceTest extends RelationshipReadConf
 
         // Absolute ceiling: the batched read is the artists page + ONE `albums where
         // artist_id in (…)` batch + ONE batch for the included albums' eager `artist` to-one
-        // (each album renders owner linkage). A per-parent OR per-included-child lazy load —
+        // (each album renders owner linkage), the page and the batch each a keys query and a
+        // load by key, plus the albums count. A per-parent OR per-included-child lazy load —
         // the N+1 the batcher exists to prevent — blows past this: before the eager-to-one
         // linkage preload landed, the SEVEN per-album `artist` loads made this request nine
         // queries, so the ceiling fails until the linkage batch is in place. A pure
         // baseline == scaled check cannot catch that: the included-child count is constant
         // between the two runs, so an O(children) term is invisible to equality alone.
-        self::assertLessThanOrEqual(4, $baseline['queries']);
+        self::assertLessThanOrEqual(6, $baseline['queries']);
 
         // Scale BOTH terms. Three fillers that sort FIRST (created_at 1980) each own two
         // albums, so the number of included children grows (13, not 7); fifteen album-less

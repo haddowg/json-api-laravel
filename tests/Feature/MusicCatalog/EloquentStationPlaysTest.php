@@ -67,8 +67,9 @@ final class EloquentStationPlaysTest extends StationPlaysTestCase
 
         $this->jsonApi()->get('/api/stations?include=plays')->assertOk();
 
-        // The plays' own track linkage loads in a further query of its own.
+        // The plays' keys, then their rows; the plays' own track linkage loads in a further
+        // query of its own.
         $plays = \array_filter(DB::getQueryLog(), static fn(array $entry): bool => \str_contains((string) $entry['query'], 'from "mc_plays"'));
-        self::assertCount(1, $plays);
+        self::assertCount(2, $plays);
     }
 }

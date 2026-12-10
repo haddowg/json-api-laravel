@@ -128,7 +128,7 @@ final class EloquentInboxFilterConformanceTest extends InboxFilterConformanceTes
         $selects = [];
         foreach (DB::getQueryLog() as $entry) {
             $sql = \strtolower($entry['query']);
-            if (\str_starts_with($sql, 'select "inb_items".*') || \str_starts_with($sql, 'select * from "inb_items"')) {
+            if (\str_starts_with($sql, 'select "inb_items"."id" from "inb_items"')) {
                 $selects[] = $sql;
             }
         }

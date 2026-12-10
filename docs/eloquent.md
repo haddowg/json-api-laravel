@@ -595,9 +595,9 @@ public function keysetExpression(KeysetSortInterface $sort, Builder $query): Elo
 The provider calls it once per query and uses the expression wherever it would use a column.
 It orders by `CASE WHEN (expr) IS NULL THEN 1 ELSE 0 END` and then the expression, so null sorts
 as the largest value, and compares the expression with the token's boundary value in the same
-four null-aware cases a column gets. The arm may add joins to `$query`. When it does and the
-query selects nothing yet, the provider selects the model's own columns, so a joined `id` can't
-overwrite the model's. Use a left join, so rows without a value stay in the page and sort as
+four null-aware cases a column gets. The arm may add joins to `$query`. The page's
+[keys query](#list-reads-select-keys-first) still selects only the model's key, so a joined `id`
+can't overwrite the model's. Use a left join, so rows without a value stay in the page and sort as
 null. The provider wraps the expression in parentheses, so a `CASE`, a `COALESCE` or a
 subquery such as `select max(score) from members where members.team_id = teams.id` works as
 written.
@@ -632,7 +632,7 @@ date-time to another timezone unless the arm asks for `asNaiveDateTime()`. The e
 `keysetValue()` must agree on every row, nulls included, or pages skip or repeat rows.
 
 `valueFromQuery()` takes `keysetValue()` out of that agreement on Eloquent. The provider
-selects the expression beside the model's columns, writes the boundary row's selected value
+selects the expression beside the model's key in the keys query, writes the boundary row's selected value
 into the token, and drops the selected value from the models before they render. Use it for a
 value PHP can't compute from the model without loading more, such as a count from a subquery.
 With `asDateTime()` or `asNaiveDateTime()` a selected string is read in PHP's default timezone,
@@ -972,6 +972,36 @@ Some limits:
   the targets even when only the linkage renders, since the closure's reads are the load.
 - Turning include batching off turns this off too.
 
+## List reads select keys first
+
+Every list read the provider runs is two queries. The first is the read itself, with the
+model's global scopes, the filters, the sort and the page window, selecting only the key and
+what the provider reads before it loads a row: a pivot relation's join row, the values a cursor
+token holds, and the column an included page is partitioned by. The second loads the whole rows
+with `whereKey()` under the model's global scopes and eager loads, and the provider puts them
+back in the first query's order. A page costs one query more than a single select would.
+
+The sort is why. When no index serves the `ORDER BY`, MySQL sorts the matching rows in its sort
+buffer, and one row wider than `sort_buffer_size` (256 KB by default) fails the request with
+`Out of sort memory`. Sorting keys keeps that buffer small whatever the rows hold.
+
+Collection pages and the `limit + 1` probe of a count-free page take this path, as do cursor
+pages, related pages (a `belongsToMany` with pivot fields too), the first pages a `ROW_NUMBER()`
+window cuts for an include, reads through a foreign key, link-row pages, unpaged reads, which load
+1000 keys at a time, and the rows a collection action's `each()` walks. A single resource fetch
+is still one query.
+
+- A filter or sort arm that joins another table may repeat a row. When a read joins more tables
+  than its relation does, the keys query selects `DISTINCT` keys and order values, and a counted
+  total counts distinct keys. A window function numbers rows before `DISTINCT` applies, so an
+  included first page under such a join isn't deduplicated.
+- A row deleted between the two queries drops out of the page.
+- `retrieved` fires for each loaded row, never for a keys row.
+- A relation method's `withTrashed()` or `withoutGlobalScope()` carries over to the load query,
+  and so do its eager loads.
+- A cursor reads a plain column, a `pivot.` column and a `valueFromQuery()` level off the keys
+  row, and a custom sort's `keysetValue()` off the loaded row.
+
 ## Windowed relationship queries — SQL push-down only
 
 Per-parent relationship paging (the Relationship Queries profile, `?withCount`, a related
@@ -981,9 +1011,9 @@ It uses Eloquent's relation `limit()` → `Builder::groupLimit()` →
 tie-breaker; `hasMore` is an N+1 probe on the same query; countable totals are a grouped
 `COUNT`.
 
-Every rendered to-many's first page takes the same path: one bounded query per relation for
-the whole page of parents, at every level of a nested include. The related model's global
-scopes run inside that query, so a row a scope hides never takes a place on the page. A
+Every rendered to-many's first page takes the same path: one bounded keys query per relation
+for the whole page of parents, at every level of a nested include, then one load of those rows
+by key. The related model's global scopes run inside the bounded query, so a row a scope hides never takes a place on the page. A
 relation with no default order is cut in the order its relation method's `orderBy` gives it,
 the order the related endpoint serves. Relations over one relation method read with the same
 page, order and count share one query, and a first cursor page, a `belongsToMany`'s included,

@@ -62,8 +62,8 @@ final class EloquentActionFiltersTest extends ActionFiltersTestCase
         }
 
         self::assertSame([1, 5], $ids);
-        // One read per row, then an empty one ends the walk.
-        self::assertCount(3, DB::getQueryLog());
+        // One keys read and one load per row, then an empty keys read ends the walk.
+        self::assertCount(5, DB::getQueryLog());
     }
 
     /**

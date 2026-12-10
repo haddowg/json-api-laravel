@@ -69,7 +69,7 @@ final class EloquentFilterDefaultsOptOutTest extends FilterDefaultsOptOutTestCas
 
         // The opt-out relations read their first page of books unfiltered, the others through
         // their defaults.
-        $window = static fn(string $where): string => 'select * from (select *, row_number() over (partition by "fd_books"."shelf_id" order by "fd_books"."id" asc) as "laravel_row" from "fd_books" where '
+        $window = static fn(string $where): string => 'select * from (select "fd_books"."id", "fd_books"."shelf_id", row_number() over (partition by "fd_books"."shelf_id" order by "fd_books"."id" asc) as "laravel_row" from "fd_books" where '
             . $where . '"fd_books"."shelf_id" in (1, 2)) as "laravel_table" where "laravel_row" <= 16 order by "laravel_row"';
         self::assertContains($window(''), $before['/shelves?include=allBooks']);
         self::assertContains($window('"fd_books"."draft" = ? and '), $before['/shelves?include=withArchived']);
@@ -92,7 +92,8 @@ final class EloquentFilterDefaultsOptOutTest extends FilterDefaultsOptOutTestCas
         $queries = [];
         foreach ($log as $entry) {
             $query = $entry['query'];
-            if (!\str_contains($query, '"fd_books"')) {
+            // A page's rows load by the keys its first query read.
+            if (!\str_contains($query, '"fd_books"') || \str_contains($query, 'where "fd_books"."id" in (')) {
                 continue;
             }
             self::assertStringContainsString('"fd_books"."shelf_id" in (' . $shelfIds . ')', $query, $path);

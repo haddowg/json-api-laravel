@@ -114,7 +114,7 @@ final class EloquentRelationOrderConformanceTest extends RelationOrderConformanc
         $this->get('/api/shelves?include=books', ['Accept' => self::MEDIA_TYPE])->assertOk();
 
         $queries = \array_column(DB::getQueryLog(), 'query');
-        $books = \array_filter($queries, static fn(string $query): bool => \str_contains($query, 'from "ro_books"') && !\str_contains($query, 'ro_shelf_'));
+        $books = \array_filter($queries, static fn(string $query): bool => \str_contains($query, 'from "ro_books"') && !\str_contains($query, 'ro_shelf_') && !\str_contains($query, '"ro_books"."id" in ('));
         $favourites = \array_filter($queries, static fn(string $query): bool => \str_contains($query, '"ro_shelf_favourite"') && !\str_contains($query, 'year'));
         self::assertCount(1, $books, \implode("\n", $queries));
         self::assertCount(1, $favourites, \implode("\n", $queries));

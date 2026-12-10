@@ -234,7 +234,7 @@ list the collection gets a `403`.
 | Method | Returns |
 | --- | --- |
 | `query()` | a fresh Eloquent builder on each call, with the filters applied and the model's global scopes in place, and no sort or limit; `null` when the type's provider has no query builder |
-| `each(int $batch = 500)` | every matching row in ascending id order, read `$batch` rows at a time with `lazyById()` |
+| `each(int $batch = 500)` | every matching row in ascending id order, `$batch` keys at a time, each batch's rows then loaded by key |
 
 Both start from the same root query the collection fetch uses, so whatever scope limits
 `GET /{type}` limits the action too. Use `query()` for a bulk statement such as

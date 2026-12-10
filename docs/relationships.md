@@ -607,9 +607,9 @@ HasMany::make('plays', 'plays', 'station'),
 `GET /stations?include=plays`, `withData()` linkage, `?withCount=plays`, offset and cursor
 pages, a `relatedQuery` and the related type's filter defaults are all the plays whose `station`
 is the station's id, as the `plays` type's provider scopes them. Each read covers the whole page
-of parents: the Eloquent provider runs it as one `WHERE station IN (...)` query with the related
-model's global scopes applied, cut per parent with `ROW_NUMBER()` like any rendered first page,
-and one grouped query for a count. A cursor page bounded by `page[after]` or `page[before]` is
+of parents: the Eloquent provider runs it as one `WHERE station IN (...)` keys query with the
+related model's global scopes applied, cut per parent with `ROW_NUMBER()` like any rendered first
+page, then loads those rows by key, and one grouped query for a count. A cursor page bounded by `page[after]` or `page[before]` is
 read one parent at a time. The in-memory provider matches its stored rows the same way.
 
 Use it wherever the parent can't hold the relation: a singleton or computed type served by a
@@ -684,7 +684,8 @@ the type column to the first value naming the parent's type, or the parent's mor
 id column to its key, and clears both on a row that leaves. A UUID stored in mixed case isn't
 matched.
 
-The included first pages and the counts of a whole page of parents stay one query. When a
+The included first pages and the counts of a whole page of parents stay one query each, and
+the pages' rows one load by key. When a
 parent's forms differ only in letter case, the window partitions and the count groups by the id
 column in lower case. When an id encoder makes them differ beyond case, such as a prefixed wire id
 beside the integer key it encodes, each parent's page is read on its own.

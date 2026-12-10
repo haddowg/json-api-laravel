@@ -90,7 +90,7 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         self::assertNull($campaigns->json('included'));
 
         if ($queries !== null) {
-            self::assertCount(2, $queries, \implode("\n", $queries));
+            self::assertCount(3, $queries, \implode("\n", $queries));
             self::assertSame(1, $this->reads($queries, 'im_advertisers'));
             self::assertSame(0, $this->reads($queries, 'im_agencies'));
         }
@@ -164,9 +164,9 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         $campaigns->assertJsonPath('included.0.attributes.name', 'Acme');
 
         if ($queries !== null) {
-            // The campaigns, one read per target type, then each type's owners for the included
-            // targets' own linkage.
-            self::assertCount(5, $queries, \implode("\n", $queries));
+            // The campaigns' keys and rows, one read per target type, then each type's owners
+            // for the included targets' own linkage.
+            self::assertCount(6, $queries, \implode("\n", $queries));
             self::assertSame(1, $this->reads($queries, 'im_advertisers'));
             self::assertSame(1, $this->reads($queries, 'im_agencies'));
             self::assertSame(2, $this->reads($queries, 'im_people'));
@@ -182,7 +182,7 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         self::assertSame(['advertisers:1', 'advertisers:2', 'agencies:1', 'agencies:2', 'people:1', 'people:2'], $this->included($campaigns));
 
         if ($queries !== null) {
-            self::assertCount(5, $queries, \implode("\n", $queries));
+            self::assertCount(6, $queries, \implode("\n", $queries));
             self::assertSame(2, $this->reads($queries, 'im_people'));
         }
     }

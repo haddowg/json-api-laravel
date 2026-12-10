@@ -50,7 +50,7 @@ final class EagerMatch
      * @param list<Model>                   $models
      * @param EloquentCollection<int, Model> $results
      */
-    private static function align(Relation $eager, array $models, EloquentCollection $results): void
+    public static function align(Relation $eager, array $models, EloquentCollection $results): void
     {
         if ($eager instanceof BelongsToMany) {
             $parentKey = $eager->getParentKeyName();

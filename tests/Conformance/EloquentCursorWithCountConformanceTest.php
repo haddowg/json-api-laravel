@@ -75,7 +75,8 @@ final class EloquentCursorWithCountConformanceTest extends CursorWithCountConfor
         self::assertStringNotContainsStringIgnoringCase('limit', $counts[0], 'the count is not windowed');
 
         foreach ($statements as $statement) {
-            if (\stripos($statement, 'count(') !== false || !\str_contains($statement, 'from "cursor_widgets"')) {
+            // A page's rows load by the keys its probe read.
+            if (\stripos($statement, 'count(') !== false || !\str_contains($statement, 'from "cursor_widgets"') || \str_contains($statement, 'where "cursor_widgets"."id" in (')) {
                 continue;
             }
             self::assertMatchesRegularExpression('/limit 3\b/i', $statement, 'every widget row read is the limit + 1 keyset probe, never the whole collection');
