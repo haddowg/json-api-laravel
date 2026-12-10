@@ -991,14 +991,31 @@ window cuts for an include, reads through a foreign key, link-row pages, unpaged
 1000 keys at a time, and the rows a collection action's `each()` walks. A single resource fetch
 is still one query.
 
+A list with no sort is read in key order: a keys query with no `ORDER BY` gets one on the key,
+since a select of the key alone may read an index the whole rows wouldn't and come back in
+another order.
+
 - A filter or sort arm that joins another table may repeat a row. When a read joins more tables
-  than its relation does, the keys query selects `DISTINCT` keys and order values, and a counted
-  total counts distinct keys. A window function numbers rows before `DISTINCT` applies, so an
-  included first page under such a join isn't deduplicated.
-- A row deleted between the two queries drops out of the page.
+  than its relation does, the keys query selects `DISTINCT` keys and its order values under
+  aliases, orders by those aliases, and a counted total counts distinct keys. A window function
+  numbers rows before `DISTINCT` applies, so an included first page under such a join isn't
+  deduplicated.
+- An arm whose joins reach at most one row per row, such as the row a foreign key holds, can say
+  so by implementing `JoinsWithoutRepeatingRows`, on a filter arm, a sort arm or a filter that
+  applies itself. When every arm that joined the query declares it, the keys query skips the
+  `DISTINCT`. Declare it only for to-one joins: on a join that repeats rows it gives pages that
+  repeat a resource or come back short.
+- A key can still repeat when an arm orders by a column of a to-many join, since each joined
+  value is its own distinct row. The page keeps the key where it first appears and drops the
+  rest, so it comes back that many rows short. Order by an aggregate of the to-many instead,
+  such as `select min(position) from ...` in a subquery, so each row has one value. A pivot
+  relation's rows are the exception: a member that holds two join rows appears once with each.
+- A row deleted between the two queries drops out of the page, which comes back one short. The
+  keys query read one key past the page, so whether a further page follows stays right.
 - `retrieved` fires for each loaded row, never for a keys row.
-- A relation method's `withTrashed()` or `withoutGlobalScope()` carries over to the load query,
-  and so do its eager loads.
+- The load query applies the same global scopes the read did: a relation method's
+  `withGlobalScope()`, `withTrashed()` and `withoutGlobalScope()` carry over, and so do its
+  eager loads.
 - A cursor reads a plain column, a `pivot.` column and a `valueFromQuery()` level off the keys
   row, and a custom sort's `keysetValue()` off the loaded row.
 

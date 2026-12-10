@@ -18,6 +18,7 @@ use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Pagination\CursorCodec;
 use haddowg\JsonApi\Pagination\CursorWindow;
 use haddowg\JsonApi\Pagination\OffsetWindow;
+use haddowg\JsonApi\Pagination\WindowInterface;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\BelongsToMany as PivotRelation;
@@ -324,14 +325,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // fetch (the paginator's withCount() author opt-in, or ?withCount=_self_
         // under a countable() resource); otherwise it fetches count-free via the
         // window+1 probe (no COUNT) and reports `hasMore`.
-        return $this->windowExecutor->run(
-            $criteria->window,
-            countable: $criteria->wantsCount,
-            all: static fn(): array => $keys->page(),
-            count: static fn(): int => $keys->count(),
-            page: static fn(int $offset, int $limit): array => $keys->page($offset, $limit),
-            probe: static fn(int $offset, int $limit): array => $keys->page($offset, $limit),
-        );
+        return $this->runKeys($criteria->window, $criteria->wantsCount, $keys, static fn(array $rows): array => $rows);
     }
 
     /**
@@ -434,14 +428,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // Count-free by default: count the pre-window total only when the handler
         // resolved a COUNT (the relation paginator's withCount(), or ?withCount=_self_ under
         // a countable() relation); otherwise probe window+1 and report `hasMore`.
-        return $this->windowExecutor->run(
-            $criteria->window,
-            countable: $criteria->wantsCount,
-            all: static fn(): array => $keys->page(),
-            count: static fn(): int => $keys->count(),
-            page: static fn(int $offset, int $limit): array => $keys->page($offset, $limit),
-            probe: static fn(int $offset, int $limit): array => $keys->page($offset, $limit),
-        );
+        return $this->runKeys($criteria->window, $criteria->wantsCount, $keys, static fn(array $rows): array => $rows);
     }
 
     /**
@@ -727,7 +714,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // the wire through the relationship-linkage seam; the parents stay untouched.
         $clones = \array_map(static fn(Model $model): Model => clone $model, $models);
         $keys = KeysFirst::forRelation($eager);
-        $clones = $keys !== null ? $keys->match($eager, $clones, $method) : EagerMatch::run($eager, $clones, $method);
+        $clones = $keys !== null ? $keys->match($eager, $clones, $method, $limit) : EagerMatch::run($eager, $clones, $method);
 
         // A countable relation's per-parent total is the SAME grouped, filtered COUNT the
         // ?withCount path builds (zero-filled for an empty partition).
@@ -755,8 +742,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             }
 
             // Count-free: the (limit + 1)-th row past the window proves a further page — drop it
-            // and report hasMore.
-            $hasMore = \count($items) > $limit;
+            // and report hasMore. Read keys first, the keys rows say so.
+            $hasMore = ($keys !== null ? $keys->keysCount($model) : \count($items)) > $limit;
 
             $results[$wireId] = new CollectionResult(
                 $hasMore ? \array_slice($items, 0, $limit) : $items,
@@ -895,7 +882,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // caller's models — identical to the offset path's clone discipline.
         $clones = \array_map(static fn(Model $model): Model => clone $model, $models);
         $keys = KeysFirst::forRelation($eager)?->selecting(self::keysetValues($columns));
-        $clones = $keys !== null ? $keys->match($eager, $clones, $method) : EagerMatch::run($eager, $clones, $method);
+        $clones = $keys !== null ? $keys->match($eager, $clones, $method, $limit) : EagerMatch::run($eager, $clones, $method);
 
         // The SAME row → keyset-value reader the per-parent path (runCursor) mints with, so
         // the single-window tokens are byte-identical to the per-parent tokens.
@@ -910,8 +897,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
             // The (limit + 1)-th row past the window proves a further page — drop it and
             // report hasMore, exactly as runCursor's over-fetch does before minting.
-            $hasSurplus = \count($items) > $limit;
-            $page = $hasSurplus ? \array_slice($items, 0, $limit) : $items;
+            $hasSurplus = ($keys !== null ? $keys->keysCount($model) : \count($items)) > $limit;
+            $page = \array_slice($items, 0, $limit);
 
             $results[$this->wireId($model, $encoder)] = $this->mintSelected(
                 $keyset,
@@ -1225,14 +1212,19 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $builder->getQuery()->groupLimit($countable ? $window->limit : $window->limit + 1, $scope->partition($builder->getQuery()->getGrammar()));
             $totals = $countable ? $this->countByForeignKey($relatedType, $relation, $foreignKey, $parents, $criteria, $request) : [];
 
+            // Each parent's page and its further page are read off the keys rows, holding the
+            // foreign key they partition by, before the page's rows load.
+            $keys = KeysFirst::of($builder)->selecting([$scope->attribute]);
+            $pages = $this->partitionByForeignKey($keys->keyRows(), $scope);
+            $loaded = $keys->loadPartitions(\array_map(static fn(array $page): array => \array_slice($page, 0, $window->limit), $pages));
+
             $results = [];
-            foreach ($this->partitionByForeignKey(KeysFirst::of($builder)->page(), $scope) as $wireId => $items) {
-                $hasMore = !$countable && \count($items) > $window->limit;
+            foreach ($pages as $wireId => $page) {
                 $results[$wireId] = new CollectionResult(
-                    \array_slice($items, 0, $window->limit),
+                    $loaded[$wireId] ?? [],
                     total: $countable ? ($totals[$wireId] ?? 0) : null,
                     windowed: true,
-                    hasMore: $hasMore,
+                    hasMore: !$countable && \count($page) > $window->limit,
                 );
             }
 
@@ -1315,17 +1307,20 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $keyset = new EloquentKeyset($related, $paths !== null ? $this->sortHandler->forPaths($paths) : $this->sortHandler);
         $keyset->orderBy($builder, $columns);
         $builder->getQuery()->groupLimit($window->limit + 1, $scope->partition($builder->getQuery()->getGrammar()));
-        $keys = KeysFirst::of($builder)->selecting(self::keysetValues($columns));
+        $keys = KeysFirst::of($builder)->selecting([...self::keysetValues($columns), $scope->attribute]);
 
         $readValue = static fn(object $row, string $keysetColumn): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($keys->keysRow($row), $keysetColumn, null));
 
+        $pages = $this->partitionByForeignKey($keys->keyRows(), $scope);
+        $loaded = $keys->loadPartitions(\array_map(static fn(array $page): array => \array_slice($page, 0, $window->limit), $pages));
+
         $results = [];
-        foreach ($this->partitionByForeignKey($keys->page(), $scope) as $wireId => $items) {
-            $hasSurplus = \count($items) > $window->limit;
+        foreach ($pages as $wireId => $page) {
+            $hasSurplus = \count($page) > $window->limit;
             $results[$wireId] = $this->mintSelected(
                 $keyset,
                 $columns,
-                \array_values(\array_slice($items, 0, $window->limit)),
+                $loaded[$wireId] ?? [],
                 fn(array $columns, array $page, callable $readValue): CursorCollectionResult => $this->minter->mint($window, $columns, $page, $hasSurplus, $readValue),
                 $readValue,
             );
@@ -1347,12 +1342,13 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $builder = $this->applier->apply($criteria, $this->foreignKeyQuery($relatedType, $scope->only($wireId)), $this->filterHandler, $this->sortHandler);
             $related = $builder->getModel();
             $builder->orderBy($related->qualifyColumn($related->getKeyName()), 'asc');
-            $items = KeysFirst::of($builder)->page($window->offset, $countable ? $window->limit : $window->limit + 1);
+            $keys = KeysFirst::of($builder);
+            [$items, $hasMore] = $countable ? [$keys->page($window->offset, $window->limit), false] : $keys->probe($window->offset, $window->limit);
             $results[$wireId] = new CollectionResult(
-                \array_slice($items, 0, $window->limit),
+                $items,
                 total: $countable ? ($totals[$wireId] ?? 0) : null,
                 windowed: true,
-                hasMore: !$countable && \count($items) > $window->limit,
+                hasMore: $hasMore,
             );
         }
 
@@ -1421,7 +1417,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      *
      * @param array<array-key, mixed> $rows
      *
-     * @return array<string, list<object>>
+     * @return array<string, list<Model>>
      */
     private function partitionByForeignKey(array $rows, ForeignKeyScope $scope): array
     {
@@ -1486,14 +1482,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         ));
         $keys = KeysFirst::of($builder);
 
-        return $this->windowExecutor->run(
-            $query->window,
-            countable: $query->countable,
-            all: static fn(): array => $members($keys->page()),
-            count: static fn(): int => $keys->count(),
-            page: static fn(int $offset, int $limit): array => $members($keys->page($offset, $limit)),
-            probe: static fn(int $offset, int $limit): array => $members($keys->page($offset, $limit)),
-        );
+        return $this->runKeys($query->window, $query->countable, $keys, $members);
     }
 
     /**
@@ -2137,10 +2126,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
         return $this->windowExecutor->runCursor(
             $window,
-            // Over-fetch limit+1 in the (possibly flipped) order; the surplus is
-            // dropped by runCursor BEFORE the cursors closure mints.
-            probe: static fn(CursorWindow $w): array => $keys->page(null, $w->limit + 1),
-            cursors: function (array $rows, bool $hasMore, ?int $total) use ($window, $columns, $backward, $pivot, $keyset, $keys): CursorCollectionResult {
+            // Over-fetch limit+1 keys in the (possibly flipped) order; the surplus key proves a
+            // further page and only the page's rows load, so the executor sees no surplus row.
+            probe: static fn(CursorWindow $w): array => $keys->probe(null, $w->limit)[0],
+            cursors: function (array $rows, bool $surplus, ?int $total) use ($window, $columns, $backward, $pivot, $keyset, $keys): CursorCollectionResult {
+                $hasMore = $keys->probedMore() || $surplus;
                 // Re-orient a backward page to natural forward order for rendering.
                 $page = $backward ? \array_reverse($rows) : $rows;
 
@@ -2153,6 +2143,34 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
                 );
             },
             count: $counter === null ? null : static fn(): int => KeysFirst::of($counter, $pivot, $ownJoins)->count(),
+        );
+    }
+
+    /**
+     * A page of `$keys` through the shared executor, except a count-free page, whose further
+     * page the keys query proves before only the page's rows load.
+     *
+     * @template T of object
+     *
+     * @param \Closure(list<Model>): list<T> $map the items the loaded rows render as
+     *
+     * @return CollectionResult<T>
+     */
+    private function runKeys(?WindowInterface $window, bool $countable, KeysFirst $keys, \Closure $map): CollectionResult
+    {
+        if ($window instanceof OffsetWindow && !$countable) {
+            [$rows, $hasMore] = $keys->probe($window->offset, $window->limit);
+
+            return new CollectionResult($map($rows), total: null, windowed: true, hasMore: $hasMore);
+        }
+
+        return $this->windowExecutor->run(
+            $window,
+            countable: $countable,
+            all: static fn(): array => $map($keys->page()),
+            count: static fn(): int => $keys->count(),
+            page: static fn(int $offset, int $limit): array => $map($keys->page($offset, $limit)),
+            probe: static fn(int $offset, int $limit): array => $map($keys->page($offset, $limit)),
         );
     }
 

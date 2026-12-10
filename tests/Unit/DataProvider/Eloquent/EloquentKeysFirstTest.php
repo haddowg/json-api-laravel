@@ -24,10 +24,14 @@ use haddowg\JsonApiLaravel\DataProvider\Eloquent\AppliesToEloquentQueryBuilder;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentKeysetExpression;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentKeysetSortArmInterface;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentSortArmInterface;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\JoinsWithoutRepeatingRows;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\KeysFirst;
 use haddowg\JsonApiLaravel\Tests\Eloquent\EloquentTestCase;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany as EloquentHasMany;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -63,12 +67,131 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         '"cursor_board_widget"."position" as "pivot_position"',
     ];
 
+    /**
+     * The widget the next keys query over the widgets deletes once it has run.
+     */
+    private ?int $deleteAfterKeys = null;
+
     protected function setUp(): void
     {
         parent::setUp();
         (new CursorWidgetSeeder())->run();
         (new CursorGroupSeeder())->run();
         (new CursorBoardSeeder())->run();
+
+        DB::listen(function (QueryExecuted $query): void {
+            $id = $this->deleteAfterKeys;
+            if ($id !== null && \str_contains($query->sql, 'select "cursor_widgets"."id"')) {
+                $this->deleteAfterKeys = null;
+                DB::table('cursor_widgets')->where('id', $id)->delete();
+            }
+        });
+    }
+
+    #[Test]
+    public function aRowGoneBeforeItLoadsLeavesThePageShortAndStillReportsTheNextPage(): void
+    {
+        $provider = $this->provider();
+        $group = CursorGroup::query()->findOrFail(1);
+        $board = CursorBoard::query()->findOrFail(1);
+        $groups = \array_values(CursorGroup::query()->orderBy('id')->get()->all());
+        $widgets = HasMany::make('widgets', 'cursorWidgets')->build();
+        $pivot = BelongsToMany::make('widgets', 'cursorWidgets')->fields(Integer::make('position'))->build();
+
+        // Each read's page holds three rows and its keys query reads a fourth; the named widget
+        // goes between the keys query and the load.
+        $reads = [
+            'offset page' => [6, ['3', '2'], fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->byPriority(new OffsetWindow(0, 3)))],
+            'cursor page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->byPriority(new CursorWindow(3)))],
+            'related cursor page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $this->byPriority(new CursorWindow(3)), $this->request())],
+            'pivot page' => [7, ['3', '2'], fn(): CollectionResult => $provider->fetchRelatedPivotCollection('cursorWidgets', $board, $pivot, $this->byPriority(new OffsetWindow(0, 3)), $this->request())],
+            'windowed include' => [2, ['3', '7'], fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->byPriority(new OffsetWindow(0, 3)), $this->request())->for('1')],
+            'cursor include' => [5, ['2', '7'], fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->byPriority(new CursorWindow(3)), $this->request())->for('1')],
+        ];
+
+        foreach ($reads as $name => [$gone, $expected, $read]) {
+            $row = (array) DB::table('cursor_widgets')->where('id', $gone)->first();
+            $this->deleteAfterKeys = $gone;
+            $result = $read();
+            DB::table('cursor_widgets')->insert($row);
+
+            self::assertNull($this->deleteAfterKeys, $name);
+            self::assertSame($expected, $this->ids($result), $name);
+            self::assertTrue($result->hasMore, $name);
+        }
+    }
+
+    #[Test]
+    public function aListWithNoSortReadsItsKeysInKeyOrder(): void
+    {
+        [$result, $statements] = $this->statements(fn(): CollectionResult => $this->provider()->fetchCollection('cursorWidgets', new CollectionCriteria(new QueryParameters([], [], [], [], []), window: new OffsetWindow(0, 3))));
+
+        self::assertSame(['1', '2', '3'], $this->ids($result));
+        self::assertStringContainsString('order by "cursor_widgets"."id" asc limit 4', $statements[0]);
+    }
+
+    #[Test]
+    public function aDistinctKeysQueryOrdersByTheValuesItSelects(): void
+    {
+        $provider = $this->provider();
+
+        [, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->onBoards(new OffsetWindow(0, 3))));
+        self::assertStringStartsWith('select distinct "cursor_widgets"."id", ("cursor_widgets"."id") as "jsonapi_order_0" from', $statements[0]);
+        self::assertStringContainsString('order by "jsonapi_order_0" asc limit 4', $statements[0]);
+
+        [, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->sortedBy(new KeysFirstNegatedPrioritySort(), new CursorWindow(3), ['onBoards' => '1,2'])));
+        self::assertStringContainsString('order by "jsonapi_order_0" asc, "jsonapi_order_1" asc, "jsonapi_order_2" asc, "jsonapi_order_3" asc limit 4', $statements[0]);
+        self::assertStringContainsString('(CASE WHEN (cursor_widgets.priority * -1) IS NULL THEN 1 ELSE 0 END) as "jsonapi_order_0"', $statements[0]);
+    }
+
+    #[Test]
+    public function aJoinAnArmDeclaresNeverRepeatsARowNeedsNoDistinct(): void
+    {
+        [$result, $statements] = $this->statements(fn(): CollectionResult => $this->provider()->fetchCollection('cursorWidgets', new CollectionCriteria(
+            new QueryParameters([], [], ['id'], ['inGroup' => 'alpha'], []),
+            [new KeysFirstInGroupFilter()],
+            [SortByField::make('id')],
+            new OffsetWindow(0, 3),
+        )));
+
+        self::assertSame(['1', '2', '3'], $this->ids($result));
+        self::assertStringStartsWith('select "cursor_widgets"."id" from "cursor_widgets" inner join', $statements[0]);
+    }
+
+    #[Test]
+    public function aKeyAnOrderingJoinRepeatsIsPlacedOnceWhereItFirstAppears(): void
+    {
+        // Widgets 1 and 2 sit on both boards, so ordering by their positions reads each twice.
+        DB::table('cursor_board_widget')->insert([
+            ['board_id' => 2, 'widget_id' => 1, 'position' => 1],
+            ['board_id' => 2, 'widget_id' => 2, 'position' => 2],
+        ]);
+        $provider = $this->provider();
+        $criteria = static fn(?WindowInterface $window): CollectionCriteria => new CollectionCriteria(
+            new QueryParameters([], [], ['boardPosition'], [], []),
+            sorts: [new KeysFirstBoardPositionSort()],
+            window: $window,
+        );
+
+        // The page's four keys are 1, 2, 1 and 2, so it comes back two short.
+        self::assertSame(['1', '2'], $this->ids($provider->fetchCollection('cursorWidgets', $criteria(new OffsetWindow(0, 4)))));
+        self::assertSame(['1', '2', '3', '4', '5', '6', '7', '8'], $this->ids($provider->fetchCollection('cursorWidgets', $criteria(null))));
+    }
+
+    #[Test]
+    public function theLoadQueryAppliesTheScopesARelationMethodAdds(): void
+    {
+        $provider = $this->provider();
+        $group = KeysFirstGroup::query()->findOrFail(1);
+        $widgets = HasMany::make('widgets', 'cursorWidgets')->build();
+
+        [$related, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $this->byPriority(new OffsetWindow(0, 3)), $this->request()));
+        self::assertSame(['3', '2', '7'], $this->ids($related));
+        self::assertStringContainsString('"cursor_widgets"."id" != ?', $statements[1]);
+
+        [$included, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', [$group], $widgets, $this->byPriority(null), $this->request())->for('1'));
+        self::assertSame(['3', '2', '7', '1', '4'], $this->ids($included));
+        self::assertStringContainsString('"cursor_widgets"."id" != ?', $statements[1]);
     }
 
     #[Test]
@@ -231,7 +354,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
             'cursorGroups' => CursorGroup::class,
             'cursorWidgets' => CursorWidget::class,
             'cursorBoards' => CursorBoard::class,
-        ], sortArms: [new KeysFirstComputedSortArm()]);
+        ], sortArms: [new KeysFirstComputedSortArm(), new KeysFirstBoardPositionArm()]);
     }
 
     private function byPriority(?WindowInterface $window): CollectionCriteria
@@ -243,10 +366,14 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         );
     }
 
-    private function sortedBy(KeysetSortInterface $sort, CursorWindow $window): CollectionCriteria
+    /**
+     * @param array<string, string> $filter
+     */
+    private function sortedBy(KeysetSortInterface $sort, CursorWindow $window, array $filter = []): CollectionCriteria
     {
         return new CollectionCriteria(
-            new QueryParameters([], [], [$sort->key()], [], []),
+            new QueryParameters([], [], [$sort->key()], $filter, []),
+            $filter !== [] ? [new KeysFirstOnBoardsFilter()] : [],
             sorts: [$sort],
             window: $window,
         );
@@ -427,5 +554,84 @@ final class KeysFirstComputedSortArm implements EloquentKeysetSortArmInterface
         return $sort instanceof KeysFirstGroupNameSort
             ? EloquentKeysetExpression::make('select name from cursor_groups where cursor_groups.id = cursor_widgets.group_id')->valueFromQuery()
             : EloquentKeysetExpression::make('cursor_widgets.priority * -1');
+    }
+}
+
+/**
+ * Widgets of the group the value names, through a join to the one group a widget holds.
+ *
+ * @internal
+ *
+ * @implements AppliesToEloquentQueryBuilder<Model>
+ */
+final readonly class KeysFirstInGroupFilter implements AppliesToEloquentQueryBuilder, JoinsWithoutRepeatingRows
+{
+    public function key(): string
+    {
+        return 'inGroup';
+    }
+
+    public function constraints(): array
+    {
+        return [];
+    }
+
+    public function applyToQueryBuilder(Builder $query, mixed $value): void
+    {
+        $query->join('cursor_groups as in_group', 'in_group.id', '=', 'cursor_widgets.group_id')
+            ->where('in_group.name', \is_string($value) ? $value : '');
+    }
+}
+
+/**
+ * Orders widgets by each position they hold on a board, a to-many join.
+ *
+ * @internal
+ */
+final readonly class KeysFirstBoardPositionSort implements SortInterface
+{
+    public function key(): string
+    {
+        return 'boardPosition';
+    }
+}
+
+/**
+ * @internal
+ *
+ * @implements EloquentSortArmInterface<Model>
+ */
+final class KeysFirstBoardPositionArm implements EloquentSortArmInterface
+{
+    public function supports(SortInterface $sort): bool
+    {
+        return $sort instanceof KeysFirstBoardPositionSort;
+    }
+
+    public function apply(SortInterface $sort, Builder $query, bool $descending): void
+    {
+        $query->join('cursor_board_widget as by_position', 'by_position.widget_id', '=', 'cursor_widgets.id')
+            ->orderBy('by_position.position', $descending ? 'desc' : 'asc');
+    }
+}
+
+/**
+ * A cursor group whose widgets relation adds a global scope hiding widget 5.
+ *
+ * @internal
+ */
+final class KeysFirstGroup extends Model
+{
+    public $timestamps = false;
+
+    protected $table = 'cursor_groups';
+
+    /**
+     * @return EloquentHasMany<CursorWidget, $this>
+     */
+    public function widgets(): EloquentHasMany
+    {
+        return $this->hasMany(CursorWidget::class, 'group_id')
+            ->withGlobalScope('notFive', static fn(Builder $query): Builder => $query->where('cursor_widgets.id', '!=', 5));
     }
 }

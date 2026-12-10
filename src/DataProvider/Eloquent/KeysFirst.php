@@ -12,8 +12,10 @@ use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Eloquent\Scope;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Database\Query\JoinClause;
 
 /**
  * A list read as two queries. The keys query is the read's own query, with its global scopes,
@@ -51,6 +53,22 @@ final class KeysFirst
     private \WeakMap $keysRows;
 
     /**
+     * How many keys rows {@see match()} read for each parent, before any limit cut them.
+     *
+     * @var \WeakMap<Model, int>
+     */
+    private \WeakMap $keysCounts;
+
+    private bool $probedMore = false;
+
+    /**
+     * The joins an arm declared never repeat a row.
+     *
+     * @var \WeakMap<JoinClause, true>|null
+     */
+    private static ?\WeakMap $unrepeatingJoins = null;
+
+    /**
      * @param Builder<Model>                                 $builder the read's query, filtered and ordered
      * @param int                                            $ownJoins the joins the read's relation makes, which never repeat a row
      * @param BelongsToMany<Model, Model, *, *>|null         $pivot   the relation whose join row each row carries
@@ -64,6 +82,7 @@ final class KeysFirst
     ) {
         $this->model = $builder->getModel();
         $this->keysRows = new \WeakMap();
+        $this->keysCounts = new \WeakMap();
     }
 
     /**
@@ -86,6 +105,24 @@ final class KeysFirst
     public static function joinsOf(Builder $builder): int
     {
         return \count($builder->getQuery()->joins ?? []);
+    }
+
+    /**
+     * Notes the joins `$arm` added to `$query` past its first `$before`, which never repeat a
+     * row when it implements {@see JoinsWithoutRepeatingRows}.
+     *
+     * @param Builder<Model> $query
+     */
+    public static function joinedBy(Builder $query, int $before, object $arm): void
+    {
+        if (!$arm instanceof JoinsWithoutRepeatingRows) {
+            return;
+        }
+
+        self::$unrepeatingJoins ??= new \WeakMap();
+        foreach (\array_slice($query->getQuery()->joins ?? [], $before) as $join) {
+            self::$unrepeatingJoins[$join] = true;
+        }
     }
 
     /**
@@ -120,6 +157,40 @@ final class KeysFirst
      */
     public function page(?int $offset = null, ?int $limit = null): array
     {
+        return $this->load($this->keyRows($offset, $limit));
+    }
+
+    /**
+     * The rows of a count-free page, `$offset` rows in and at most `$limit` of them, and
+     * whether a further page follows. The keys query reads one key past the page, so a row
+     * gone by the time the page loads leaves the page short without hiding a further page.
+     *
+     * @return array{list<Model>, bool}
+     */
+    public function probe(?int $offset, int $limit): array
+    {
+        $keys = $this->keyRows($offset, $limit + 1);
+        $hasMore = $this->probedMore = \count($keys) > $limit;
+
+        return [$this->load($hasMore ? \array_slice($keys, 0, $limit) : $keys), $hasMore];
+    }
+
+    /**
+     * Whether the last {@see probe()} read a key past its page.
+     */
+    public function probedMore(): bool
+    {
+        return $this->probedMore;
+    }
+
+    /**
+     * The keys rows of the read, `$offset` rows in and at most `$limit` of them, which
+     * {@see loadPartitions()} loads.
+     *
+     * @return list<Model>
+     */
+    public function keyRows(?int $offset = null, ?int $limit = null): array
+    {
         $query = clone $this->builder;
         if ($offset !== null) {
             $query->offset($offset);
@@ -128,7 +199,23 @@ final class KeysFirst
             $query->limit($limit);
         }
 
-        return $this->load($this->keys($query));
+        return $this->keys($query);
+    }
+
+    /**
+     * The whole rows of each partition of keys rows, read in one load, each in its order.
+     *
+     * @template TKey of array-key
+     *
+     * @param array<TKey, list<Model>> $partitions
+     *
+     * @return array<TKey, list<Model>>
+     */
+    public function loadPartitions(array $partitions): array
+    {
+        $loaded = $this->loadByKey($partitions === [] ? [] : \array_merge(...\array_values($partitions)));
+
+        return \array_map(fn(array $keys): array => $this->inOrder($keys, $loaded), $partitions);
     }
 
     /**
@@ -183,14 +270,15 @@ final class KeysFirst
     /**
      * Eloquent's eager load of `$eager` for `$models`, keys first: the relation's query
      * partitions keys rows onto each parent, selecting the column it partitions by, then each
-     * parent's `$method` relation holds the loaded rows in their place.
+     * parent's `$method` relation holds the loaded rows in their place. With a `$limit`, each
+     * parent keeps its first `$limit` keys rows, and {@see keysCount()} says how many it read.
      *
      * @param Relation<Model, Model, *> $eager the relation {@see forRelation()} was given
      * @param list<Model>               $models
      *
      * @return list<Model>
      */
-    public function match(Relation $eager, array $models, string $method): array
+    public function match(Relation $eager, array $models, string $method, ?int $limit = null): array
     {
         $eager->addEagerConstraints($models);
         $models = \array_values($eager->initRelation($models, $method));
@@ -209,23 +297,30 @@ final class KeysFirst
         EagerMatch::align($eager, $models, $rows);
         $eager->match($models, $rows, $method);
 
-        $keys = [];
-        foreach ($models as $model) {
+        $partitions = [];
+        foreach ($models as $position => $model) {
             $matched = $model->getRelation($method);
             if ($matched instanceof EloquentCollection) {
-                \array_push($keys, ...\array_values($matched->all()));
+                $keys = \array_values($matched->all());
+                $this->keysCounts[$model] = \count($keys);
+                $partitions[$position] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
             }
         }
-        $loaded = $this->loadByKey($keys);
 
-        foreach ($models as $model) {
-            $matched = $model->getRelation($method);
-            if ($matched instanceof EloquentCollection) {
-                $model->setRelation($method, $related->newCollection($this->inOrder(\array_values($matched->all()), $loaded)));
-            }
+        foreach ($this->loadPartitions($partitions) as $position => $rows) {
+            $models[$position]->setRelation($method, $related->newCollection($rows));
         }
 
         return $models;
+    }
+
+    /**
+     * How many keys rows {@see match()} read for `$parent`, a row gone by the time they loaded
+     * included.
+     */
+    public function keysCount(Model $parent): int
+    {
+        return $this->keysCounts[$parent] ?? 0;
     }
 
     /**
@@ -259,8 +354,14 @@ final class KeysFirst
             ...$kept,
         ];
 
+        // A key-only select may read an index other than the one the whole rows would, so an
+        // unordered read is ordered by key to keep its pages stable.
+        if ($base->groupLimit === null && ($base->orders ?? []) === []) {
+            $query->orderBy($this->model->getQualifiedKeyName());
+        }
+
         if ($base->groupLimit === null && $this->repeatsRows($base)) {
-            $this->selectOrders($base);
+            $this->orderBySelected($base);
             $base->distinct();
         }
 
@@ -309,10 +410,7 @@ final class KeysFirst
 
         $loaded = [];
         foreach (\array_chunk(\array_values($distinct), self::LOAD_CHUNK) as $chunk) {
-            $query = $this->model->newQuery()
-                ->withoutGlobalScopes($this->builder->removedScopes())
-                ->setEagerLoads($this->builder->getEagerLoads())
-                ->whereKey($chunk);
+            $query = $this->loadQuery()->whereKey($chunk);
             foreach ($query->get() as $model) {
                 $comparable = StoredKey::comparable(StoredKey::keyOf($model));
                 if ($comparable !== null) {
@@ -325,9 +423,30 @@ final class KeysFirst
     }
 
     /**
+     * A query of the model under the global scopes the read applies, a relation method's
+     * added and removed ones included, with the read's eager loads.
+     *
+     * @return Builder<Model>
+     */
+    private function loadQuery(): Builder
+    {
+        $query = $this->model->newQueryWithoutScopes()->setEagerLoads($this->builder->getEagerLoads());
+        $scopes = (new \ReflectionProperty(Builder::class, 'scopes'))->getValue($this->builder);
+        foreach (\is_array($scopes) ? $scopes : [] as $identifier => $scope) {
+            if (\is_string($identifier) && ($scope instanceof Scope || $scope instanceof \Closure)) {
+                $query->withGlobalScope($identifier, $scope);
+            }
+        }
+
+        return $query;
+    }
+
+    /**
      * The loaded row of each keys row in `$keys`, in order, carrying the relations the keys row
      * holds (its join row) and the values it selected for a cursor. A row already placed, under
-     * another parent or with another join row, is placed again as a copy.
+     * another parent or with another join row, is placed again as a copy. Outside a pivot
+     * relation a key repeated in `$keys`, which an arm's join used in the order can repeat, is
+     * placed once, where it first appears.
      *
      * @param list<Model>          $keys
      * @param array<string, Model> $loaded
@@ -337,12 +456,14 @@ final class KeysFirst
     private function inOrder(array $keys, array $loaded): array
     {
         $rows = [];
+        $placed = [];
         foreach ($keys as $partial) {
             $comparable = StoredKey::comparable(StoredKey::keyOf($partial));
             $model = $comparable !== null ? $loaded[$comparable] ?? null : null;
-            if ($model === null) {
+            if ($model === null || ($this->pivot === null && isset($placed[$comparable]))) {
                 continue;
             }
+            $placed[$comparable] = true;
             if (isset($this->keysRows[$model])) {
                 $model = clone $model;
             }
@@ -367,37 +488,55 @@ final class KeysFirst
     }
 
     /**
-     * Whether `$query` joins more than the read's relation does, so may repeat a row.
+     * Whether `$query` joins more than the read's relation does through a join no arm declared
+     * {@see JoinsWithoutRepeatingRows}, so may repeat a row.
      */
     private function repeatsRows(QueryBuilder $query): bool
     {
-        return \count($query->joins ?? []) > $this->ownJoins;
+        foreach (\array_slice($query->joins ?? [], $this->ownJoins) as $join) {
+            if (!isset(self::$unrepeatingJoins[$join])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
-     * Selects each of `$query`'s order expressions, which a distinct query must select to
-     * order by them.
+     * Selects each of `$query`'s order expressions under an alias and orders by the aliases,
+     * which a distinct query needs: it may order only by what it selects, and an expression
+     * with bindings repeated in the order would not match its selected copy on PostgreSQL.
      */
-    private function selectOrders(QueryBuilder $query): void
+    private function orderBySelected(QueryBuilder $query): void
     {
         $grammar = $query->getGrammar();
-        $bindings = $query->getRawBindings()['order'];
-        foreach ($query->orders ?? [] as $position => $order) {
-            $sql = match (true) {
+        $terms = [];
+        foreach ($query->orders ?? [] as $order) {
+            if (isset($order['sql']) && \is_string($order['sql'])) {
                 // A raw order carries its direction, which the selected expression leaves off.
-                isset($order['sql']) && \is_string($order['sql']) => \preg_replace('/\s+(asc|desc)\s*$/i', '', $order['sql']) ?? $order['sql'],
-                ($order['column'] ?? null) instanceof Expression => (string) $order['column']->getValue($grammar),
-                \is_string($order['column'] ?? null) => $grammar->wrap($order['column']),
-                default => null,
-            };
-            if ($sql === null) {
-                continue;
+                $direction = \preg_match('/\s+(asc|desc)\s*$/i', $order['sql'], $match) === 1 ? \strtolower($match[1]) : 'asc';
+                $terms[] = [\preg_replace('/\s+(asc|desc)\s*$/i', '', $order['sql']) ?? $order['sql'], $direction];
+            } elseif (($order['column'] ?? null) instanceof Expression) {
+                $terms[] = [(string) $order['column']->getValue($grammar), $order['direction'] ?? 'asc'];
+            } elseif (\is_string($order['column'] ?? null)) {
+                $terms[] = [$grammar->wrap($order['column']), $order['direction'] ?? 'asc'];
+            } else {
+                // An order this can't restate stays as it is, selected or not.
+                return;
             }
-
-            $count = \substr_count($sql, '?');
-            $query->selectSub($sql, 'jsonapi_order_' . $position);
-            $query->addBinding(\array_splice($bindings, 0, $count), 'select');
         }
+
+        $bindings = $query->getRawBindings()['order'];
+        $orders = [];
+        foreach ($terms as $position => [$sql, $direction]) {
+            $alias = 'jsonapi_order_' . $position;
+            $query->selectSub($sql, $alias);
+            $query->addBinding(\array_splice($bindings, 0, \substr_count($sql, '?')), 'select');
+            $orders[] = ['column' => $alias, 'direction' => \strtolower((string) $direction) === 'desc' ? 'desc' : 'asc'];
+        }
+
+        $query->orders = $orders;
+        $query->setBindings([], 'order');
     }
 
     /**
