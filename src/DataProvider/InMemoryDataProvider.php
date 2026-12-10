@@ -216,7 +216,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         // author opt-in, or ?withCount=_self_ under a countable() resource);
         // otherwise the executor fetches count-free via the window+1 probe and
         // reports `hasMore`.
-        return $this->applyAndWindow($this->withSortTiebreak($criteria), $this->store->all(), countable: $criteria->wantsCount);
+        return $this->applyAndWindow($criteria, $this->store->all(), countable: $criteria->wantsCount);
     }
 
     public function fetchRelatedCollection(
@@ -247,7 +247,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             return $this->runCursor($criteria, \array_values(\array_filter($items, \is_object(...))));
         }
 
-        return $this->applyAndWindow($this->withSortTiebreak($criteria), $items, $criteria->wantsCount);
+        return $this->applyAndWindow($criteria, $items, $criteria->wantsCount);
     }
 
     /**
@@ -291,8 +291,9 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             // A WINDOWED to-many include appends a deterministic PK tiebreak to the sort so
             // ties resolve by id (not PHP-usort insertion order) — the SAME tiebreak the
             // Eloquent native ROW_NUMBER batch appends to its ORDER BY, so the two providers
-            // are provably identical on ties. A plain (un-windowed, fast-path) include
-            // carries no tiebreak, so it stays byte-identical to a whole-set read.
+            // are provably identical on ties. A plain (un-windowed, fast-path) include is
+            // tiebroken the same way whenever it is sorted, as every sorted read is
+            // ({@see applyAndWindow()}).
             $batchCriteria = $criteria->window instanceof OffsetWindow
                 ? $this->withPkTiebreak($criteria)
                 : $criteria;
@@ -804,6 +805,9 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
      * and carries the pre-window total. The in-memory `count(items) > offset +
      * count(page)` form is equivalent to the executor's limit+1 probe.
      *
+     * A sorted read orders the rows tied on every sort column by id ({@see withSortTiebreak()}),
+     * as the Eloquent provider's keys query does.
+     *
      * @param list<mixed> $items
      *
      * @return CollectionResult<object>
@@ -812,7 +816,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
     {
         /** @var list<object> $items */
         $items = $this->applier->apply(
-            $criteria,
+            $this->withSortTiebreak($criteria),
             $items,
             $this->filterHandler,
             $this->sortHandler,

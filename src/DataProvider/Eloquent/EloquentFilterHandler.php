@@ -546,9 +546,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      */
     private function applySelf(AppliesToEloquentQueryBuilder $filter, Builder $query, mixed $value): void
     {
-        $joins = KeysFirst::joinsOf($query);
-        $filter->applyToQueryBuilder($query, $value);
-        KeysFirst::joinedBy($query, $joins, $filter);
+        KeysFirst::track($query, $filter, static fn() => $filter->applyToQueryBuilder($query, $value));
     }
 
     /**
@@ -562,9 +560,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
     {
         foreach ($this->arms as $arm) {
             if ($arm->supports($filter)) {
-                $joins = KeysFirst::joinsOf($query);
-                $arm->apply($filter, $query, $value);
-                KeysFirst::joinedBy($query, $joins, $arm);
+                KeysFirst::track($query, $arm, static fn() => $arm->apply($filter, $query, $value));
 
                 return;
             }

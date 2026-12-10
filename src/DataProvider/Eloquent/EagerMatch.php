@@ -23,18 +23,20 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 final class EagerMatch
 {
     /**
-     * Loads `$eager` for `$models` and sets each parent's `$method` relation.
+     * Loads `$eager` for `$models` and sets each parent's `$method` relation, reading the rows
+     * through `$results` in place of the relation's own eager query when given.
      *
-     * @param Relation<Model, Model, *> $eager
-     * @param list<Model>                   $models
+     * @param Relation<Model, Model, *>                          $eager
+     * @param list<Model>                                        $models
+     * @param (\Closure(): EloquentCollection<int, Model>)|null $results
      *
      * @return list<Model>
      */
-    public static function run(Relation $eager, array $models, string $method): array
+    public static function run(Relation $eager, array $models, string $method, ?\Closure $results = null): array
     {
         $eager->addEagerConstraints($models);
         $models = \array_values($eager->initRelation($models, $method));
-        $results = $eager->getEager();
+        $results = $results !== null ? $results() : $eager->getEager();
         self::align($eager, $models, $results);
         $eager->match($models, $results, $method);
 
@@ -50,7 +52,7 @@ final class EagerMatch
      * @param list<Model>                   $models
      * @param EloquentCollection<int, Model> $results
      */
-    public static function align(Relation $eager, array $models, EloquentCollection $results): void
+    private static function align(Relation $eager, array $models, EloquentCollection $results): void
     {
         if ($eager instanceof BelongsToMany) {
             $parentKey = $eager->getParentKeyName();

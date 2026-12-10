@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
-# Lets Composer install the patched laravel/framework releases despite advisories whose
-# Packagist range is malformed. Packagist joins each advisory's 12.x and 13.x bounds with `|`,
-# which Composer reads as "any of", so `<12.76.0|<13.46.0` also covers 12.76.0, the release
-# that fixes it, and every release of both lines is blocked. Each entry below names the range
-# the advisory's GitHub source gives; the patched release lies outside it. The entries stop
-# blocking but still show in `composer audit`. Remove each one once Packagist's range for it
-# is corrected. An advisory whose own range covers a release still blocks it.
+# Adds laravel/framework advisories to Composer's global ignore list, with `on-audit: false`,
+# so they stop blocking installs but still show in `composer audit`.
+#
+# Usage: .github/scripts/ignore-laravel-advisories [--laravel-12]
+#
+# Packagist joins most advisories' 12.x and 13.x bounds with `|`, which Composer reads as
+# "any of", so `<12.76.0|<13.46.0` also covers 12.76.0, the release that fixes it, and every
+# release of both lines is blocked. Each entry below names the range the advisory's GitHub
+# source gives; the patched release lies outside it. Remove each one once Packagist's range for
+# it is corrected. An advisory whose own range covers a release still blocks it.
+#
+# --laravel-12 also ignores PKSA-t3j2-z489-s8s7 (GHSA-4829-mfp9-g3rr), whose range is correct:
+# no 12.x release fixes it. The package never calls the two-argument whereRelation(),
+# wherePivot() or whereNot() it concerns; its only whereNot() takes a closure. The Laravel 13
+# jobs still block it. Remove it once a 12.x release fixes it.
 set -euo pipefail
+
+laravel12=false
+case "${1:-}" in
+  '') ;;
+  --laravel-12) laravel12=true ;;
+  *) echo "Usage: $0 [--laravel-12]" >&2; exit 2 ;;
+esac
 
 config="$(composer config --global home)/config.json"
 [ -f "$config" ] || echo '{}' > "$config"
@@ -45,6 +60,12 @@ ignores='{
   "PKSA-m5cs-t1y6-qpcs": {"on-audit": false, "reason": "GHSA-crmm-hgp2-wgrp affects >=13.0.0,<13.12.0 || <12.61.1; Packagist lists <13.12.0|<12.61.1"},
   "PKSA-8qx3-n5y5-vvnd": {"on-audit": false, "reason": "GHSA-78fx-h6xr-vch4 affects >=12.0.0,<12.1.1 || >=11.0.0,<11.44.1 || <10.48.29; Packagist lists <11.44.1|>=12|<12.1.1"}
 }'
+
+if [ "$laravel12" = true ]; then
+  ignores="$(jq '. + {
+    "PKSA-t3j2-z489-s8s7": {"on-audit": false, "reason": "GHSA-4829-mfp9-g3rr has no 12.x fix; the package makes no two-argument whereRelation(), wherePivot() or whereNot() call"}
+  }' <<< "$ignores")"
+fi
 
 jq --argjson ignores "$ignores" \
   '.config.policy.advisories["ignore-id"] = ((.config.policy.advisories["ignore-id"] // {}) + $ignores)' \

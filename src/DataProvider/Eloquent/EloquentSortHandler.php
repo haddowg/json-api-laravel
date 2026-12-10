@@ -154,9 +154,7 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
     {
         foreach ($this->arms as $arm) {
             if ($arm->supports($sort)) {
-                $joins = KeysFirst::joinsOf($query);
-                $arm->apply($sort, $query, $descending);
-                KeysFirst::joinedBy($query, $joins, $arm);
+                KeysFirst::track($query, $arm, static fn() => $arm->apply($sort, $query, $descending));
 
                 return;
             }
@@ -211,11 +209,7 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
                     break;
                 }
 
-                $joins = KeysFirst::joinsOf($query);
-                $expression = $arm->keysetExpression($sort, $query);
-                KeysFirst::joinedBy($query, $joins, $arm);
-
-                return $expression;
+                return KeysFirst::track($query, $arm, static fn(): EloquentKeysetExpression => $arm->keysetExpression($sort, $query));
             }
         }
 
