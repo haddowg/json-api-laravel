@@ -68,9 +68,11 @@ final class EloquentKeysFirstTest extends EloquentTestCase
     ];
 
     /**
-     * The widget the next keys query over the widgets deletes once it has run.
+     * The widgets the next keys query over the widgets deletes once it has run.
+     *
+     * @var int|list<int>|null
      */
-    private ?int $deleteAfterKeys = null;
+    private int|array|null $deleteAfterKeys = null;
 
     protected function setUp(): void
     {
@@ -83,7 +85,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
             $id = $this->deleteAfterKeys;
             if ($id !== null && \str_contains($query->sql, 'select "cursor_widgets"."id"')) {
                 $this->deleteAfterKeys = null;
-                DB::table('cursor_widgets')->where('id', $id)->delete();
+                DB::table('cursor_widgets')->whereIn('id', (array) $id)->delete();
             }
         });
     }
@@ -160,6 +162,34 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         [$result, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('countedGroups', $this->firstTwo(['fewestWidgets'], [new KeysFirstFewestWidgetsSort()])));
         self::assertStringContainsString('as "widgets_count"', $statements[0]);
         self::assertSame(['2', '1'], $this->ids($result));
+    }
+
+    #[Test]
+    public function aPageWhoseRowsAreAllGoneBeforeTheirLoadStillMintsItsNextCursor(): void
+    {
+        $provider = $this->provider();
+
+        // By negated priority the first page is 1, 4 and 5, then 8, 2 and 7; the custom level's
+        // cursor value comes from the keys query, so the page mints with no row to read it off.
+        $this->deleteAfterKeys = [1, 4, 5];
+        $first = $provider->fetchCollection('cursorWidgets', $this->sortedBy(new KeysFirstNegatedPrioritySort(), new CursorWindow(3)));
+        self::assertNull($this->deleteAfterKeys);
+        self::assertSame([], $this->ids($first));
+        self::assertInstanceOf(CursorCollectionResult::class, $first);
+        self::assertTrue($first->hasMore);
+
+        $next = $provider->fetchCollection('cursorWidgets', $this->sortedBy(new KeysFirstNegatedPrioritySort(), new CursorWindow(3, after: $this->boundary($first, after: true))));
+        self::assertSame(['8', '2', '7'], $this->ids($next));
+    }
+
+    #[Test]
+    public function aCustomCursorLevelMintsTheValueItsExpressionSelects(): void
+    {
+        // The sort's keysetValue() disagrees with its expression; the cursor carries the SQL value.
+        $first = $this->provider()->fetchCollection('cursorWidgets', $this->sortedBy(new KeysFirstDisagreeingSort(), new CursorWindow(2)));
+
+        self::assertSame(['1', '4'], $this->ids($first));
+        self::assertSame(['negatedPriority' => -30, 'id' => 4], $this->boundary($first, after: true)->values);
     }
 
     #[Test]
@@ -339,7 +369,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
     }
 
     #[Test]
-    public function aCursorOverAComputedSortMintsFromTheKeysRowAndTheLoadedRow(): void
+    public function aCursorOverAComputedSortMintsFromTheKeysRow(): void
     {
         $provider = $this->provider();
 
@@ -347,7 +377,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         $pages = $this->walk($provider, new KeysFirstGroupNameSort());
         self::assertSame([['1', '2', '3'], ['4', '5', '7'], ['6', '8']], $pages);
 
-        // By negated priority, read off the loaded row: 30s, 20s, 10s, then the nulls.
+        // By negated priority, read from the keys query: 30s, 20s, 10s, then the nulls.
         $pages = $this->walk($provider, new KeysFirstNegatedPrioritySort());
         self::assertSame([['1', '4', '5'], ['8', '2', '7'], ['3', '6']], $pages);
     }
@@ -597,7 +627,7 @@ final class KeysFirstComputedSortArm implements EloquentKeysetSortArmInterface
 {
     public function supports(SortInterface $sort): bool
     {
-        return $sort instanceof KeysFirstGroupNameSort || $sort instanceof KeysFirstNegatedPrioritySort;
+        return $sort instanceof KeysFirstGroupNameSort || $sort instanceof KeysFirstNegatedPrioritySort || $sort instanceof KeysFirstDisagreeingSort;
     }
 
     public function apply(SortInterface $sort, Builder $query, bool $descending): void
@@ -742,5 +772,24 @@ final class KeysFirstFewestWidgetsArm implements EloquentSortArmInterface
     public function apply(SortInterface $sort, Builder $query, bool $descending): void
     {
         $query->orderBy('widgets_count', $descending ? 'desc' : 'asc');
+    }
+}
+
+/**
+ * Orders widgets by their negated priority, as {@see KeysFirstNegatedPrioritySort} does, but
+ * reads a different value in PHP.
+ *
+ * @internal
+ */
+final readonly class KeysFirstDisagreeingSort implements KeysetSortInterface
+{
+    public function key(): string
+    {
+        return 'negatedPriority';
+    }
+
+    public function keysetValue(mixed $row): mixed
+    {
+        return 'not the SQL value';
     }
 }

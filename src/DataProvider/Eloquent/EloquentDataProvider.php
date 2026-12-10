@@ -876,7 +876,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         [$filterHandler, $sortHandler] = $this->handlersFor($eager, $models[0], $relation);
         $pivot = $eager instanceof EloquentBelongsToMany && $this->pivotRelation($models[0], $relation) !== null ? $eager : null;
         $this->applier->apply($this->filtersOnly($criteria), $eager->getQuery(), $filterHandler, $sortHandler);
-        $keyset = new EloquentKeyset($related, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable());
+        $keyset = new EloquentKeyset($related, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true);
         $keyset->orderBy($eager->getQuery(), $columns);
 
         // A cursor page is count-free by definition (a CursorPaginator never counts), so the
@@ -894,7 +894,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
         // The SAME row → keyset-value reader the per-parent path (runCursor) mints with, so
         // the single-window tokens are byte-identical to the per-parent tokens.
-        $readValue = static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($keys?->keysRow($row) ?? $row, $column, $pivot));
+        $readValue = static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $column, $pivot));
 
         $encoder = $this->encoderFor($parentType);
 
@@ -906,14 +906,15 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             // The (limit + 1)-th row past the window proves a further page — drop it and
             // report hasMore, exactly as runCursor's over-fetch does before minting.
             $hasSurplus = ($keys !== null ? $keys->keysCount($model) : \count($items)) > $limit;
-            $page = \array_slice($items, 0, $limit);
 
+            // Read keys first, the cursors mint from the page's keys rows.
             $results[$this->wireId($model, $encoder)] = $this->mintSelected(
                 $keyset,
                 $columns,
-                \array_values($page),
+                $keys !== null ? $keys->keysOf($model) : \array_slice($items, 0, $limit),
                 fn(array $columns, array $page, callable $readValue): CursorCollectionResult => $this->minter->mint($window, $columns, $page, $hasSurplus, $readValue),
                 $readValue,
+                $keys !== null ? $items : null,
             );
         }
 
@@ -1306,11 +1307,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         ));
 
         $this->applier->apply($this->filtersOnly($criteria), $builder, $this->filterHandler, $this->sortHandler);
-        $keyset = new EloquentKeyset($related, $paths !== null ? $this->sortHandler->forPaths($paths) : $this->sortHandler);
+        $keyset = new EloquentKeyset($related, $paths !== null ? $this->sortHandler->forPaths($paths) : $this->sortHandler, selectsExpressions: true);
         $keyset->orderBy($builder, $columns);
         $keys = KeysFirst::of($builder)->selecting([...self::keysetValues($columns), $scope->attribute]);
 
-        $readValue = static fn(object $row, string $keysetColumn): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($keys->keysRow($row), $keysetColumn, null));
+        $readValue = static fn(object $row, string $keysetColumn): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $keysetColumn, null));
 
         $pages = $this->partitionByForeignKey($keys->windowRows($scope->partition($builder->getQuery()->getGrammar()), 0, $window->limit + 1, false), $scope);
         $loaded = $keys->loadPartitions(\array_map(static fn(array $page): array => \array_slice($page, 0, $window->limit), $pages));
@@ -1321,9 +1322,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $results[$wireId] = $this->mintSelected(
                 $keyset,
                 $columns,
-                $loaded[$wireId] ?? [],
+                \array_slice($page, 0, $window->limit),
                 fn(array $columns, array $page, callable $readValue): CursorCollectionResult => $this->minter->mint($window, $columns, $page, $hasSurplus, $readValue),
                 $readValue,
+                $loaded[$wireId] ?? [],
             );
         }
 
@@ -2118,7 +2120,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $counter = $criteria->wantsCount ? clone $builder : null;
 
         $sortHandler ??= $this->sortHandler;
-        $keyset = new EloquentKeyset($model, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable());
+        $keyset = new EloquentKeyset($model, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true);
         if ($boundary !== null) {
             $keyset->applyAfter($builder, $boundary, $orderColumns);
         }
@@ -2129,18 +2131,20 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $window,
             // Over-fetch limit+1 keys in the (possibly flipped) order; the surplus key proves a
             // further page and only the page's rows load, so the executor sees no surplus row.
-            probe: static fn(CursorWindow $w): array => $keys->probe(null, $w->limit)[0],
+            probe: static fn(CursorWindow $w): array => $keys->probeKeys(null, $w->limit)[0],
             cursors: function (array $rows, bool $surplus, ?int $total) use ($window, $columns, $backward, $pivot, $keyset, $keys): CursorCollectionResult {
                 $hasMore = $keys->probedMore() || $surplus;
-                // Re-orient a backward page to natural forward order for rendering.
-                $page = $backward ? \array_reverse($rows) : $rows;
+                // Re-orient a backward page to natural forward order for rendering. The cursors
+                // mint from the page's keys rows, then the rows load by key.
+                $page = \array_values($backward ? \array_reverse($rows) : $rows);
 
                 return $this->mintSelected(
                     $keyset,
                     $columns,
-                    \array_values($page),
+                    $page,
                     fn(array $columns, array $page, callable $readValue): CursorCollectionResult => $this->minter->mint($window, $columns, $page, $hasMore, $readValue, $total),
-                    static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($keys->keysRow($row), $column, $pivot)),
+                    static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $column, $pivot)),
+                    $keys->load(\array_values(\array_filter($page, static fn(object $row): bool => $row instanceof Model))),
                 );
             },
             count: $counter === null ? null : static fn(): int => KeysFirst::of($counter, $pivot, $ownJoins)->count(),
@@ -2181,25 +2185,24 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     }
 
     /**
-     * Mints a cursor page through `$mint`, reading each custom level whose value
-     * `$keyset` selected off the row rather than through the sort's `keysetValue()`, then
-     * drops the selected values from the models.
+     * Mints a cursor page through `$mint` from `$page`, reading each custom level off the
+     * value `$keyset` selected for it rather than through the sort's `keysetValue()`, then
+     * drops the selected values from the rows. Given `$items`, the page's loaded rows, the
+     * result holds them in place of `$page`, so a page minted from its keys rows renders whole
+     * rows.
      *
      * @param list<KeysetColumn>                                                                                  $columns
      * @param list<object>                                                                                        $page
      * @param callable(list<KeysetColumn>, list<object>, callable(object, string): (scalar|null)): CursorCollectionResult<object> $mint
      * @param callable(object, string): (scalar|null)                                                             $readValue
+     * @param list<object>|null                                                                                   $items     the page's loaded rows, which the result holds in place of `$page`
      *
      * @return CursorCollectionResult<object>
      */
-    private function mintSelected(EloquentKeyset $keyset, array $columns, array $page, callable $mint, callable $readValue): CursorCollectionResult
+    private function mintSelected(EloquentKeyset $keyset, array $columns, array $page, callable $mint, callable $readValue, ?array $items = null): CursorCollectionResult
     {
         $selected = $keyset->selectedValues();
-        if ($selected === []) {
-            return $mint($columns, $page, $readValue);
-        }
-
-        $result = $mint(
+        $result = $selected === [] ? $mint($columns, $page, $readValue) : $mint(
             \array_map(static fn(KeysetColumn $c): KeysetColumn => isset($selected[$c->column]) ? new KeysetColumn($c->column, $c->descending) : $c, $columns),
             $page,
             static fn(object $row, string $column): string|int|float|bool|null => isset($selected[$column]) && $row instanceof Model
@@ -2215,7 +2218,14 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             }
         }
 
-        return $result;
+        return $items === null ? $result : new CursorCollectionResult(
+            $items,
+            cursorBefore: $result->cursorBefore,
+            cursorAfter: $result->cursorAfter,
+            hasPrevious: $result->hasPrevious,
+            hasMore: $result->hasMore,
+            total: $result->total,
+        );
     }
 
     /**

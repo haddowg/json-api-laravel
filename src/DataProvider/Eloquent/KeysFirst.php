@@ -38,15 +38,10 @@ final class KeysFirst
      */
     public const int LOAD_CHUNK = 1000;
 
-    /**
-     * The prefix of the aliases a cursor level reading its value from the query selects under.
-     */
-    private const string SELECTED_PREFIX = 'jsonapi_keyset_';
-
     private readonly Model $model;
 
     /**
-     * The keys row each loaded model was read for.
+     * The keys row each loaded model was placed for, so a row placed again is a copy.
      *
      * @var \WeakMap<Model, Model>
      */
@@ -65,6 +60,13 @@ final class KeysFirst
      * @var \WeakMap<Model, int>
      */
     private \WeakMap $keysTotals;
+
+    /**
+     * The keys rows {@see match()} kept for each parent.
+     *
+     * @var \WeakMap<Model, list<Model>>
+     */
+    private \WeakMap $keysOf;
 
     private bool $probedMore = false;
 
@@ -91,6 +93,7 @@ final class KeysFirst
         $this->keysRows = new \WeakMap();
         $this->keysCounts = new \WeakMap();
         $this->keysTotals = new \WeakMap();
+        $this->keysOf = new \WeakMap();
     }
 
     /**
@@ -177,14 +180,27 @@ final class KeysFirst
      */
     public function probe(?int $offset, int $limit): array
     {
-        $keys = $this->keyRows($offset, $limit + 1);
-        $hasMore = $this->probedMore = \count($keys) > $limit;
+        [$keys, $hasMore] = $this->probeKeys($offset, $limit);
 
-        return [$this->load($hasMore ? \array_slice($keys, 0, $limit) : $keys), $hasMore];
+        return [$this->load($keys), $hasMore];
     }
 
     /**
-     * Whether the last {@see probe()} read a key past its page.
+     * The keys rows of a count-free page, `$offset` rows in and at most `$limit` of them, and
+     * whether a further page follows, read one key past the page.
+     *
+     * @return array{list<Model>, bool}
+     */
+    public function probeKeys(?int $offset, int $limit): array
+    {
+        $keys = $this->keyRows($offset, $limit + 1);
+        $hasMore = $this->probedMore = \count($keys) > $limit;
+
+        return [$hasMore ? \array_slice($keys, 0, $limit) : $keys, $hasMore];
+    }
+
+    /**
+     * Whether the last {@see probe()} or {@see probeKeys()} read a key past its page.
      */
     public function probedMore(): bool
     {
@@ -326,7 +342,7 @@ final class KeysFirst
                 $keys = \array_values($matched->all());
                 $this->keysCounts[$model] = \count($keys);
                 $this->keysTotals[$model] = $keys !== [] ? self::total($keys[0]) : 0;
-                $partitions[$position] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
+                $partitions[$position] = $this->keysOf[$model] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
             }
         }
 
@@ -335,6 +351,17 @@ final class KeysFirst
         }
 
         return $models;
+    }
+
+    /**
+     * The keys rows {@see match()} kept for `$parent`, in order, a row gone by the time they
+     * loaded included.
+     *
+     * @return list<Model>
+     */
+    public function keysOf(Model $parent): array
+    {
+        return $this->keysOf[$parent] ?? [];
     }
 
     /**
@@ -376,15 +403,6 @@ final class KeysFirst
     public function keysCount(Model $parent): int
     {
         return $this->keysCounts[$parent] ?? 0;
-    }
-
-    /**
-     * The keys row `$row` was loaded for, which holds the values the keys query selected, or
-     * `$row` itself when it wasn't loaded keys first.
-     */
-    public function keysRow(object $row): object
-    {
-        return $row instanceof Model ? $this->keysRows[$row] ?? $row : $row;
     }
 
     /**
@@ -528,7 +546,7 @@ final class KeysFirst
      *
      * @return list<Model>
      */
-    private function load(array $keys): array
+    public function load(array $keys): array
     {
         return $this->inOrder($keys, $this->loadByKey($keys));
     }
@@ -586,7 +604,7 @@ final class KeysFirst
 
     /**
      * The loaded row of each keys row in `$keys`, in order, carrying the relations the keys row
-     * holds (its join row) and the values it selected for a cursor. A row already placed, under
+     * holds (its join row). A row already placed, under
      * another parent or with another join row, is placed again as a copy. Outside a pivot
      * relation a key repeated in `$keys`, which an arm's join used in the order can repeat, is
      * placed once, where it first appears.
@@ -613,14 +631,6 @@ final class KeysFirst
 
             foreach ($partial->getRelations() as $name => $relation) {
                 $model->setRelation($name, $relation);
-            }
-            $selected = \array_filter(
-                $partial->getAttributes(),
-                static fn(string $name): bool => \str_starts_with($name, self::SELECTED_PREFIX),
-                \ARRAY_FILTER_USE_KEY,
-            );
-            if ($selected !== []) {
-                $model->setRawAttributes($selected + $model->getAttributes(), true);
             }
 
             $this->keysRows[$model] = $partial;

@@ -584,7 +584,8 @@ needs its own filter/sort translation is covered in
 A cursor page builds its own `ORDER BY` and keyset `WHERE`, so it never calls a sort arm's
 `apply()`. A custom sort only orders cursor pages when both halves opt in. The sort implements
 core's [`KeysetSortInterface`](https://github.com/haddowg/json-api/blob/main/src/Resource/Sort/KeysetSortInterface.php),
-whose `keysetValue($row)` gives the value the cursor token stores for a boundary row. Its arm
+whose `keysetValue($row)` gives the value the in-memory provider orders by and stores in a
+cursor token. On Eloquent the token stores the value the arm's expression selects. Its arm
 implements [`EloquentKeysetSortArmInterface`](https://github.com/haddowg/json-api-laravel/blob/main/src/DataProvider/Eloquent/EloquentKeysetSortArmInterface.php),
 which adds one method to `EloquentSortArmInterface`:
 
@@ -628,16 +629,20 @@ bound depends on the expression:
 | `castUsing(fn)` | whatever the callable returns for the token value |
 
 A string that doesn't parse as a date binds verbatim. Nothing converts a custom expression's
-date-time to another timezone unless the arm asks for `asNaiveDateTime()`. The expression and
-`keysetValue()` must agree on every row, nulls included, or pages skip or repeat rows.
+date-time to another timezone unless the arm asks for `asNaiveDateTime()`.
 
-`valueFromQuery()` takes `keysetValue()` out of that agreement on Eloquent. The provider
-selects the expression beside the model's key in the keys query, writes the boundary row's selected value
-into the token, and drops the selected value from the models before they render. Use it for a
-value PHP can't compute from the model without loading more, such as a count from a subquery.
-With `asDateTime()` or `asNaiveDateTime()` a selected string is read in PHP's default timezone,
-the zone the connection wrote it in. `keysetValue()` still orders the sort on the in-memory
-provider.
+The keys query selects every custom level's expression beside the model's key, and the cursor
+token carries the boundary row's selected value, so a page mints its cursors from the keys
+query even when its rows are gone before they load. The selected value never reaches the
+rendered rows. With `asDateTime()` or `asNaiveDateTime()` a selected string is read as a date-time
+in PHP's default timezone, the zone the connection wrote it in. An arm whose `keysetValue()`
+disagrees with its expression gets its Eloquent cursors from the SQL; keep the two in step on
+every row, nulls included, so the in-memory provider pages the same rows.
+
+`valueFromQuery()` marks an expression whose value PHP can't compute from the model without
+loading more, such as a count from a subquery. Eloquent reads every custom level from the query
+already, so on Eloquent it changes nothing; `keysetValue()` still orders the sort on the
+in-memory provider.
 
 ```php
 public function keysetExpression(KeysetSortInterface $sort, Builder $query): EloquentKeysetExpression
@@ -1024,8 +1029,9 @@ another order.
 - The load query applies the same global scopes the read did: a relation method's
   `withGlobalScope()`, `withTrashed()` and `withoutGlobalScope()` carry over, and so do its
   eager loads.
-- A cursor reads a plain column, a `pivot.` column and a `valueFromQuery()` level off the keys
-  row, and a custom sort's `keysetValue()` off the loaded row.
+- A cursor reads every value off the keys rows: a plain column, a `pivot.` column, and the
+  expression each custom level selects. A page whose rows are all gone before they load still
+  mints its cursors.
 
 ## Windowed relationship queries — SQL push-down only
 
