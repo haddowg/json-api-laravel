@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.29.0](https://github.com/haddowg/json-api-laravel/compare/v2.28.0...v2.29.0) (2026-12-10)
+
+
+### Features
+
+* let a filter or sort arm implement JoinsWithoutRepeatingRows so the keys query skips DISTINCT for its joins ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+* read Eloquent list pages by key, then load the rows by key, so a sort never carries whole rows past MySQL's sort buffer; each list page runs one more query ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+
+
+### Bug Fixes
+
+* keep a model's default withCount subselects off the keys query unless the read sorts by them ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+* keep a sort refusal on in-memory reads under a default sort ([#370](https://github.com/haddowg/json-api-laravel/issues/370)) ([91288df](https://github.com/haddowg/json-api-laravel/commit/91288dfe15815206f55113ecdb57e45f32de99ee))
+* mint a custom keyset sort's cursor from its SQL expression's value rather than keysetValue() ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+* number distinct keys per parent in windowed includes, so a join that repeats rows can't repeat a resource on an included page; a counted include takes its total from the window ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+* order tied rows by key on the in-memory provider's sorted foreign-key reads, as the Eloquent provider does ([733c649](https://github.com/haddowg/json-api-laravel/commit/733c649a57757a6211164673bf86ce1542ba9e97))
+* return a list with no sort in key order, and order rows with equal sort values by key on offset pages ([379a11b](https://github.com/haddowg/json-api-laravel/commit/379a11b5d98af717567e9a916b3e6ee7c211130f))
+
 ## [2.28.0](https://github.com/haddowg/json-api-laravel/compare/v2.27.0...v2.28.0) (2026-12-08)
 
 
