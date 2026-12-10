@@ -572,13 +572,17 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
     }
 
     /**
-     * `$criteria` with the PK tiebreak appended when it sorts, by a requested or a default
-     * order, so rows tied on the sort order by id as the Eloquent provider's offset pages do. A
-     * sort requested of a type that declares none is left to fail as unsupported.
+     * `$criteria` with the PK tiebreak appended when a sort is in force, so rows tied on the sort
+     * order by id as the Eloquent provider's offset pages do: a requested sort on a type that
+     * declares sorts, or the default sort when none is requested. A sort requested of a type that
+     * declares none is left to fail as unsupported, even under a default sort, since the
+     * tiebreak would give it a vocabulary to fail against instead.
      */
     private function withSortTiebreak(CollectionCriteria $criteria): CollectionCriteria
     {
-        return ($criteria->queryParameters->sort !== [] && $criteria->sorts !== []) || $criteria->defaultSort !== []
+        $requested = $criteria->queryParameters->sort !== [];
+
+        return ($requested && $criteria->sorts !== []) || (!$requested && $criteria->defaultSort !== [])
             ? $this->withPkTiebreak($criteria)
             : $criteria;
     }

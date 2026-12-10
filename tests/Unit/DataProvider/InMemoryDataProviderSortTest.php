@@ -98,6 +98,18 @@ final class InMemoryDataProviderSortTest extends TestCase
     }
 
     #[Test]
+    public function itRejectsSortingWhenNoSortsAreDeclaredUnderADefaultSort(): void
+    {
+        // The Eloquent provider refuses the same request with the same exception.
+        $this->expectException(SortingUnsupported::class);
+
+        $this->songs()->fetchCollection('songs', new CollectionCriteria(
+            $this->query(sort: ['title']),
+            defaultSort: [new SortDirective(SortByField::make('title'), descending: false)],
+        ));
+    }
+
+    #[Test]
     public function itRejectsADefaultSortNamingAnUndeclaredField(): void
     {
         // A default sort is validated against the declared vocabulary exactly as a
