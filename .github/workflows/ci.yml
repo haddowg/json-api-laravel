@@ -68,6 +68,12 @@ jobs:
         if: matrix.dependencies == 'highest'
         run: .github/scripts/ignore-malformed-laravel-advisories
 
+      # GHSA-4829-mfp9-g3rr has no 12.x fix and concerns calls the package never makes, so only
+      # the Laravel 12 jobs ignore it. Remove once a 12.x release fixes it.
+      - name: Ignore the advisory no Laravel 12 release fixes
+        if: matrix.dependencies == 'highest' && matrix.laravel == '12'
+        run: .github/scripts/ignore-laravel-12-unfixed-advisory
+
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
         with:
