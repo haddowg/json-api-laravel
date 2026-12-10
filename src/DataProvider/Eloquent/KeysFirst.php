@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 
+use haddowg\JsonApi\Collection\CollectionResult;
+use haddowg\JsonApi\Pagination\OffsetWindow;
+use haddowg\JsonApi\Pagination\WindowInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
@@ -31,7 +34,7 @@ use Illuminate\Database\Query\JoinClause;
  *
  * @internal
  */
-final class KeysFirst
+final class KeysFirst extends RelationWindow
 {
     /**
      * The most keys one load query names.
@@ -48,64 +51,76 @@ final class KeysFirst
     private \WeakMap $keysRows;
 
     /**
-     * How many keys rows {@see match()} read for each parent, before any limit cut them.
+     * The pivot relation's join table columns and its pivot accessor, once a keys row needs them.
      *
-     * @var \WeakMap<Model, int>
+     * @var array{list<string>, string}|null
      */
-    private \WeakMap $keysCounts;
+    private ?array $pivotShape = null;
 
     /**
-     * Each parent's row count, as a counted window of {@see match()} read it.
-     *
-     * @var \WeakMap<Model, int>
-     */
-    private \WeakMap $keysTotals;
-
-    /**
-     * The keys rows {@see match()} kept for each parent.
-     *
-     * @var \WeakMap<Model, list<Model>>
-     */
-    private \WeakMap $keysOf;
-
-    private bool $probedMore = false;
-
-    /**
-     * The joins an arm declared never repeat a row.
+     * The joins that never repeat a row: a relation's own, and those of an arm that declared so.
      *
      * @var \WeakMap<JoinClause, true>|null
      */
     private static ?\WeakMap $unrepeatingJoins = null;
 
+    private static ?\ReflectionProperty $scopes = null;
+
     /**
-     * @param Builder<Model>                                 $builder the read's query, filtered and ordered
-     * @param int                                            $ownJoins the joins the read's relation makes, which never repeat a row
-     * @param BelongsToMany<Model, Model, *, *>|null         $pivot   the relation whose join row each row carries
-     * @param list<string>                                   $values  the model's columns the caller reads off a keys row
+     * @param Builder<Model>                         $builder the read's query, filtered and ordered
+     * @param BelongsToMany<Model, Model, *, *>|null $pivot   the relation whose join row each row carries
+     * @param list<string>                           $values  the model's columns the caller reads off a keys row
      */
     private function __construct(
         private readonly Builder $builder,
-        private readonly int $ownJoins,
         private readonly ?BelongsToMany $pivot,
         private readonly array $values,
     ) {
         $this->model = $builder->getModel();
         $this->keysRows = new \WeakMap();
-        $this->keysCounts = new \WeakMap();
-        $this->keysTotals = new \WeakMap();
-        $this->keysOf = new \WeakMap();
     }
 
     /**
-     * Reads `$builder`'s rows keys first, where `$ownJoins` of its joins are the relation's own,
-     * which never repeat a row ({@see joinsOf()} before the read adds its own).
+     * Reads `$builder`'s rows keys first.
      *
      * @param Builder<Model>                         $builder
      * @param BelongsToMany<Model, Model, *, *>|null $pivot
      */
-    public static function of(Builder $builder, ?BelongsToMany $pivot = null, int $ownJoins = 0): self
+    public static function of(Builder $builder, ?BelongsToMany $pivot = null): self
     {
-        return new self($builder, $ownJoins, $pivot, []);
+        return new self($builder, $pivot, []);
+    }
+
+    /**
+     * Notes the joins `$builder` makes so far, its relation's own, as never repeating a row.
+     *
+     * @param Builder<Model> $builder
+     */
+    public static function ownJoins(Builder $builder): void
+    {
+        self::unrepeating($builder, 0);
+    }
+
+    /**
+     * Runs `$apply`, which applies `$arm` to `$query`, noting the joins it adds as never
+     * repeating a row when `$arm` implements {@see JoinsWithoutRepeatingRows}.
+     *
+     * @template T
+     *
+     * @param Builder<Model> $query
+     * @param \Closure(): T  $apply
+     *
+     * @return T
+     */
+    public static function track(Builder $query, object $arm, \Closure $apply): mixed
+    {
+        $before = self::joinsOf($query);
+        $result = $apply();
+        if ($arm instanceof JoinsWithoutRepeatingRows) {
+            self::unrepeating($query, $before);
+        }
+
+        return $result;
     }
 
     /**
@@ -113,25 +128,20 @@ final class KeysFirst
      *
      * @param Builder<Model> $builder
      */
-    public static function joinsOf(Builder $builder): int
+    private static function joinsOf(Builder $builder): int
     {
         return \count($builder->getQuery()->joins ?? []);
     }
 
     /**
-     * Notes the joins `$arm` added to `$query` past its first `$before`, which never repeat a
-     * row when it implements {@see JoinsWithoutRepeatingRows}.
+     * Notes `$query`'s joins past its first `$from` as never repeating a row.
      *
      * @param Builder<Model> $query
      */
-    public static function joinedBy(Builder $query, int $before, object $arm): void
+    private static function unrepeating(Builder $query, int $from): void
     {
-        if (!$arm instanceof JoinsWithoutRepeatingRows) {
-            return;
-        }
-
         self::$unrepeatingJoins ??= new \WeakMap();
-        foreach (\array_slice($query->getQuery()->joins ?? [], $before) as $join) {
+        foreach (\array_slice($query->getQuery()->joins ?? [], $from) as $join) {
             self::$unrepeatingJoins[$join] = true;
         }
     }
@@ -144,7 +154,7 @@ final class KeysFirst
      */
     public function selecting(array $columns): self
     {
-        return new self($this->builder, $this->ownJoins, $this->pivot, \array_values(\array_unique([...$this->values, ...$columns])));
+        return new self($this->builder, $this->pivot, \array_values(\array_unique([...$this->values, ...$columns])));
     }
 
     /**
@@ -194,17 +204,53 @@ final class KeysFirst
     public function probeKeys(?int $offset, int $limit): array
     {
         $keys = $this->keyRows($offset, $limit + 1);
-        $hasMore = $this->probedMore = \count($keys) > $limit;
+        $hasMore = \count($keys) > $limit;
 
         return [$hasMore ? \array_slice($keys, 0, $limit) : $keys, $hasMore];
     }
 
     /**
-     * Whether the last {@see probe()} or {@see probeKeys()} read a key past its page.
+     * The read's rows for `$window`, mapped through `$map`: every row with no window, an
+     * offset page counted by {@see count()}, or a count-free page whose further page the keys
+     * query proves before only the page's rows load.
+     *
+     * @template T of object
+     *
+     * @param (\Closure(list<Model>): list<T>)|null $map the items the loaded rows render as, the rows themselves by default
+     *
+     * @return ($map is null ? CollectionResult<Model> : CollectionResult<T>)
      */
-    public function probedMore(): bool
+    public function collection(?WindowInterface $window, bool $countable, ?\Closure $map = null): CollectionResult
     {
-        return $this->probedMore;
+        return $map === null
+            ? $this->mapped($window, $countable, static fn(array $rows): array => $rows)
+            : $this->mapped($window, $countable, $map);
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param \Closure(list<Model>): list<T> $map
+     *
+     * @return CollectionResult<T>
+     */
+    private function mapped(?WindowInterface $window, bool $countable, \Closure $map): CollectionResult
+    {
+        if ($window === null) {
+            return new CollectionResult($map($this->page()));
+        }
+        if (!$window instanceof OffsetWindow) {
+            throw new \LogicException(\sprintf('A keys-first read can only execute a %s pagination window; got %s.', OffsetWindow::class, \get_debug_type($window)));
+        }
+        if (!$countable) {
+            [$rows, $hasMore] = $this->probe($window->offset, $window->limit);
+
+            return new CollectionResult($map($rows), total: null, windowed: true, hasMore: $hasMore);
+        }
+
+        $total = $this->count();
+
+        return new CollectionResult($map($this->page($window->offset, $window->limit)), $total, windowed: true);
     }
 
     /**
@@ -237,9 +283,27 @@ final class KeysFirst
      */
     public function loadPartitions(array $partitions): array
     {
-        $loaded = $this->loadByKey($partitions === [] ? [] : \array_merge(...\array_values($partitions)));
+        $comparables = [];
+        $distinct = [];
+        foreach ($partitions as $position => $keys) {
+            $comparables[$position] = [];
+            foreach ($keys as $row) {
+                $key = StoredKey::keyOf($row);
+                $comparable = $comparables[$position][] = StoredKey::comparable($key);
+                if ($comparable !== null) {
+                    $distinct[$comparable] = $key;
+                }
+            }
+        }
 
-        return \array_map(fn(array $keys): array => $this->inOrder($keys, $loaded), $partitions);
+        $loaded = $this->loadByKey(\array_values($distinct));
+
+        $rows = [];
+        foreach ($partitions as $position => $keys) {
+            $rows[$position] = $this->inOrder($keys, $comparables[$position], $loaded);
+        }
+
+        return $rows;
     }
 
     /**
@@ -288,7 +352,9 @@ final class KeysFirst
             return null;
         }
 
-        return new self($eager->getQuery(), \count($eager->getQuery()->getQuery()->joins ?? []), $eager instanceof BelongsToMany ? $eager : null, []);
+        self::ownJoins($eager->getQuery());
+
+        return new self($eager->getQuery(), $eager instanceof BelongsToMany ? $eager : null, []);
     }
 
     /**
@@ -307,42 +373,38 @@ final class KeysFirst
      */
     public function match(Relation $eager, array $models, string $method, ?int $limit = null, ?int $rows = null, int $offset = 0, bool $counted = false): array
     {
-        $eager->addEagerConstraints($models);
-        $models = \array_values($eager->initRelation($models, $method));
-
-        $query = $eager->getQuery();
-        if ($eager instanceof HasOneOrMany) {
-            $query->addSelect($eager->getQualifiedForeignKeyName());
-        } elseif ($eager instanceof HasOneOrManyThrough) {
-            $query->addSelect($eager->getQualifiedFirstKeyName() . ' as laravel_through_key');
-        } elseif ($eager instanceof BelongsToMany) {
-            self::selectPivot($query, $eager);
-        }
-
         $related = $eager->getRelated();
-        $window = null;
-        if ($rows !== null) {
-            $partition = match (true) {
-                $eager instanceof HasOneOrMany => $eager->getQualifiedForeignKeyName(),
-                $eager instanceof HasOneOrManyThrough => $eager->getQualifiedFirstKeyName(),
-                $eager instanceof BelongsToMany => $eager->getQualifiedForeignPivotKeyName(),
-                default => throw new \LogicException(\sprintf('%s has no column to partition its rows by.', $eager::class)),
-            };
-            $window = ['partition' => $partition, 'offset' => $offset, 'rows' => $rows, 'counted' => $counted];
-        }
+        $models = EagerMatch::run($eager, $models, $method, function () use ($eager, $related, $rows, $offset, $counted): EloquentCollection {
+            $query = $eager->getQuery();
+            if ($eager instanceof HasOneOrMany) {
+                $query->addSelect($eager->getQualifiedForeignKeyName());
+            } elseif ($eager instanceof HasOneOrManyThrough) {
+                $query->addSelect($eager->getQualifiedFirstKeyName() . ' as laravel_through_key');
+            } elseif ($eager instanceof BelongsToMany) {
+                self::selectPivot($query, $eager);
+            }
 
-        $read = $related->newCollection($this->keys($query, $window));
-        EagerMatch::align($eager, $models, $read);
-        $eager->match($models, $read, $method);
+            $window = null;
+            if ($rows !== null) {
+                $partition = match (true) {
+                    $eager instanceof HasOneOrMany => $eager->getQualifiedForeignKeyName(),
+                    $eager instanceof HasOneOrManyThrough => $eager->getQualifiedFirstKeyName(),
+                    $eager instanceof BelongsToMany => $eager->getQualifiedForeignPivotKeyName(),
+                    default => throw new \LogicException(\sprintf('%s has no column to partition its rows by.', $eager::class)),
+                };
+                $window = ['partition' => $partition, 'offset' => $offset, 'rows' => $rows, 'counted' => $counted];
+            }
+
+            return $related->newCollection($this->keys($query, $window));
+        });
 
         $partitions = [];
         foreach ($models as $position => $model) {
             $matched = $model->getRelation($method);
             if ($matched instanceof EloquentCollection) {
                 $keys = \array_values($matched->all());
-                $this->keysCounts[$model] = \count($keys);
-                $this->keysTotals[$model] = $keys !== [] ? self::total($keys[0]) : 0;
-                $partitions[$position] = $this->keysOf[$model] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
+                $partitions[$position] = $limit !== null ? \array_slice($keys, 0, $limit) : $keys;
+                $this->keep($model, $partitions[$position], \count($keys), $keys !== [] ? self::total($keys[0]) : 0);
             }
         }
 
@@ -351,25 +413,6 @@ final class KeysFirst
         }
 
         return $models;
-    }
-
-    /**
-     * The keys rows {@see match()} kept for `$parent`, in order, a row gone by the time they
-     * loaded included.
-     *
-     * @return list<Model>
-     */
-    public function keysOf(Model $parent): array
-    {
-        return $this->keysOf[$parent] ?? [];
-    }
-
-    /**
-     * How many rows `$parent` holds, as the counted window of {@see match()} read it.
-     */
-    public function keysTotal(Model $parent): int
-    {
-        return $this->keysTotals[$parent] ?? 0;
     }
 
     /**
@@ -394,15 +437,6 @@ final class KeysFirst
         $total = $row->getAttributes()['jsonapi_total'] ?? 0;
 
         return \is_numeric($total) ? (int) $total : 0;
-    }
-
-    /**
-     * How many keys rows {@see match()} read for `$parent`, a row gone by the time they loaded
-     * included.
-     */
-    public function keysCount(Model $parent): int
-    {
-        return $this->keysCounts[$parent] ?? 0;
     }
 
     /**
@@ -561,30 +595,27 @@ final class KeysFirst
      */
     public function load(array $keys): array
     {
-        return $this->inOrder($keys, $this->loadByKey($keys));
+        return $this->loadPartitions([$keys])[0];
     }
 
     /**
-     * The whole rows of `$keys` by their comparable key, read `LOAD_CHUNK` keys at a time.
+     * The whole rows of the distinct stored `$keys` by their comparable key, read `LOAD_CHUNK`
+     * keys at a time.
      *
-     * @param list<Model> $keys
+     * @param list<mixed> $keys
      *
      * @return array<string, Model>
      */
     private function loadByKey(array $keys): array
     {
-        $distinct = [];
-        foreach ($keys as $row) {
-            $key = StoredKey::keyOf($row);
-            $comparable = StoredKey::comparable($key);
-            if ($comparable !== null) {
-                $distinct[$comparable] = $key;
-            }
+        if ($keys === []) {
+            return [];
         }
 
         $loaded = [];
-        foreach (\array_chunk(\array_values($distinct), self::LOAD_CHUNK) as $chunk) {
-            $query = $this->loadQuery()->whereKey($chunk);
+        $base = $this->loadQuery();
+        foreach (\array_chunk($keys, self::LOAD_CHUNK) as $chunk) {
+            $query = (clone $base)->whereKey($chunk);
             foreach ($query->get() as $model) {
                 $comparable = StoredKey::comparable(StoredKey::keyOf($model));
                 if ($comparable !== null) {
@@ -605,7 +636,8 @@ final class KeysFirst
     private function loadQuery(): Builder
     {
         $query = $this->model->newQueryWithoutScopes()->setEagerLoads($this->builder->getEagerLoads());
-        $scopes = (new \ReflectionProperty(Builder::class, 'scopes'))->getValue($this->builder);
+        self::$scopes ??= new \ReflectionProperty(Builder::class, 'scopes');
+        $scopes = self::$scopes->getValue($this->builder);
         foreach (\is_array($scopes) ? $scopes : [] as $identifier => $scope) {
             if (\is_string($identifier) && ($scope instanceof Scope || $scope instanceof \Closure)) {
                 $query->withGlobalScope($identifier, $scope);
@@ -623,16 +655,17 @@ final class KeysFirst
      * placed once, where it first appears.
      *
      * @param list<Model>          $keys
+     * @param list<string|null>    $comparables each keys row's comparable key
      * @param array<string, Model> $loaded
      *
      * @return list<Model>
      */
-    private function inOrder(array $keys, array $loaded): array
+    private function inOrder(array $keys, array $comparables, array $loaded): array
     {
         $rows = [];
         $placed = [];
-        foreach ($keys as $partial) {
-            $comparable = StoredKey::comparable(StoredKey::keyOf($partial));
+        foreach ($keys as $index => $partial) {
+            $comparable = $comparables[$index];
             $model = $comparable !== null ? $loaded[$comparable] ?? null : null;
             if ($model === null || ($this->pivot === null && isset($placed[$comparable]))) {
                 continue;
@@ -654,12 +687,12 @@ final class KeysFirst
     }
 
     /**
-     * Whether `$query` joins more than the read's relation does through a join no arm declared
+     * Whether `$query` makes a join beyond its relation's own that no arm declared
      * {@see JoinsWithoutRepeatingRows}, so may repeat a row.
      */
     private function repeatsRows(QueryBuilder $query): bool
     {
-        foreach (\array_slice($query->joins ?? [], $this->ownJoins) as $join) {
+        foreach ($query->joins ?? [] as $join) {
             if (!isset(self::$unrepeatingJoins[$join])) {
                 return true;
             }
@@ -716,15 +749,16 @@ final class KeysFirst
      */
     private function hydratePivot(Model $row, BelongsToMany $relation): void
     {
+        [$columns, $accessor] = $this->pivotShape ??= [self::pivotColumns($relation), $relation->getPivotAccessor()];
         $raw = $row->getAttributes();
         $attributes = [];
-        foreach (self::pivotColumns($relation) as $column) {
+        foreach ($columns as $column) {
             $attributes[$column] = $raw['pivot_' . $column] ?? null;
             unset($raw['pivot_' . $column]);
         }
 
         $row->setRawAttributes($raw, true);
-        $row->setRelation($relation->getPivotAccessor(), $relation->newExistingPivot($attributes));
+        $row->setRelation($accessor, $relation->newExistingPivot($attributes));
     }
 
     /**
