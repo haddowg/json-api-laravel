@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.29.1](https://github.com/haddowg/json-api-laravel/compare/v2.29.0...v2.29.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* refuse a versioned UUID without the RFC variant ([#371](https://github.com/haddowg/json-api-laravel/issues/371)) ([21d6bc3](https://github.com/haddowg/json-api-laravel/commit/21d6bc333148d7113295b73ba0ddd3a3185f8e64))
+* validate any-version UUIDs as strictly as the bundle ([#373](https://github.com/haddowg/json-api-laravel/issues/373)) ([105a024](https://github.com/haddowg/json-api-laravel/commit/105a0240a4a837200cdfc3a54a7b1abaf7e78a56))
+
 ## [2.29.0](https://github.com/haddowg/json-api-laravel/compare/v2.28.0...v2.29.0) (2026-12-10)
 
 
