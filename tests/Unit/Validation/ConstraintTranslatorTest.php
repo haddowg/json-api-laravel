@@ -163,6 +163,9 @@ final class ConstraintTranslatorTest extends Orchestra
 
         self::assertTrue($this->fails($rules, '00000000-0000-1000-8000-000000000000')); // v1, not v4
         self::assertFalse($this->fails($rules, '00000000-0000-4000-8000-000000000000')); // v4
+        self::assertFalse($this->fails($rules, '00000000-0000-4000-B000-000000000000')); // v4, upper-case variant
+        self::assertTrue($this->fails($rules, '00000000-0000-4000-c000-000000000000')); // v4, not the RFC variant
+        self::assertTrue($this->fails($rules, '00000000-0000-4000-0000-000000000000')); // v4, not the RFC variant
     }
 
     #[Test]
