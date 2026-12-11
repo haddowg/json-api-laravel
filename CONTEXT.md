@@ -56,6 +56,9 @@ does the same for a sort. A **keyset sort arm** also supplies the expression its
 cursor page by.
 _Avoid_: filter driver, filter strategy
 
+**Partition criteria**:
+The `CollectionCriteria` of a partitioned page plus its partition key, the requested values and the window each partition is cut by, as handed to a provider's `fetchPartitioned()`.
+
 **Include batcher**:
 The provider-agnostic component that loads the related data a page of parents needs in one
 batched call per relation level.

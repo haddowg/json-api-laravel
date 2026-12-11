@@ -13,7 +13,9 @@ use haddowg\JsonApi\Collection\LinkRows\InMemoryLinkRows;
 use haddowg\JsonApi\Collection\LinkRows\LinkRowKeysInterface;
 use haddowg\JsonApi\Collection\LinkRows\LinkRowQuery;
 use haddowg\JsonApi\Collection\LinkRows\LinkRowQueryInterface;
+use haddowg\JsonApi\Collection\PartitionedCollectionResult;
 use haddowg\JsonApi\Collection\WindowExecutor;
+use haddowg\JsonApi\Exception\FilterValueInvalid;
 use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Pagination\CursorCodec;
 use haddowg\JsonApi\Pagination\CursorWindow;
@@ -30,12 +32,16 @@ use haddowg\JsonApi\Resource\Field\MorphToMany;
 use haddowg\JsonApi\Resource\Field\PivotRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Field\StoredIdForms;
+use haddowg\JsonApi\Resource\Filter\FilterMatcher;
 use haddowg\JsonApi\Resource\Filter\InMemory\ArrayFilterHandler;
+use haddowg\JsonApi\Resource\Filter\WhereIdIn;
+use haddowg\JsonApi\Resource\Filter\WhereIn;
 use haddowg\JsonApi\Resource\Sort\InMemory\ArraySortHandler;
 use haddowg\JsonApi\Resource\Sort\SortByField;
 use haddowg\JsonApi\Resource\Sort\SortDirective;
 use haddowg\JsonApi\Resource\Sort\SortInterface;
 use haddowg\JsonApi\Resource\Through\PivotRowRelations;
+use haddowg\JsonApi\Resource\Through\RelationPath;
 use haddowg\JsonApi\Schema\Relationship\IdentifiedMember;
 use haddowg\JsonApiLaravel\DataProvider\AbstractDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\AdmitsIdsInterface;
@@ -43,9 +49,12 @@ use haddowg\JsonApiLaravel\DataProvider\CollectionCriteria;
 use haddowg\JsonApiLaravel\DataProvider\CriteriaApplier;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FetchesManyInterface;
+use haddowg\JsonApiLaravel\DataProvider\FetchesPartitionsInterface;
 use haddowg\JsonApiLaravel\DataProvider\FetchesTrashed;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyParents;
 use haddowg\JsonApiLaravel\DataProvider\KeysCursorSortsInterface;
+use haddowg\JsonApiLaravel\DataProvider\PartitionCriteria;
+use haddowg\JsonApiLaravel\DataProvider\PartitionedFetch;
 use haddowg\JsonApiLaravel\DataProvider\PivotAwareProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotCollectionResult;
 use haddowg\JsonApiLaravel\DataProvider\PivotCursorCollectionResult;
@@ -66,6 +75,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany as EloquentBelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Eloquent\Relations\MorphToMany as EloquentMorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation as EloquentRelation;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\Query\Expression;
@@ -128,7 +138,7 @@ use Illuminate\Support\Str;
  * @extends AbstractDataProvider<object>
  * @implements PivotAwareProviderInterface<object>
  */
-final class EloquentDataProvider extends AbstractDataProvider implements FetchesTrashed, QueriesPivotColumnsInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, LinkRowQueryInterface, LinkRowKeysInterface, ReadsByForeignKeyInterface, KeysCursorSortsInterface, PivotRowRelations, PivotAwareProviderInterface
+final class EloquentDataProvider extends AbstractDataProvider implements FetchesTrashed, QueriesPivotColumnsInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, LinkRowQueryInterface, LinkRowKeysInterface, ReadsByForeignKeyInterface, KeysCursorSortsInterface, PivotRowRelations, PivotAwareProviderInterface, FetchesPartitionsInterface
 {
     private readonly CriteriaApplier $applier;
 
@@ -324,6 +334,238 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // reports `hasMore`.
         return KeysFirst::of($this->applier->apply($criteria, $builder, $this->filterHandler, $this->sortHandler))
             ->collection($criteria->window, $criteria->wantsCount);
+    }
+
+    /**
+     * Every partition in one `ROW_NUMBER() OVER (PARTITION BY ...)` query, through Eloquent's
+     * `groupLimit()`, when the partition filter compares a column the query can read on each
+     * row: a column of the model (`WhereIn`), the foreign key of a `BelongsTo` the id filter
+     * reaches through, or the related key of a `BelongsToMany`'s join table, joined and
+     * restricted to the requested ids the related model's global scopes admit. The filtered
+     * query is ordered by the request's sort, then the key, and a counted page reads each
+     * partition's total off `COUNT(*) OVER`. A first cursor page orders the window by its
+     * keyset and mints each partition's cursors from its rows.
+     *
+     * Any other partition filter, a counted or bounded cursor page, or a stored key that maps
+     * back to no requested value reads one collection per value instead.
+     */
+    public function fetchPartitioned(string $type, PartitionCriteria $criteria): PartitionedCollectionResult
+    {
+        return $this->windowPartitions($type, $criteria) ?? PartitionedFetch::perValue($this, $type, $criteria);
+    }
+
+    /**
+     * The windowed arm of {@see fetchPartitioned()}, or null when it can't serve the page.
+     *
+     * @return PartitionedCollectionResult<object>|null
+     */
+    private function windowPartitions(string $type, PartitionCriteria $criteria): ?PartitionedCollectionResult
+    {
+        $window = $criteria->window;
+        $collection = $criteria->criteria;
+        $cursor = $window instanceof CursorWindow && $window->after === null && $window->before === null && !$collection->wantsCount;
+        if (!$window instanceof OffsetWindow && !$cursor) {
+            return null;
+        }
+
+        $builder = $this->newQuery($type);
+        $model = $builder->getModel();
+        $builder->select($model->qualifyColumn('*'));
+
+        $partition = $this->partitionColumn($builder, $criteria);
+        if ($partition === null) {
+            return null;
+        }
+
+        $grammar = $builder->getQuery()->getGrammar();
+        $builder->addSelect(new Expression($grammar->wrap($partition->column) . ' as ' . $grammar->wrap(PartitionColumn::KEY_ALIAS)));
+        $countable = $window instanceof OffsetWindow && $collection->wantsCount;
+        $columns = [];
+        $keyset = null;
+
+        if ($window instanceof OffsetWindow) {
+            $this->applier->apply($collection, $builder, $this->filterHandler, $this->sortHandler);
+            $builder->orderBy($model->qualifyColumn($model->getKeyName()), 'asc');
+            if ($countable) {
+                $builder->addSelect(new Expression('count(*) over (partition by ' . $grammar->wrap($partition->column) . ') as ' . $grammar->wrap(PartitionColumn::TOTAL_ALIAS)));
+                // Every row up to the window is read, so a partition the window passes still
+                // carries its total.
+                $builder->getQuery()->groupLimit($window->offset + $window->limit, $partition->column);
+            } else {
+                if ($window->offset > 0) {
+                    $builder->offset($window->offset);
+                }
+                $builder->getQuery()->groupLimit($window->limit + 1, $partition->column);
+            }
+        } else {
+            [$columns, $paths] = $this->applier->keysetColumns($collection, $this->keysetResolver->resolve(
+                $collection->queryParameters->sort,
+                $collection->sorts,
+                $collection->defaultSort,
+                $model->getKeyName(),
+                request: $collection->request,
+            ));
+            $this->applier->apply($this->filtersOnly($collection), $builder, $this->filterHandler, $this->sortHandler);
+            $keyset = new EloquentKeyset($model, $paths !== null ? $this->sortHandler->forPaths($paths) : $this->sortHandler);
+            $keyset->orderBy($builder, $columns);
+            $builder->getQuery()->groupLimit($window->limit + 1, $partition->column);
+        }
+
+        $byValue = \array_fill_keys($criteria->values, []);
+        $totals = [];
+        foreach ($builder->get()->all() as $row) {
+            $values = $partition->valuesOf($row->getAttribute(PartitionColumn::KEY_ALIAS));
+            if ($values === null) {
+                return null;
+            }
+            $total = $row->getAttribute(PartitionColumn::TOTAL_ALIAS);
+            foreach ([PartitionColumn::KEY_ALIAS, PartitionColumn::TOTAL_ALIAS, 'laravel_row'] as $alias) {
+                $row->offsetUnset($alias);
+            }
+            foreach ($values as $value) {
+                $byValue[$value][] = $row;
+                $totals[$value] = \is_numeric($total) ? (int) $total : 0;
+            }
+        }
+
+        $partitions = [];
+        foreach ($byValue as $value => $rows) {
+            $value = (string) $value;
+            if ($window instanceof CursorWindow) {
+                \assert($keyset !== null);
+                $hasMore = \count($rows) > $window->limit;
+                $partitions[$value] = $this->mintSelected(
+                    $keyset,
+                    $columns,
+                    \array_values(\array_slice($rows, 0, $window->limit)),
+                    fn(array $columns, array $page, callable $readValue): CursorCollectionResult => $this->minter->mint($window, $columns, $page, $hasMore, $readValue),
+                    static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $column, null)),
+                );
+
+                continue;
+            }
+
+            if ($countable) {
+                $partitions[$value] = new CollectionResult(\array_slice($rows, $window->offset, $window->limit), $totals[$value] ?? 0, windowed: true);
+
+                continue;
+            }
+
+            $hasMore = \count($rows) > $window->limit;
+            $partitions[$value] = new CollectionResult(\array_slice($rows, 0, $window->limit), null, windowed: true, hasMore: $hasMore);
+        }
+
+        return new PartitionedCollectionResult($partitions);
+    }
+
+    /**
+     * The column the partition filter of `$criteria` compares, when the window can read it on
+     * each row, with the join that reaches it bound on `$builder`; null otherwise.
+     *
+     * @param Builder<Model> $builder
+     */
+    private function partitionColumn(Builder $builder, PartitionCriteria $criteria): ?PartitionColumn
+    {
+        $collection = $criteria->criteria;
+        $filter = FilterMatcher::match($collection->filters, $criteria->key, $collection->request);
+        if ($filter === null) {
+            return null;
+        }
+        $paths = $collection->paths;
+        $filter = $paths?->resolve($filter) ?? $filter;
+
+        $path = $filter instanceof WhereIn || $filter instanceof WhereIdIn ? $filter->resolvedThrough() : null;
+        if ($path !== null) {
+            if (!$filter instanceof WhereIdIn || \count($path->hops) !== 1 || $path->reachesPivot()) {
+                return null;
+            }
+
+            return $this->relatedPartitionColumn($builder, $criteria, $path->hops[0]->relation, $path);
+        }
+
+        if (!$filter instanceof WhereIn || $filter->through !== null || $filter->deserialize !== null || \str_contains($filter->column, '.')) {
+            return null;
+        }
+
+        $valuesByKey = [];
+        foreach ($criteria->values as $value) {
+            $valuesByKey[PartitionColumn::comparable($value) ?? $value][] = $value;
+        }
+
+        return new PartitionColumn($builder->getModel()->qualifyColumn($filter->column), $valuesByKey);
+    }
+
+    /**
+     * The partition column of an id filter one relation hop away: the foreign key of a
+     * `BelongsTo`, which holds one partition per row, or the related key of a
+     * `BelongsToMany`'s join table, joined and restricted to the requested ids the related
+     * model's global scopes admit, so a row joins once per partition it sits in.
+     *
+     * @param Builder<Model> $builder
+     */
+    private function relatedPartitionColumn(Builder $builder, PartitionCriteria $criteria, RelationInterface $relation, RelationPath $path): ?PartitionColumn
+    {
+        $relatedTypes = $relation->relatedTypes();
+        if (\count($relatedTypes) !== 1
+            || $criteria->criteria->paths?->refuses($relation) === true
+            || ForeignKey::nameOf($relation) !== null
+            || !isset($this->modelByType[$relatedTypes[0]])) {
+            return null;
+        }
+
+        $model = $builder->getModel();
+        $method = $relation->column() ?? $relation->name();
+        if (!\method_exists($model, $method)) {
+            return null;
+        }
+        $eloquent = EloquentRelation::noConstraints(static fn(): mixed => $model->{$method}());
+        if (!$eloquent instanceof EloquentRelation || $eloquent->getQuery()->getQuery()->wheres !== []) {
+            return null;
+        }
+        $related = $eloquent->getRelated();
+
+        $valuesByKey = [];
+        $stored = [];
+        foreach ($criteria->values as $value) {
+            try {
+                $key = $path->storageValue($criteria->key, $value);
+            } catch (FilterValueInvalid) {
+                continue;
+            }
+            $key = $path->leafId()?->encoder() === null && \is_string($key) ? $this->storageKey($relatedTypes[0], $key) : $key;
+            $comparable = PartitionColumn::comparable($key);
+            if ($comparable === null) {
+                continue;
+            }
+            $valuesByKey[$comparable][] = $value;
+            $stored[] = $key;
+        }
+        if ($stored === []) {
+            return null;
+        }
+
+        if ($eloquent instanceof BelongsTo) {
+            return $eloquent->getOwnerKeyName() === $related->getKeyName()
+                ? new PartitionColumn($eloquent->getQualifiedForeignKeyName(), $valuesByKey)
+                : null;
+        }
+
+        if (!$eloquent instanceof EloquentBelongsToMany || $eloquent instanceof EloquentMorphToMany || $eloquent->getRelatedKeyName() !== $related->getKeyName()) {
+            return null;
+        }
+
+        $forms = StoredIdForms::forms(null, $stored);
+        $relatedKey = PartitionColumn::JOIN_ALIAS . '.' . $eloquent->getRelatedPivotKeyName();
+        /** @var Builder<Model> $admitted */
+        $admitted = $related->newQuery();
+        $admitted->select($related->getQualifiedKeyName())->whereIn($related->getQualifiedKeyName(), $forms);
+
+        $builder
+            ->join($eloquent->getTable() . ' as ' . PartitionColumn::JOIN_ALIAS, PartitionColumn::JOIN_ALIAS . '.' . $eloquent->getForeignPivotKeyName(), '=', $model->qualifyColumn($eloquent->getParentKeyName()))
+            ->whereIn($relatedKey, $forms)
+            ->whereIn($relatedKey, $admitted->toBase());
+
+        return new PartitionColumn($relatedKey, $valuesByKey);
     }
 
     /**

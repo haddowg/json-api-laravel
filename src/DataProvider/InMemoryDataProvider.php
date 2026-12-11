@@ -10,6 +10,7 @@ use haddowg\JsonApi\Collection\Keyset\CursorTokenMinter;
 use haddowg\JsonApi\Collection\Keyset\InMemoryKeyset;
 use haddowg\JsonApi\Collection\Keyset\KeysetColumn;
 use haddowg\JsonApi\Collection\Keyset\KeysetResolver;
+use haddowg\JsonApi\Collection\PartitionedCollectionResult;
 use haddowg\JsonApi\Collection\WindowExecutor;
 use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Pagination\CursorCodec;
@@ -67,7 +68,7 @@ use Illuminate\Database\Eloquent\Builder;
  * @extends AbstractDataProvider<object>
  * @implements PivotAwareProviderInterface<object>
  */
-final class InMemoryDataProvider extends AbstractDataProvider implements PivotAwareProviderInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, ReadsByForeignKeyInterface
+final class InMemoryDataProvider extends AbstractDataProvider implements PivotAwareProviderInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, ReadsByForeignKeyInterface, FetchesPartitionsInterface
 {
     /**
      * @var InMemoryStore<TModel>
@@ -194,6 +195,16 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
 
         // The rows are already in memory, so the batch size changes nothing here.
         yield from $rows;
+    }
+
+    /**
+     * Each value's page, read off the store as {@see fetchCollection()} reads it with the
+     * partition filter narrowed to that value. The rows are already in memory, so a value
+     * costs no query.
+     */
+    public function fetchPartitioned(string $type, PartitionCriteria $criteria): PartitionedCollectionResult
+    {
+        return PartitionedFetch::perValue($this, $type, $criteria);
     }
 
     /**

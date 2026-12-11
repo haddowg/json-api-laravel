@@ -25,6 +25,7 @@ use haddowg\JsonApi\Resource\Sort\SortByField;
 use haddowg\JsonApi\Resource\Sort\SortFamilyInterface;
 use haddowg\JsonApi\Resource\Sort\SortInterface;
 use haddowg\JsonApi\Resource\Through\ReachesThrough;
+use haddowg\JsonApi\Serializer\PartitionKeyValidator;
 use haddowg\JsonApi\Serializer\RelationFilterDefaultsValidator;
 use haddowg\JsonApi\Serializer\RelationOrderValidator;
 use haddowg\JsonApiLaravel\Action\ActionRegistry;
@@ -121,6 +122,9 @@ use Psr\Log\LoggerInterface;
  *    a {@see SortByField} or a {@see KeysetSortInterface}, and on a provider that
  *    implements {@see KeysCursorSortsInterface} one it can order by. A sort family
  *    resolves its sorts per request, so it is checked then.
+ *  - **A collection partitions by list filters.** Each key its paginator's
+ *    `partitionableBy()` names must be a comma-separated list filter of the type, in
+ *    core's {@see PartitionKeyValidator} wording.
  *  - **A type's declared meta must read.** Every request, resource object, relationship
  *    write and `202` meta it, its relations and its actions' handlers declare is read, so a
  *    member declared twice or two `additionalProperties` entries are reported, as is a
@@ -189,6 +193,7 @@ final class ServableResourceWarmer
                 $this->guardDocumentMeta($serverName, $type, $problems);
                 $this->guardTypedMeta($serverName, $type, $problems);
                 $this->guardCursorSorts($serverName, $type, $problems);
+                $this->guardPartitionKeys($serverName, $type, $problems);
                 $this->noteInMemoryLinkRows($serverName, $type);
             }
 
@@ -562,6 +567,27 @@ final class ServableResourceWarmer
 
         try {
             (new RelationFilterDefaultsValidator($server))->validate($type, $resource);
+        } catch (\LogicException $e) {
+            $problems[] = $e->getMessage();
+        }
+    }
+
+    /**
+     * Reports a key the collection's paginator partitions by that names no comma-separated
+     * list filter of the type, in core's {@see PartitionKeyValidator} wording.
+     *
+     * @param list<string> $problems
+     */
+    private function guardPartitionKeys(string $serverName, string $type, array &$problems): void
+    {
+        $server = $this->servers->get($serverName);
+        $resource = $this->types->resourceFor($server, $type);
+        if ($resource === null) {
+            return;
+        }
+
+        try {
+            (new PartitionKeyValidator())->validate($type, $resource, $resource->pagination($server->defaultPaginator()));
         } catch (\LogicException $e) {
             $problems[] = $e->getMessage();
         }

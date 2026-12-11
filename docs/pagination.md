@@ -98,6 +98,117 @@ include renders the **first** cursor page per parent (`next` carries the minted 
 `prev`/`last`), minted through the same per-parent keyset fetch the related endpoint runs — and the
 document advertises the cursor-pagination profile even when the primary collection is page-based.
 
+## Partitioned pages (`page[partition]`)
+
+A partitioned page answers "the first page of tracks of each of albums 1, 2 and 3" in one
+request. The client names a list filter in `page[partition]` and sends its values as usual:
+
+```http
+GET /tracks?filter[album]=1,3,2&page[partition]=album&page[size]=10
+```
+
+The collection opts in per key with `partitionableBy()` on its paginator. Each key must name
+a filter the type declares whose value is a comma-separated list:
+
+```php
+use haddowg\JsonApi\Resource\Filter\WhereIdIn;
+
+public function filters(): array
+{
+    return [WhereIdIn::make('album')->acceptsList()];
+}
+
+public function pagination(?PaginatorInterface $serverDefault): PaginatorInterface
+{
+    return PagePaginator::make()->withDefaultPerPage(10)->partitionableBy('album');
+}
+```
+
+`jsonapi:optimize` checks the keys through core's `PartitionKeyValidator`, so a key naming no
+filter, or a filter that takes a single value, fails the deploy. On a `MultiPaginator`,
+`partitionableBy()` opts in every child that can partition, and the strategy the request
+picks cuts the page.
+
+`data` holds every partition's members, each once, and `meta.partitions` lists each
+requested value, empty ones included, with its member ids and the strategy's own page meta.
+Top-level `links` carry `self` only. A partition's next page is the plain filtered read,
+`filter[album]=3&page[number]=2`. Core's
+[partitioned pages](https://github.com/haddowg/json-api/blob/main/docs/pagination.md#partitioned-pages)
+section has the document shape and the rules, and the
+[Partitioned Pages profile](https://github.com/haddowg/json-api/blob/main/docs/profiles/partitioned-pages.md)
+specifies it. In short:
+
+- the request's other filters and its sort apply within each partition;
+- `page[number]=2` is page 2 of every partition, but a cursor strategy serves the first
+  page only, and `page[after]` or `page[before]` beside `page[partition]` is a `400`
+  `PAGE_PARTITION_CURSOR_UNSUPPORTED`;
+- a counted strategy, or `?withCount=_self_`, counts each partition, and the document has
+  no top-level `meta.total`;
+- a key the paginator doesn't offer is a `400` `PAGE_PARTITION_UNRECOGNIZED`, and a key
+  without its filter a `400` `PAGE_PARTITION_FILTER_MISSING`;
+- includes, `?withCount` relationship counts and Relationship Queries windows run over the
+  union of the partitions' members, as they run over an ordinary page.
+
+Only the collection endpoint partitions. A relation that inherits the related type's
+paginator drops its partition keys, so a related or relationship read ignores
+`page[partition]` as it ignores any `page[...]` member it doesn't read.
+
+### The cap (`pagination.max_partitions`)
+
+A request may ask for 50 values. More is a `400` `PAGE_PARTITION_LIMIT_EXCEEDED`. Change the
+cap for every server in config:
+
+```php
+// config/jsonapi.php
+'pagination' => ['max_per_page' => 100, 'max_partitions' => 20],
+```
+
+### Advertising the profile
+
+A response to a partitioned read applies the Partitioned Pages profile when the server
+registers it. It isn't one of the default profiles, so add it to `jsonapi.profiles` after the
+built-ins (see [configuration](configuration.md#profiles)):
+
+```php
+// config/jsonapi.php
+'profiles' => [
+    \haddowg\JsonApi\Pagination\CursorPaginationProfile::class,
+    \haddowg\JsonApi\Schema\Profile\CountableProfile::class,
+    \haddowg\JsonApi\Schema\Profile\RelationshipQueriesProfile::class,
+    \haddowg\JsonApi\Schema\Profile\NestedFieldsetsProfile::class,
+    \haddowg\JsonApi\Schema\Profile\PartitionedPagesProfile::class,
+],
+```
+
+Without it the document is the same, but `jsonapi.profile` and the `Content-Type` don't name
+the profile.
+
+### How a provider reads one
+
+The handler hands the page to the type's provider in one call when the provider implements
+`FetchesPartitionsInterface`, and otherwise reads one collection per value through
+`fetchCollection()`, logging that at debug level. See
+[custom data providers](custom-data-providers.md#reading-a-partitioned-page).
+
+The Eloquent provider reads every partition in one query, through Eloquent's `groupLimit()`,
+when the partition filter compares a column it can read on each row:
+
+- a `WhereIn` on a column of the model, such as `WhereIn::make('albumId', 'album_id')`;
+- an id filter on a `BelongsTo` one hop away, such as `WhereIdIn::make('album')`, which
+  partitions by the foreign key;
+- an id filter on a `BelongsToMany` one hop away, such as
+  `WhereIdIn::make('playlist')->through('playlists')`. The join table is joined and
+  restricted to the requested ids the related model's global scopes admit, so a track on two
+  playlists comes back once for each.
+
+The filtered query is wrapped in a `ROW_NUMBER() OVER (PARTITION BY ...)` window, as a
+[windowed include](eloquent.md#windowed-relationship-queries--sql-push-down-only) is, ordered
+by the request's sort and then the key, and a counted page reads each partition's total off
+`COUNT(*) OVER`. Anything else reads one query per value: any other partition filter, a
+relation declared with a foreign key, a relation method with its own `where` constraints, a
+`MorphToMany`, a cursor page with `?withCount=_self_`, or a filter value whose stored form
+doesn't map back to the value sent.
+
 ## Included relationships show their first page
 
 Every to-many whose linkage renders, because it is included or declared `withData()`, renders

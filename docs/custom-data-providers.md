@@ -164,6 +164,44 @@ in-memory provider serves, reads the members the parent model holds. Its pages a
 cut in memory from that value, unless your `fetchRelatedCollectionBatch()` or `countRelated()`
 answers for it.
 
+### Reading a partitioned page
+
+A collection read sent with `page[partition]=<key>` asks for one page per value of the list
+filter `<key>` (see [pagination](pagination.md#partitioned-pages-pagepartition)). A provider
+that can answer them together implements
+[`FetchesPartitionsInterface`](../src/DataProvider/FetchesPartitionsInterface.php):
+
+```php
+use haddowg\JsonApi\Collection\CollectionResult;
+use haddowg\JsonApi\Collection\PartitionedCollectionResult;
+use haddowg\JsonApiLaravel\DataProvider\FetchesPartitionsInterface;
+use haddowg\JsonApiLaravel\DataProvider\PartitionCriteria;
+
+public function fetchPartitioned(string $type, PartitionCriteria $criteria): PartitionedCollectionResult
+{
+    $partitions = [];
+    foreach ($this->leads->firstPagePerCampaign($criteria->values, $criteria->window) as $campaign => $page) {
+        $partitions[$campaign] = new CollectionResult($page->rows, total: $page->total);
+    }
+
+    return new PartitionedCollectionResult($partitions);
+}
+```
+
+[`PartitionCriteria`](../src/DataProvider/PartitionCriteria.php) carries the read's
+`CollectionCriteria`, with every value still in the partition filter, the `key`, the requested
+`values` in request order, and the `window` each partition is cut by.
+`$criteria->forValue($value)` returns the criteria narrowed to one value, which is what
+`fetchCollection()` would answer that partition with. Key the result by value. A value you
+leave out reads as an empty partition, and a row in several partitions goes in each. Give a
+partition a `total` when `$criteria->criteria->wantsCount` asks for one, else `hasMore`, as
+`fetchCollection()` does, and answer a cursor window with a `CursorCollectionResult`.
+
+Without the interface the handler calls `fetchCollection()` once per value with
+`forValue($value)`, and logs at debug level that it did. That is correct, but costs a query
+per partition. The Eloquent provider implements it with one windowed query where it can, and
+the in-memory provider pages its rows per value.
+
 ## The in-memory provider
 
 `InMemoryDataProvider` is a full SPI implementation over an in-memory object store. It ships as
