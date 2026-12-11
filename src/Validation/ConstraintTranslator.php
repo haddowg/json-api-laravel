@@ -296,17 +296,11 @@ final class ConstraintTranslator
         return $schemes === [] ? 'url' : 'url:' . \implode(',', $schemes);
     }
 
-    /**
-     * @return string|\Illuminate\Contracts\Validation\ValidationRule
-     */
-    private function uuid(UuidFormat $constraint): string|\Illuminate\Contracts\Validation\ValidationRule
+    private function uuid(UuidFormat $constraint): UuidVersion
     {
         $version = $constraint->version;
-        if ($version === null || $version < 1 || $version > 8) {
-            return 'uuid';
-        }
 
-        return new UuidVersion($version);
+        return new UuidVersion($version !== null && $version >= 1 && $version <= 8 ? $version : null);
     }
 
     /**

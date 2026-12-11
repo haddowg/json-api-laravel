@@ -115,6 +115,14 @@ declared: on the attribute, on an `Each` item, inside `Sequentially`, `AtLeastOn
 An `Each` item that fails points at the item itself, for example `/data/attributes/tags/0`.
 Rules you pass through `LaravelRules` or a custom translator keep Laravel's own handling.
 
+### UUIDs
+
+`uuid()` takes a hyphenated UUID with a version from 1 to 8 and the RFC variant (`8`, `9`,
+`a` or `b` starting the fourth group), in either case, as the Symfony bundle's strict check
+does. `uuid($version)` takes only that version. Laravel's own `uuid` rule is looser: it
+accepts any hex in that shape, the nil UUID `00000000-0000-0000-0000-000000000000`
+included, and the package refuses those.
+
 The example's `users.passwordConfirm` composes three of these (an `AtLeastOneOf`, a
 conditional `When`, and an equality `CompareField`).
 
