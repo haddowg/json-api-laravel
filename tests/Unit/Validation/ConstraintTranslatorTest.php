@@ -145,7 +145,7 @@ final class ConstraintTranslatorTest extends Orchestra
         self::assertEquals(['email:strict', new BlankString(new EmailFormat(true))], $this->translator->translate(new EmailFormat(true)));
         self::assertEquals(['url', new BlankString(new UrlFormat())], $this->translator->translate(new UrlFormat()));
         self::assertEquals(['url:https', new BlankString(new UrlFormat(['https']))], $this->translator->translate(new UrlFormat(['https'])));
-        self::assertEquals(['uuid', new BlankString(new UuidFormat())], $this->translator->translate(new UuidFormat()));
+        self::assertEquals([new UuidVersion(), new BlankString(new UuidFormat())], $this->translator->translate(new UuidFormat()));
         self::assertEquals(['ulid', new BlankString(new UlidFormat())], $this->translator->translate(new UlidFormat()));
         self::assertEquals(['ipv4', new BlankString(new IpFormat(4))], $this->translator->translate(new IpFormat(4)));
         self::assertEquals(['ipv6', new BlankString(new IpFormat(6))], $this->translator->translate(new IpFormat(6)));
@@ -153,6 +153,20 @@ final class ConstraintTranslatorTest extends Orchestra
 
         self::assertTrue($this->fails($this->translator->translate(new EmailFormat()), 'not-an-email'));
         self::assertFalse($this->fails($this->translator->translate(new EmailFormat()), 'a@b.com'));
+    }
+
+    #[Test]
+    public function anyVersionUuidTakesOnlyVersionsOneToEightWithTheRfcVariant(): void
+    {
+        $rules = $this->translator->translate(new UuidFormat());
+
+        self::assertFalse($this->fails($rules, '01938f3e-7b2c-7d4e-8f00-0123456789ab')); // v7
+        self::assertFalse($this->fails($rules, '00000000-0000-1000-A000-000000000000')); // v1, upper-case variant
+        self::assertTrue($this->fails($rules, '00000000-0000-0000-0000-000000000000')); // nil
+        self::assertTrue($this->fails($rules, '00000000-0000-9000-8000-000000000000')); // no version 9
+        self::assertTrue($this->fails($rules, '00000000-0000-4000-c000-000000000000')); // not the RFC variant
+        self::assertTrue($this->fails($rules, 'not-a-uuid'));
+        self::assertEquals($rules[0], $this->translator->translate(new UuidFormat(9))[0]);
     }
 
     #[Test]
