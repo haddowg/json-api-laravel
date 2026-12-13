@@ -19,6 +19,10 @@ namespace haddowg\JsonApiLaravel\DataPersister;
  * callbacks registered during the write run once it commits, or once it returns when no
  * transaction opened, and are dropped when it throws. They wait for a transaction the
  * application still holds open.
+ *
+ * It opens a {@see BeforeCommitValidation} scope the same way. Once the write returns, the
+ * outermost scope checks the entities it collected before the transaction commits, and a
+ * failed check rolls the write back.
  */
 final class WriteTransaction
 {
@@ -29,15 +33,18 @@ final class WriteTransaction
      *
      * @return T
      */
-    public static function run(?DataPersisterInterface $persister, ?WriteTransactionContext $context, \Closure $write, ?AfterCommit $afterCommit = null): mixed
+    public static function run(?DataPersisterInterface $persister, ?WriteTransactionContext $context, \Closure $write, ?AfterCommit $afterCommit = null, ?BeforeCommitValidation $beforeCommit = null): mixed
     {
-        $transaction = $persister instanceof TransactionalDataPersisterInterface && !($context?->isActive() ?? false) ? $persister : null;
+        $inBatch = $context?->isActive() ?? false;
+        $transaction = $persister instanceof TransactionalDataPersisterInterface && !$inBatch ? $persister : null;
 
         $afterCommit?->open();
+        $beforeCommit?->open(false, $transaction !== null || $inBatch);
         try {
             $transaction?->beginTransaction();
             try {
                 $result = $write();
+                $beforeCommit?->validate();
                 $transaction?->commit();
             } catch (\Throwable $throwable) {
                 $transaction?->rollback();
@@ -45,11 +52,13 @@ final class WriteTransaction
                 throw $throwable;
             }
         } catch (\Throwable $throwable) {
+            $beforeCommit?->discard();
             $afterCommit?->discard();
 
             throw $throwable;
         }
 
+        $beforeCommit?->commit();
         $afterCommit?->commit();
 
         return $result;

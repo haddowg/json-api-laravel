@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\EventListener;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\Event\AfterCreateEvent;
 use haddowg\JsonApiLaravel\Event\AfterDeleteEvent;
 use haddowg\JsonApiLaravel\Event\AfterFetchCollectionEvent;
@@ -14,6 +15,7 @@ use haddowg\JsonApiLaravel\Event\AfterFetchOneEvent;
 use haddowg\JsonApiLaravel\Event\AfterRelationshipMutateEvent;
 use haddowg\JsonApiLaravel\Event\AfterSaveEvent;
 use haddowg\JsonApiLaravel\Event\AfterUpdateEvent;
+use haddowg\JsonApiLaravel\Event\BeforeCommitEvent;
 use haddowg\JsonApiLaravel\Event\BeforeCreateEvent;
 use haddowg\JsonApiLaravel\Event\BeforeDeleteEvent;
 use haddowg\JsonApiLaravel\Event\BeforeRelationshipMutateEvent;
@@ -21,6 +23,7 @@ use haddowg\JsonApiLaravel\Event\BeforeSaveEvent;
 use haddowg\JsonApiLaravel\Event\BeforeUpdateEvent;
 use haddowg\JsonApiLaravel\Hook\HookContext;
 use haddowg\JsonApiLaravel\Hook\ResourceLifecycleHooksInterface;
+use haddowg\JsonApiLaravel\Hook\ValidatesBeforeCommitInterface;
 use haddowg\JsonApiLaravel\Server\ServerRegistry;
 use haddowg\JsonApiLaravel\Server\TypeMetadataResolver;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -46,13 +49,16 @@ use Illuminate\Contracts\Events\Dispatcher;
  * the operation); an after-hook method that returns a response replaces the event's
  * response (which the handler reads back). The `ServingEvent`, the
  * `Before*Fetch*`/`BeforeFetchCollection` and the action events are **not** handled
- * here — they are server-level or gate-only seams with no per-type hook method.
+ * here — they are server-level or gate-only seams with no per-type hook method. The
+ * {@see BeforeCommitEvent} routes to a resource implementing
+ * {@see ValidatesBeforeCommitInterface}.
  */
 final class ResourceHookSubscriber
 {
     public function __construct(
         private readonly ServerRegistry $servers,
         private readonly TypeMetadataResolver $types,
+        private readonly ?BeforeCommitValidation $beforeCommit = null,
     ) {}
 
     /**
@@ -78,6 +84,7 @@ final class ResourceHookSubscriber
             AfterRelationshipMutateEvent::class => 'onAfterRelationshipMutate',
             AfterFetchOneEvent::class => 'onAfterFetchOne',
             AfterFetchCollectionEvent::class => 'onAfterFetchCollection',
+            BeforeCommitEvent::class => 'onBeforeCommit',
         ];
     }
 
@@ -191,6 +198,14 @@ final class ResourceHookSubscriber
         }
     }
 
+    public function onBeforeCommit(BeforeCommitEvent $event): void
+    {
+        $resource = $this->types->resourceFor($this->servers->get($event->context->serverName), $event->type);
+        if ($resource instanceof ValidatesBeforeCommitInterface) {
+            $resource->validateBeforeCommit($event->entity, $event->context);
+        }
+    }
+
     /**
      * The hook-implementing resource for `$type` on `$serverName`, or `null` when
      * the type has no resource (a bare pair) or its resource does not opt into the
@@ -206,7 +221,7 @@ final class ResourceHookSubscriber
 
     private function context(string $serverName, string $type, JsonApiRequestInterface $request): HookContext
     {
-        return new HookContext($request, $serverName, $type);
+        return new HookContext($request, $serverName, $type, beforeCommit: $this->beforeCommit);
     }
 
     private function relationshipContext(
@@ -217,6 +232,6 @@ final class ResourceHookSubscriber
         object $linkage,
         Mode $mode,
     ): HookContext {
-        return new HookContext($request, $serverName, $type, $relation, $linkage, $mode);
+        return new HookContext($request, $serverName, $type, $relation, $linkage, $mode, $this->beforeCommit);
     }
 }

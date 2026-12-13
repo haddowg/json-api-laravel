@@ -88,7 +88,11 @@ Every hook receives a `HookContext` carrying the operation's request, server nam
 the same context the events expose, so a hook can branch on the request (e.g. an authed-only
 side effect). It is a readonly value object with public properties, not getters:
 `$context->request`, `$context->serverName`, `$context->type`, and for the relationship
-hooks `$context->relation`, `$context->linkage` and `$context->mode`. `$context->request`,
+hooks `$context->relation`, `$context->linkage` and `$context->mode`. A before hook can also queue an
+entity it changed itself with `$context->validateBeforeCommit($entity)`, so its resource's
+[before-commit check](#validating-before-the-commit) runs on it. Calling it from an after hook,
+once the write has committed, throws a `LogicException`. A `HookContext` you build yourself
+queues nothing. `$context->request`,
 like an event's `request`, is the request as the client sent it, a whole number sent as
 `5.0` included. The typed, normalised values are on the hydrated model, in the values a
 field's `fillUsing()` or `deserializeUsing()` hook receives, and in an action's
@@ -102,6 +106,120 @@ They are empty for a write that sent none. `->document` is also empty when the t
 request meta for the write, as an action's `requestMeta()` is, and `->resource` is empty when
 the type declares no `resourceMeta()` for it. The raw `meta` and `data.meta` stay readable on
 `$context->request`.
+
+## Validating before the commit
+
+Some rules only hold once a request has finished writing. "A ledger with entries has exactly
+one default entry" is false halfway through an [Atomic Operations](atomic-operations.md) batch
+that adds the ledger's entries one operation at a time, and a `beforeSave` hook on the ledger
+never sees the entries anyway. Implement `ValidatesBeforeCommitInterface` on the resource and
+the package runs your check after the request's last write, inside its transaction, before it
+commits:
+
+```php
+use haddowg\JsonApi\Schema\Error\Error;
+use haddowg\JsonApi\Schema\Error\ErrorSource;
+use haddowg\JsonApiLaravel\Hook\HookContext;
+use haddowg\JsonApiLaravel\Hook\ValidatesBeforeCommitInterface;
+use haddowg\JsonApiLaravel\Validation\ValidationFailed;
+
+final class LedgerResource extends AbstractResource implements ValidatesBeforeCommitInterface
+{
+    public function validateBeforeCommit(object $entity, HookContext $context): void
+    {
+        $defaults = $entity->entries()->where('kind', 'default')->count();
+        if ($entity->entries()->exists() && $defaults !== 1) {
+            throw new ValidationFailed([new Error(
+                status: '422',
+                code: 'VALIDATION_FAILED',
+                title: 'Unprocessable Entity',
+                detail: 'A ledger with entries has exactly one default entry.',
+                source: ErrorSource::fromPointer('/data/relationships/entries'),
+            )]);
+        }
+    }
+}
+```
+
+Throwing any `JsonApiExceptionInterface` fails the request and rolls back everything it wrote.
+Write pointers relative to the entity's own resource document, such as
+`/data/attributes/name` or `/data/relationships/entries`. Every check runs even after one
+fails, and the client gets every failure in one `BeforeCommitValidationFailed` document. Each
+error gains `meta.resource`, naming the resource as `{type, id}`, or as `{type, lid}` for one a
+batch created under a `lid`. A pointer is kept only when the entity is the resource a create or
+update sent. Any other entity's error has its pointer dropped, since the request sent no
+document for it. That includes the parent of a relationship-endpoint write, whose request body
+is linkage, and anything an action changed. Inside a batch the error points into the operation
+that created or last updated the resource, or at the first operation that named it. An entity
+a check queues while the checks run was named by no operation, so its error has no pointer.
+See [atomic operations](atomic-operations.md#checks-before-the-commit).
+
+The check runs for:
+
+- every entity of the type that the request created, updated or wrote a relationship of;
+- every parent a `NamesParentsToValidateInterface` resource names, for the entities the request
+  wrote and for the members a to-many write added or removed;
+- every entity queued with `$context->validateBeforeCommit($entity)` from a before hook, or
+  with [the action context's](actions.md#validating-before-the-commit) `validateBeforeCommit()`.
+
+An entity the request deleted is never checked. Each entity is checked once, in the order it
+first came up, however many operations touched it. Eloquent keeps no identity map, so two model
+instances of one row, with the same connection, table and key, count as one entity, and the
+check receives the most recent instance the request handled. Query relations in the check, as
+the example does, rather than reading relations an earlier operation may have loaded.
+
+The check validates only. A change it makes to the entity is not saved. A throwable that isn't a
+`JsonApiExceptionInterface` rolls the request back and answers `500`, as it does from any other
+hook.
+
+A child resource names the parents whose rules it can break by implementing
+`NamesParentsToValidateInterface`:
+
+```php
+use haddowg\JsonApiLaravel\Hook\NamesParentsToValidateInterface;
+
+final class EntryResource extends AbstractResource implements NamesParentsToValidateInterface
+{
+    public function parentsToValidate(object $entity, HookContext $context): iterable
+    {
+        $ledger = $entity->ledger()->first();
+
+        return $ledger === null ? [] : [$ledger];
+    }
+}
+```
+
+`parentsToValidate()` is called for an entry the request creates, updates, deletes or writes a
+relationship of. An update or relationship write calls it on the entry as it was before the
+change and as it is after, so an entry moved from one ledger to another checks both. On an
+update the "before" entry is the same snapshot `beforeUpdate()` receives as `$original`. A
+delete calls it before the entry is deleted. Reading the parent with a query, as above, makes
+the snapshot read its own foreign key.
+
+A write of a ledger's own to-many `entries` calls it too, on each entry the write actually adds
+or removes, before and after the change. That covers the relationship endpoint, an Atomic
+Operations relationship operation, and `entries` sent in a create or update body. Moving an
+entry into ledger A through A's `entries` therefore checks the ledger it left as well as A.
+Members the write leaves where they were aren't read. The parents come up in this order: those
+named before the change, then the written entity, then those named after it.
+
+`validateBeforeCommit()` is sugar over the `BeforeCommitEvent`
+(`haddowg\JsonApiLaravel\Event\BeforeCommitEvent`, with `type`, `entity` and `context`). It is
+dispatched once for each entity above: a written entity of a type that implements the
+interface, and a named or queued entity whatever its type, so a listener can check a parent
+whose resource doesn't implement it. A request that writes only types implementing neither
+interface, and queues nothing, dispatches none. A type whose resource implements either interface needs a
+persister that implements `TransactionalDataPersisterInterface`, since a failed check has to
+roll the write back. Writing one through a persister that can't transact throws a
+`LogicException` naming the type, before anything is written. A write with no transaction that
+still leaves an entity to check, such as a `GET` action queueing one, throws a `LogicException`
+naming its type when the checks would run.
+
+A type is resolved from the entity's class when a hook names or queues it: the types the
+declared type-to-model map gives the nearest class, starting from the entity's own and walking
+up its parents. A type with no declared model, such as an in-memory one, maps to the class its
+persister instantiates. When several types match, each resource's `getType()` decides, as it does for a polymorphic relation, and a class that still maps to more
+than one type throws a `LogicException` naming it.
 
 ## Hooks vs events vs model events
 

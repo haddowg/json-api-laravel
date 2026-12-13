@@ -36,6 +36,7 @@ use haddowg\JsonApiLaravel\Console\JsonSchemaExportCommand;
 use haddowg\JsonApiLaravel\Console\OpenApiExportCommand;
 use haddowg\JsonApiLaravel\Console\OptimizeCommand;
 use haddowg\JsonApiLaravel\DataPersister\AfterCommit;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
@@ -438,9 +439,10 @@ final class JsonApiServiceProvider extends ServiceProvider
      * finds active at the start of a dispatch outside a batch, as it clears its other
      * per-request state there.
      *
-     * {@see AfterCommit} is a singleton for the same reason: the handler, the action invoker
-     * and any persister capture it at construction. Each write closes its scope whether it commits or
-     * throws, and the handler resets it at the start of each outermost dispatch.
+     * {@see AfterCommit} and {@see BeforeCommitValidation} are singletons for the same reason:
+     * the handler, the action invoker and any persister capture them at construction. Each
+     * write closes its scopes whether it commits or throws, and the handler resets them at the
+     * start of each outermost dispatch.
      *
      * The cross-store {@see InMemorySnapshotCoordinator} stays `scoped()` (the reference
      * in-memory witness's per-request snapshot holder). The
@@ -451,6 +453,12 @@ final class JsonApiServiceProvider extends ServiceProvider
     {
         $this->app->singleton(WriteTransactionContext::class);
         $this->app->singleton(AfterCommit::class);
+        $this->app->singleton(BeforeCommitValidation::class, static fn(Container $app): BeforeCommitValidation => new BeforeCommitValidation(
+            $app->make(\Illuminate\Contracts\Events\Dispatcher::class),
+            $app->make(DataPersisterRegistry::class),
+            static fn(string $server): \haddowg\JsonApi\Server\Server => $app->make(ServerRegistry::class)->get($server),
+            static fn(): array => $app->bound(ModelMapResolver::class) ? $app->make(ModelMapResolver::class)->map() : [],
+        ));
         $this->app->scoped(InMemorySnapshotCoordinator::class);
     }
 

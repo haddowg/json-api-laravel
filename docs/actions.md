@@ -579,6 +579,31 @@ connection's transaction commits. It covers queued jobs and listeners on that co
 only, while `afterCommit()` takes any callable and follows the package's write whichever
 persister the action runs on, including one with no transaction.
 
+### Validating before the commit
+
+An action that changes an entity itself, without a CRUD write, can still have that entity's
+[before-commit check](lifecycle-hooks.md#validating-before-the-commit) run on it. Queue it with
+`$context->validateBeforeCommit()`:
+
+```php
+public function handle(ActionContext $context): NoContentResponse
+{
+    $ledger = $context->entity();
+    $ledger->entries()->update(['kind' => 'normal']);
+    $context->validateBeforeCommit($ledger);
+
+    return $context->noContent();
+}
+```
+
+The check runs once the handler has returned and `AfterActionEvent` has fired, inside the
+action's transaction, before it commits. A failure rolls back everything the action wrote and
+answers the `422` (or whatever the check threw), with each error's pointer dropped, since the
+action's document isn't the entity's. Entities a CRUD write inside the action touched are
+checked too. An action is never part of an Atomic Operations batch. Queueing an entity
+from an action with no transaction, such as a `GET` action, throws a `LogicException`. An
+`ActionContext` you build yourself, as a unit test might, queues nothing.
+
 ### Recording a rejection
 
 Since 2.17 everything an action saves before it throws is rolled back, and so is what a
@@ -637,6 +662,7 @@ OpenAPI projection so the generated document matches what the handler returns.
 | `serializer()` | the serializer for the action's response type (the mount type unless `responds` names another) |
 | `filtered()` | the rows the request's filters select, for an action declaring `filters` ([above](#a-collection-action-that-takes-the-types-filters)) |
 | `afterCommit($callback)` | runs `$callback` once the action's transaction commits, or drops it on a rollback ([above](#running-code-after-the-commit)) |
+| `validateBeforeCommit($entity)` | runs `$entity`'s before-commit check before the action's transaction commits ([above](#validating-before-the-commit)) |
 
 `request()` is the request as the client sent it, so its body keeps each value as written,
 a whole number sent as `5.0` included. The typed, normalised values come from the hydrated
