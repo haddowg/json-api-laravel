@@ -38,6 +38,7 @@ use haddowg\JsonApi\Schema\ResourceIdentifier;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Authorization\Authorizer;
 use haddowg\JsonApiLaravel\DataPersister\AfterCommit;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\WriteTransaction;
@@ -115,6 +116,7 @@ final readonly class ActionInvoker
         private ?RequestScopedRelationshipLinkage $relationshipLinkage = null,
         // The declared request meta of each action and the resource meta of its input type.
         private ?RequestMetaResolver $requestMeta = null,
+        private ?BeforeCommitValidation $beforeCommit = null,
     ) {}
 
     public function invoke(CustomActionOperation $operation): DataResponse|MetaResponse|NoContentResponse|AcceptedResponse|SeeOtherResponse|ErrorResponse|RawResponse
@@ -198,6 +200,7 @@ final readonly class ActionInvoker
                 ),
             ),
             $this->afterCommit,
+            $this->beforeCommit,
         );
 
         // An action called with a writing method runs from its before event to its after event
@@ -247,7 +250,7 @@ final readonly class ActionInvoker
             $this->dispatcher?->dispatch(new AfterActionEvent($type, $operation->action(), $entity));
 
             return $response;
-        }, $this->afterCommit);
+        }, $this->afterCommit, $this->beforeCommit);
     }
 
     /**

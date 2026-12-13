@@ -84,6 +84,37 @@ a transaction the application opened holds them until the application commits. N
 > run on a rolled-back operation, put it in an After\* [hook](lifecycle-hooks.md) or an
 > `AfterCommit` callback, not a model observer. See [eloquent](eloquent.md#eloquent-model-events-still-fire).
 
+## Checks before the commit
+
+A resource implementing `ValidatesBeforeCommitInterface` is checked once every operation has
+applied and before the batch commits, so a rule that spans several operations sees the batch's
+complete state (see [lifecycle hooks](lifecycle-hooks.md#validating-before-the-commit)). The
+batch checks every entity its operations wrote, the parents they named and the entities their
+hooks queued, each once, and skips any the batch deleted. A failed check rolls the whole batch
+back, and the response carries every failure:
+
+```json
+{
+  "errors": [
+    {
+      "meta": {"resource": {"type": "ledgers", "lid": "new"}},
+      "status": "422",
+      "code": "VALIDATION_FAILED",
+      "title": "Unprocessable Entity",
+      "detail": "A ledger with entries has exactly one default entry.",
+      "source": {"pointer": "/atomic:operations/0/data/relationships/entries"}
+    }
+  ]
+}
+```
+
+Each error points into the operation that created or last updated the resource, a
+relationship operation on it included, with the check's own pointer below it. A resource no
+operation wrote, such as a parent an entry named, points at the first operation that named it,
+as `/atomic:operations/2` with nothing below, because that operation's document isn't the
+resource's. `meta.resource` names the resource by its `lid` when an operation of the batch
+created it with one, and by its `id` otherwise.
+
 ## OAuth scopes
 
 With [scope enforcement](scopes.md) on, the batch needs the endpoint's own scopes,
@@ -99,7 +130,8 @@ A successful batch is always a `200` with `atomic:results` in operation order. A
 with nothing to return, such as a `remove`, has an empty result object `{}`, so a batch of
 only bodyless operations is still a `200`, never a `204`. A failing operation aborts the whole batch: the transaction rolls back
 and the response is the failing operation's JSON:API error, rendered through the standard
-[error pipeline](errors.md).
+[error pipeline](errors.md). A [check before the commit](#checks-before-the-commit) that fails
+aborts it the same way, after the last operation.
 
 An error from `/operations` declares the extension on its `Content-Type`, as
 `application/vnd.api+json; ext="https://jsonapi.org/ext/atomic"`, only when the request named

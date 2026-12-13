@@ -28,6 +28,10 @@ _Avoid_: savepoint (a listener's own transaction nests as one inside it)
 A callable added to the `AfterCommit` service, or through `ActionContext::afterCommit()`, during a write. It runs once the outermost write transaction commits, before the After* events, and is dropped on a rollback. A write with no transaction runs its callbacks once it returns, an Atomic Operations batch once the batch commits, and outside any write a callback runs at once. While the application holds a transaction open on any resolved connection, they wait for its commit.
 _Avoid_: post-commit hook (the deferred After* dispatch an Atomic Operations batch queues)
 
+**Before-commit check**:
+A resource's `ValidatesBeforeCommitInterface::validateBeforeCommit()`, or a `BeforeCommitEvent` listener, run once a write's last step has applied and before its transaction commits, over every entity of a type implementing the interface that the write created, updated or wrote a relationship of, the parents a `NamesParentsToValidateInterface` resource names, and the entities queued through `HookContext::validateBeforeCommit()` or `ActionContext::validateBeforeCommit()`. An Atomic Operations batch runs them once, before it commits. A deleted entity is skipped, each entity is checked once, and an Eloquent model is the same entity as another instance of its row. Every failure is collected into one `BeforeCommitValidationFailed`.
+_Avoid_: deferred validation, commit hook
+
 **Reference pair**:
 The `EloquentDataProvider` and `EloquentDataPersister` that serve any type with a resolved model,
 at a priority every application provider shadows.

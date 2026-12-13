@@ -15,7 +15,9 @@ use haddowg\JsonApi\Response\RawResponse;
 use haddowg\JsonApi\Response\SeeOtherResponse;
 use haddowg\JsonApi\Serializer\SerializerInterface;
 use haddowg\JsonApi\Server\ResolvingServerInterface;
+use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataPersister\AfterCommit;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use Psr\Http\Message\StreamInterface;
 
 /**
@@ -28,8 +30,9 @@ use Psr\Http\Message\StreamInterface;
  * action) and the {@see QueryParameters}.
  *
  * {@see filtered()} reads the rows the request's filters select, for a collection action
- * that takes its type's filters, and {@see afterCommit()} runs code once the action's write
- * has committed.
+ * that takes its type's filters, {@see afterCommit()} runs code once the action's write
+ * has committed, and {@see validateBeforeCommit()} checks an entity the action changed before
+ * it commits.
  *
  * {@see serializer()} resolves the `outputType` serializer once, and the convenience
  * factories {@see data()}/{@see meta()}/{@see noContent()} pre-wire it, so the handler
@@ -56,6 +59,7 @@ final class ActionContext
     /**
      * @param (\Closure(): FilteredCollection)|null $filteredFactory builds the action's filtered rows on first use; null when the action takes no filters
      * @param AfterCommit|null                      $afterCommit     the scope the action runs in; null runs a callback at once
+     * @param BeforeCommitValidation|null           $beforeCommit    the checks the action's write runs before it commits
      */
     public function __construct(
         private readonly ResolvingServerInterface $server,
@@ -67,7 +71,26 @@ final class ActionContext
         private readonly string $responseMediaType = 'application/vnd.api+json',
         private readonly ?\Closure $filteredFactory = null,
         private readonly ?AfterCommit $afterCommit = null,
+        private readonly ?BeforeCommitValidation $beforeCommit = null,
     ) {}
+
+    /**
+     * Queues `$entity` to be checked before the action's transaction commits, as an entity a
+     * CRUD write changed is: a {@see \haddowg\JsonApiLaravel\Event\BeforeCommitEvent} is
+     * dispatched for it and its resource's
+     * {@see \haddowg\JsonApiLaravel\Hook\ValidatesBeforeCommitInterface::validateBeforeCommit()}
+     * runs once the handler returns. A failed check rolls back the action's writes.
+     *
+     * @throws \LogicException when the action runs outside a write
+     */
+    public function validateBeforeCommit(object $entity): void
+    {
+        if ($this->beforeCommit === null) {
+            throw new \LogicException('This action context was not built for a write, so it cannot queue an entity for validation before commit.');
+        }
+
+        $this->beforeCommit->queue($entity, $this->server instanceof Server ? $this->server : null, $this->descriptor->server, $this->request);
+    }
 
     /**
      * Runs `$callback` once the action's transaction commits, after the action returns and

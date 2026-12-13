@@ -39,6 +39,7 @@ use haddowg\JsonApi\Scope\ScopeEnforcer;
 use haddowg\JsonApi\Serializer\UriTypeAwareInterface;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataPersister\AfterCommit;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\TransactionalDataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\WriteTransactionContext;
@@ -146,6 +147,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
         // Set in debug mode only: checks each result's meta against its declaration.
         private readonly ?DocumentMetaResolver $documentMeta = null,
         private readonly string $serverName = ServerRegistry::DEFAULT_SERVER,
+        private readonly ?BeforeCommitValidation $beforeCommit = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
 
@@ -190,6 +192,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
         }
 
         $this->afterCommit?->open();
+        $this->beforeCommit?->open(true, true);
         $this->context->activate();
         $this->opened = true;
     }
@@ -221,6 +224,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
         // (c)/(d) build the matching core CRUD operation VO off a synthetic per-op request
         // and dispatch it through the handler IN-PROCESS (handle(), never Server::dispatch).
         $operation = WireNumbers::operation($this->buildOperation($op->opCode, $target, $data, $op->index, $op->meta), $this->server, atomic: true);
+        $this->beforeCommit?->atOperation($op->index, $op->opCode === AtomicOperationCode::Add && \is_array($data) && \is_string($data['lid'] ?? null) ? $data['lid'] : null);
         $response = $this->handler->handle($operation);
 
         // A sub-operation that resolved to a 404/400 returns an ErrorResponse rather than
@@ -246,6 +250,10 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
 
     public function commit(): void
     {
+        // Every operation has applied, so the entities they touched are checked against the
+        // whole batch's state before anything commits. A failure rolls the batch back.
+        $this->beforeCommit?->validate();
+
         // Commit each participating persister in turn. With a SINGLE persister this is
         // genuinely atomic; with MULTIPLE distinct persisters there is no two-phase commit,
         // so a later commit failure rolls back the not-yet-committed ones and re-raises.
@@ -271,6 +279,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
         // exception is caught + logged and the remaining hooks still run. The context is
         // ALWAYS deactivated.
         $this->opened = false;
+        $this->beforeCommit?->commit();
         try {
             $this->afterCommit?->commit();
             $this->context->drain(function (\Throwable $throwable): void {
@@ -295,6 +304,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
                 $persister->rollback();
             }
             $this->afterCommit?->discard();
+            $this->beforeCommit?->discard();
             $this->opened = false;
         }
 

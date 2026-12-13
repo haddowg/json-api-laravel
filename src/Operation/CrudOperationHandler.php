@@ -98,6 +98,7 @@ use haddowg\JsonApiLaravel\Authorization\ViewableRows;
 use haddowg\JsonApiLaravel\DataPersister\AcceptedForProcessing;
 use haddowg\JsonApiLaravel\DataPersister\AfterCommit;
 use haddowg\JsonApiLaravel\DataPersister\AsyncWriteNotAllowedInAtomicOperation;
+use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\PositionColumn;
@@ -311,6 +312,8 @@ final class CrudOperationHandler implements OperationHandlerInterface
         private readonly ?DocumentMetaResolver $documentMeta = null,
         // The declared request and resource object meta each write is validated against.
         private readonly ?RequestMetaResolver $requestMeta = null,
+        // Checks the entities a write touched once its last write applied, before it commits.
+        private readonly ?BeforeCommitValidation $beforeCommit = null,
     ) {}
 
     /**
@@ -335,6 +338,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // in this long-lived handler; its callbacks must never run in this one.
         if ($this->depth === 0) {
             $this->afterCommit?->reset();
+            $this->beforeCommit?->reset();
             // Nor may an earlier request's pivot pages stand in for this one's.
             $this->providers->forgetPivotMaps();
         }
@@ -612,6 +616,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $this->afterCommit,
             $this->documentMeta?->checks() === true ? $this->documentMeta : null,
             $this->serverName($request),
+            $this->beforeCommit,
         );
 
         $this->inBatch = true;
@@ -2233,6 +2238,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // — no orphaned, partially-related resource. This restores the atomicity the bundle's
         // single flush guarantees, despite the Eloquent PK-before-join reordering; a
         // non-transactional persister runs the closure directly (it owns its own atomicity).
+        $this->guardBeforeCommit($server, $type, $persister);
         $entity = $this->transact($persister, function () use ($persister, $type, $entity, $beforeCreate, $deferred, $body, $server, $request, $resource): object {
             $entity = $this->applyRelationships($persister, $type, $entity, $beforeCreate, $body, true, $server, $request, flush: false);
 
@@ -2276,6 +2282,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
             $this->applyRelationships($persister, $type, $created, $deferred, $body, true, $server, $request, flush: true);
             $this->writeLinkRows($server, $created, $request);
+            $this->recordWrite($server, $type, $created, $request, created: true);
 
             return $created;
         }, \array_column($relationships, 'relation'));
@@ -2403,6 +2410,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // back to its pre-hydration state — the in-memory analogue of Eloquent's
         // rollback-on-throw, keeping the two providers' failed-write semantics identical.
         $hydrator = $server->hydratorFor($type);
+        $this->guardBeforeCommit($server, $type, $persister);
         $entity = $this->transact($persister, function () use ($hydrator, $body, $resource, $type, $persister, $entity, $original, $request, $relationships, $server, $serverName): object {
             // The embedded associations apply on the loaded (keyed) parent BEFORE hydration,
             // each gated by the relation's request-aware `cannot*` flags in Mode::Replace —
@@ -2434,6 +2442,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $updated = $persister->update($type, $entity);
             if (!$updated instanceof AcceptedForProcessing) {
                 $this->writeLinkRows($server, $updated, $request);
+                $this->recordWrite($server, $type, $updated, $request, before: $this->parentsBefore($server, $type, $original, $request));
             }
 
             return $updated;
@@ -2538,8 +2547,17 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // — a delete guard's natural seam, e.g. a 409 when the resource is referenced), then
         // the delete, in one transaction: a write the gate made is undone when the delete fails.
         $persister = $this->persisters->forType($type);
-        $this->transact($persister, function () use ($type, $request, $entity, $persister): void {
+        if ($server instanceof Server) {
+            $this->guardBeforeCommit($server, $type, $persister);
+        }
+        $this->transact($persister, function () use ($type, $request, $entity, $persister, $server): void {
             $this->dispatch(new BeforeDeleteEvent($type, $request, $entity, $this->serverName($request)));
+
+            if ($this->beforeCommit !== null && $server instanceof Server) {
+                $serverName = $this->serverName($request);
+                $this->beforeCommit->nameParents($entity, $type, $server, $serverName, $request);
+                $this->beforeCommit->deleted($entity, $type, $server, $serverName, $request);
+            }
 
             $persister->delete($type, $entity);
         });
@@ -2678,8 +2696,10 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // it back, with anything a before listener wrote.
         $persister = $this->persisters->forType($type);
         $resource = $server->hasResourceFor($type) ? $server->resourceFor($type) : null;
+        $this->guardBeforeCommit($server, $type, $persister);
         $parent = $this->transact($persister, function () use ($persister, $type, $parent, $relation, $linkage, $applied, $mode, $serverName, $resource, $server, $request): object {
             $this->dispatch(new BeforeRelationshipMutateEvent($type, $request, $parent, $relation, $linkage, $mode, $this->serverName($request)));
+            $parentsBefore = $this->parentsBefore($server, $type, $parent, $request);
 
             $this->queueLinkRowWrite($server, $parent, $relation, $applied, $mode, $request);
             $changed = match (true) {
@@ -2698,6 +2718,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 $this->validator->validateEntity($resource, $changed, false);
             }
             $this->gateMutate($type, $changed, $relation, $serverName);
+            $this->recordWrite($server, $type, $changed, $request, before: $parentsBefore);
 
             return $changed;
         }, [$relation]);
@@ -3680,7 +3701,46 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $write = fn(): mixed => WriteTransaction::run($related, $this->txContext, $inner);
         }
 
-        return WriteTransaction::run($persister, $this->txContext, $write, $this->afterCommit);
+        return WriteTransaction::run($persister, $this->txContext, $write, $this->afterCommit, $this->beforeCommit);
+    }
+
+    /**
+     * Refuses a single write of a type checked before commit whose persister can't roll it
+     * back, before anything is written. A batch refuses such a persister itself.
+     */
+    private function guardBeforeCommit(Server $server, string $type, DataPersisterInterface $persister): void
+    {
+        if (!($this->txContext?->isActive() ?? false)) {
+            $this->beforeCommit?->assertTransactional($server, $type, $persister);
+        }
+    }
+
+    /**
+     * The parents `$type`'s resource names for `$entity` as it is before the write changes it.
+     *
+     * @return list<object>
+     */
+    private function parentsBefore(Server $server, string $type, object $entity, JsonApiRequestInterface $request): array
+    {
+        return $this->beforeCommit?->parentsOf($entity, $type, $server, $this->serverName($request), $request) ?? [];
+    }
+
+    /**
+     * Records an entity the write created, updated or mutated a relationship of, to be checked
+     * before the write commits, with the parents its resource names before and after the change.
+     *
+     * @param list<object> $before the parents named before the change
+     */
+    private function recordWrite(Server $server, string $type, object $entity, JsonApiRequestInterface $request, bool $created = false, array $before = []): void
+    {
+        if ($this->beforeCommit === null) {
+            return;
+        }
+
+        $serverName = $this->serverName($request);
+        $this->beforeCommit->nameParents($entity, $type, $server, $serverName, $request, $before);
+        $this->beforeCommit->written($entity, $type, $server, $serverName, $request, $this->depth === 1 && !$this->inBatch, $created);
+        $this->beforeCommit->nameParents($entity, $type, $server, $serverName, $request);
     }
 
     /**
