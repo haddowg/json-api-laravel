@@ -6,6 +6,7 @@ namespace Workbench\App\BeforeCommit;
 
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\Accessor;
+use haddowg\JsonApi\Resource\Field\HasMany;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Schema\Error\Error;
@@ -29,6 +30,7 @@ final class BcLedgerResource extends AbstractResource implements ValidatesBefore
         return [
             Id::make(),
             Str::make('name'),
+            HasMany::make('entries', 'bcEntries'),
         ];
     }
 

@@ -81,15 +81,13 @@ final class ActionContext
      * {@see \haddowg\JsonApiLaravel\Hook\ValidatesBeforeCommitInterface::validateBeforeCommit()}
      * runs once the handler returns. A failed check rolls back the action's writes.
      *
-     * @throws \LogicException when the action runs outside a write
+     * A context built without the package's collector queues nothing.
+     *
+     * @throws \LogicException when called once the action's write has ended
      */
     public function validateBeforeCommit(object $entity): void
     {
-        if ($this->beforeCommit === null) {
-            throw new \LogicException('This action context was not built for a write, so it cannot queue an entity for validation before commit.');
-        }
-
-        $this->beforeCommit->queue($entity, $this->server instanceof Server ? $this->server : null, $this->descriptor->server, $this->request);
+        $this->beforeCommit?->queue($entity, $this->server instanceof Server ? $this->server : null, $this->descriptor->server, $this->request);
     }
 
     /**

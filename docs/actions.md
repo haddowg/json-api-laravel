@@ -600,9 +600,9 @@ The check runs once the handler has returned and `AfterActionEvent` has fired, i
 action's transaction, before it commits. A failure rolls back everything the action wrote and
 answers the `422` (or whatever the check threw), with each error's pointer dropped, since the
 action's document isn't the entity's. Entities a CRUD write inside the action touched are
-checked too. An action is never part of an Atomic Operations batch. Queueing an entity of a type
-that implements `ValidatesBeforeCommitInterface` from an action with no transaction, such as a
-`GET` action, throws a `LogicException`.
+checked too. An action is never part of an Atomic Operations batch. Queueing an entity
+from an action with no transaction, such as a `GET` action, throws a `LogicException`. An
+`ActionContext` you build yourself, as a unit test might, queues nothing.
 
 ### Recording a rejection
 

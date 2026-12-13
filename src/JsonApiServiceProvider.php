@@ -457,6 +457,7 @@ final class JsonApiServiceProvider extends ServiceProvider
             $app->make(\Illuminate\Contracts\Events\Dispatcher::class),
             $app->make(DataPersisterRegistry::class),
             static fn(string $server): \haddowg\JsonApi\Server\Server => $app->make(ServerRegistry::class)->get($server),
+            static fn(): array => $app->bound(ModelMapResolver::class) ? $app->make(ModelMapResolver::class)->map() : [],
         ));
         $this->app->scoped(InMemorySnapshotCoordinator::class);
     }

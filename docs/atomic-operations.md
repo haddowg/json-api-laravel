@@ -113,7 +113,10 @@ relationship operation on it included, with the check's own pointer below it. A 
 operation wrote, such as a parent an entry named, points at the first operation that named it,
 as `/atomic:operations/2` with nothing below, because that operation's document isn't the
 resource's. `meta.resource` names the resource by its `lid` when an operation of the batch
-created it with one, and by its `id` otherwise.
+created it with one, and by its `id` otherwise. An entity a check queues while the checks run
+was named by no operation, so its error carries `meta.resource` and no pointer. Errors come in
+the order their entities came up: a moved entry's former ledger, then the ledger the operation
+wrote, then the entry's new ledger.
 
 ## OAuth scopes
 

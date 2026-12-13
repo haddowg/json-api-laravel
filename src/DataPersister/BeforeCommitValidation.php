@@ -58,6 +58,11 @@ final class BeforeCommitValidation
     private ?string $lid = null;
 
     /**
+     * Whether the checks are running, so an entity a check queues was named by no operation.
+     */
+    private bool $checking = false;
+
+    /**
      * The class each type's persister instantiates, by server and type.
      *
      * @var array<int, array<string, ?string>>
@@ -65,12 +70,14 @@ final class BeforeCommitValidation
     private array $classes = [];
 
     /**
-     * @param (\Closure(string): Server)|null $servers resolves a server by name
+     * @param (\Closure(string): Server)|null                    $servers  resolves a server by name
+     * @param (\Closure(): array<string, class-string>)|null $modelMap the declared type-to-model map
      */
     public function __construct(
         private readonly ?Dispatcher $dispatcher = null,
         private readonly ?DataPersisterRegistry $persisters = null,
         private readonly ?\Closure $servers = null,
+        private readonly ?\Closure $modelMap = null,
     ) {}
 
     /**
@@ -123,7 +130,9 @@ final class BeforeCommitValidation
     public function queue(object $entity, ?Server $server, string $serverName, JsonApiRequestInterface $request): void
     {
         $entry = $this->entry($entity, null, $server, $serverName, $request, true);
-        $entry->namedBy ??= $this->operation;
+        if (!$this->checking) {
+            $entry->namedBy ??= $this->operation;
+        }
     }
 
     /**
@@ -159,6 +168,14 @@ final class BeforeCommitValidation
     }
 
     /**
+     * Whether `$type`'s resource names parents to check.
+     */
+    public function namesParents(Server $server, string $type): bool
+    {
+        return $server->hasResourceFor($type) && $server->resourceFor($type) instanceof NamesParentsToValidateInterface;
+    }
+
+    /**
      * Refuses, before anything is written, a write of a type that is checked before commit
      * when its persister can't roll the write back.
      *
@@ -187,27 +204,32 @@ final class BeforeCommitValidation
         $errors = [];
         $headers = null;
         $first = null;
-        // A check may queue more entities into this scope, so the loop reads it afresh.
-        for ($i = 0; $i < \count($this->scopes[0]['checked']); ++$i) {
-            $entry = $this->scopes[0]['entries'][$this->scopes[0]['checked'][$i]];
-            if ($entry->deleted) {
-                continue;
-            }
+        $this->checking = true;
+        try {
+            // A check may queue more entities into this scope, so the loop reads it afresh.
+            for ($i = 0; $i < \count($this->scopes[0]['checked']); ++$i) {
+                $entry = $this->scopes[0]['entries'][$this->scopes[0]['checked'][$i]];
+                if ($entry->deleted) {
+                    continue;
+                }
 
-            $server = $entry->server ??= $this->server($entry->serverName);
-            $type = $entry->type ??= $this->typeOf($entry->entity, $server);
-            if (!$this->scopes[0]['transactional'] && $server->hasResourceFor($type) && $server->resourceFor($type) instanceof ValidatesBeforeCommitInterface) {
-                throw self::notTransactional($type, null);
-            }
+                $server = $entry->server ??= $this->server($entry->serverName);
+                $type = $entry->type ??= $this->typeOf($entry->entity, $server);
+                if (!$this->scopes[0]['transactional']) {
+                    throw self::notTransactional($type, null);
+                }
 
-            try {
-                $this->check($entry, $type, $server);
-            } catch (JsonApiExceptionInterface $exception) {
-                $located = $this->locate($exception, $entry, $type, $server);
-                $errors = [...$errors, ...$located->getErrors()];
-                $headers ??= $located->responseHeaders();
-                $first ??= $exception;
+                try {
+                    $this->check($entry, $type, $server);
+                } catch (JsonApiExceptionInterface $exception) {
+                    $located = $this->locate($exception, $entry, $type, $server);
+                    $errors = [...$errors, ...$located->getErrors()];
+                    $headers ??= $located->responseHeaders();
+                    $first ??= $exception;
+                }
             }
+        } finally {
+            $this->checking = false;
         }
 
         if ($errors !== []) {
@@ -362,17 +384,20 @@ final class BeforeCommitValidation
     }
 
     /**
-     * The type `$server` serves `$entity` as: the type whose persister instantiates its class,
-     * narrowed by each candidate's `getType()` as a polymorphic relation narrows its members.
+     * The type `$server` serves `$entity` as: the types the declared type-to-model map, or
+     * each type's persister, gives the entity's nearest class, narrowed by each candidate's
+     * `getType()` as a polymorphic relation narrows its members.
      *
      * @throws \LogicException when no type, or more than one, serves the entity
      */
     private function typeOf(object $entity, Server $server): string
     {
         $candidates = [];
-        foreach ($server->resources()->types() as $type) {
-            if ($this->classOf($server, $type) === $entity::class) {
-                $candidates[] = $type;
+        for ($class = $entity::class; $class !== false && $candidates === []; $class = \get_parent_class($class)) {
+            foreach ($server->resources()->types() as $type) {
+                if ($this->classOf($server, $type) === $class) {
+                    $candidates[] = $type;
+                }
             }
         }
 
@@ -400,9 +425,10 @@ final class BeforeCommitValidation
     {
         $classes = &$this->classes[\spl_object_id($server)];
         if (!\is_array($classes) || !\array_key_exists($type, $classes)) {
-            $classes[$type] = $this->persisters !== null && $this->persisters->supportsType($type)
+            $declared = $this->modelMap !== null ? (($this->modelMap)()[$type] ?? null) : null;
+            $classes[$type] = $declared ?? ($this->persisters !== null && $this->persisters->supportsType($type)
                 ? $this->persisters->forType($type)->instantiate($type)::class
-                : null;
+                : null);
         }
 
         return $classes[$type];

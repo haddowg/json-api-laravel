@@ -48,15 +48,13 @@ final readonly class HookContext
      * runs. Use it from a before hook for an entity the hook changed itself. Inside an Atomic
      * Operations batch the entity joins the batch's checks.
      *
+     * A context built without the package's collector queues nothing.
+     *
      * @throws \LogicException outside a write, such as from an after hook
      */
     public function validateBeforeCommit(object $entity): void
     {
-        if ($this->beforeCommit === null) {
-            throw new \LogicException('This hook context was not built for a write, so it cannot queue an entity for validation before commit.');
-        }
-
-        $this->beforeCommit->queue($entity, null, $this->serverName, $this->request);
+        $this->beforeCommit?->queue($entity, null, $this->serverName, $this->request);
     }
 
     /**

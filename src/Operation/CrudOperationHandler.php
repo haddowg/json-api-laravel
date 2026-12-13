@@ -2239,7 +2239,8 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // single flush guarantees, despite the Eloquent PK-before-join reordering; a
         // non-transactional persister runs the closure directly (it owns its own atomicity).
         $this->guardBeforeCommit($server, $type, $persister);
-        $entity = $this->transact($persister, function () use ($persister, $type, $entity, $beforeCreate, $deferred, $body, $server, $request, $resource): object {
+        $entity = $this->transact($persister, function () use ($persister, $type, $entity, $beforeCreate, $deferred, $body, $server, $request, $resource, $relationships): object {
+            [$membersBefore, $members] = $this->membersBefore($server, $entity, $relationships, $request, true);
             $entity = $this->applyRelationships($persister, $type, $entity, $beforeCreate, $body, true, $server, $request, flush: false);
 
             // Core's hydrator applies the id policy (client vs server-generated; a wrong
@@ -2282,7 +2283,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
             $this->applyRelationships($persister, $type, $created, $deferred, $body, true, $server, $request, flush: true);
             $this->writeLinkRows($server, $created, $request);
-            $this->recordWrite($server, $type, $created, $request, created: true);
+            $this->recordWrite($server, $type, $created, $request, $this->depth === 1 && !$this->inBatch, created: true, before: $membersBefore, members: $members);
 
             return $created;
         }, \array_column($relationships, 'relation'));
@@ -2415,6 +2416,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             // The embedded associations apply on the loaded (keyed) parent BEFORE hydration,
             // each gated by the relation's request-aware `cannot*` flags in Mode::Replace —
             // the same `403` a PATCH …/relationships/{rel} would raise.
+            [$membersBefore, $members] = $this->membersBefore($server, $entity, $relationships, $request, false);
             $entity = $this->applyRelationships($persister, $type, $entity, $relationships, $body, false, $server, $request, flush: false);
 
             $entity = $hydrator->hydrate($this->datesInStorageZone($resource, $entity, $this->withoutRelationships($body)), $entity);
@@ -2442,7 +2444,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $updated = $persister->update($type, $entity);
             if (!$updated instanceof AcceptedForProcessing) {
                 $this->writeLinkRows($server, $updated, $request);
-                $this->recordWrite($server, $type, $updated, $request, before: $this->parentsBefore($server, $type, $original, $request));
+                $this->recordWrite($server, $type, $updated, $request, $this->depth === 1 && !$this->inBatch, before: [...$this->parentsBefore($server, $type, $original, $request), ...$membersBefore], members: $members);
             }
 
             return $updated;
@@ -2700,6 +2702,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         $parent = $this->transact($persister, function () use ($persister, $type, $parent, $relation, $linkage, $applied, $mode, $serverName, $resource, $server, $request): object {
             $this->dispatch(new BeforeRelationshipMutateEvent($type, $request, $parent, $relation, $linkage, $mode, $this->serverName($request)));
             $parentsBefore = $this->parentsBefore($server, $type, $parent, $request);
+            [$membersBefore, $members] = $this->membersBefore($server, $parent, [['relation' => $relation, 'linkage' => $applied, 'mode' => $mode]], $request, false);
 
             $this->queueLinkRowWrite($server, $parent, $relation, $applied, $mode, $request);
             $changed = match (true) {
@@ -2718,7 +2721,8 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 $this->validator->validateEntity($resource, $changed, false);
             }
             $this->gateMutate($type, $changed, $relation, $serverName);
-            $this->recordWrite($server, $type, $changed, $request, before: $parentsBefore);
+            // The request's document is linkage, not the parent's resource, so the parent is never primary.
+            $this->recordWrite($server, $type, $changed, $request, false, before: [...$parentsBefore, ...$membersBefore], members: $members);
 
             return $changed;
         }, [$relation]);
@@ -3727,11 +3731,13 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
     /**
      * Records an entity the write created, updated or mutated a relationship of, to be checked
-     * before the write commits, with the parents its resource names before and after the change.
+     * before the write commits: the parents named before the change, then the entity, then the
+     * parents its resource and each added or removed member's resource name after it.
      *
-     * @param list<object> $before the parents named before the change
+     * @param list<object>                      $before  the parents named before the change
+     * @param list<array{0: string, 1: string}> $members the to-many members the write added or removed, as `[type, id]`
      */
-    private function recordWrite(Server $server, string $type, object $entity, JsonApiRequestInterface $request, bool $created = false, array $before = []): void
+    private function recordWrite(Server $server, string $type, object $entity, JsonApiRequestInterface $request, bool $primary, bool $created = false, array $before = [], array $members = []): void
     {
         if ($this->beforeCommit === null) {
             return;
@@ -3739,8 +3745,76 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
         $serverName = $this->serverName($request);
         $this->beforeCommit->nameParents($entity, $type, $server, $serverName, $request, $before);
-        $this->beforeCommit->written($entity, $type, $server, $serverName, $request, $this->depth === 1 && !$this->inBatch, $created);
+        $this->beforeCommit->written($entity, $type, $server, $serverName, $request, $primary, $created);
         $this->beforeCommit->nameParents($entity, $type, $server, $serverName, $request);
+        foreach ($members as [$memberType, $id]) {
+            $member = $this->providers->forType($memberType)->fetchOne($memberType, $id);
+            if ($member !== null) {
+                $this->beforeCommit->nameParents($member, $memberType, $server, $serverName, $request);
+            }
+        }
+    }
+
+    /**
+     * The to-many members the relationship writes add to or remove from `$parent` whose
+     * resources name parents, and the parents each names before the write.
+     *
+     * @param iterable<array{relation: RelationInterface, linkage: ToOneRelationship|ToManyRelationship, mode?: Mode}> $writes
+     *
+     * @return array{0: list<object>, 1: list<array{0: string, 1: string}>}
+     */
+    private function membersBefore(Server $server, object $parent, iterable $writes, JsonApiRequestInterface $request, bool $creating): array
+    {
+        if ($this->beforeCommit === null) {
+            return [[], []];
+        }
+
+        $pairs = [];
+        foreach ($writes as $write) {
+            $relation = $write['relation'];
+            $linkage = $write['linkage'];
+            $mode = $write['mode'] ?? Mode::Replace;
+            if (!$linkage instanceof ToManyRelationship) {
+                continue;
+            }
+            $named = \array_filter($relation->relatedTypes(), fn(string $relatedType): bool => $this->beforeCommit->namesParents($server, $relatedType));
+            if ($named === []) {
+                continue;
+            }
+
+            $current = [];
+            foreach ($creating ? [] : $this->currentMembers($relation, $parent, $server, $request) as [$memberType, $id]) {
+                $current[$memberType . "\0" . $id] = [$memberType, $id];
+            }
+            $incoming = [];
+            foreach ($linkage->resourceIdentifiers as $identifier) {
+                if ($identifier->id !== null && $identifier->id !== '') {
+                    $incoming[$identifier->type . "\0" . $identifier->id] = [$identifier->type, $identifier->id];
+                }
+            }
+
+            $changed = match ($mode) {
+                Mode::Add => \array_diff_key($incoming, $current),
+                Mode::Remove => \array_intersect_key($incoming, $current),
+                Mode::Replace => [...\array_diff_key($incoming, $current), ...\array_diff_key($current, $incoming)],
+            };
+            foreach ($changed as $key => $pair) {
+                if (\in_array($pair[0], $named, true)) {
+                    $pairs[$key] = $pair;
+                }
+            }
+        }
+
+        $before = [];
+        $serverName = $this->serverName($request);
+        foreach ($pairs as [$memberType, $id]) {
+            $member = $this->providers->forType($memberType)->fetchOne($memberType, $id);
+            if ($member !== null) {
+                $before = [...$before, ...$this->beforeCommit->parentsOf($member, $memberType, $server, $serverName, $request)];
+            }
+        }
+
+        return [$before, \array_values($pairs)];
     }
 
     /**

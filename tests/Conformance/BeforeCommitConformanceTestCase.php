@@ -234,6 +234,77 @@ abstract class BeforeCommitConformanceTestCase extends Orchestra
     }
 
     #[Test]
+    public function addingAnEntryToALedgerChecksTheLedgerItLeft(): void
+    {
+        $response = $this->jsonApi()->withDocument(['data' => [['type' => 'bcEntries', 'id' => '1']]])
+            ->post('/api/bcLedgers/2/relationships/entries')
+            ->assertStatus(422);
+
+        self::assertSame([
+            $this->error(self::NO_DEFAULT, null, ['type' => 'bcLedgers', 'id' => '1']),
+            $this->error(self::TWO_DEFAULTS, null, ['type' => 'bcLedgers', 'id' => '2']),
+        ], $response->json('errors'));
+        self::assertSame(['1', '2'], BcScenario::$checked);
+        self::assertSame('1', $this->ledgerOf('1'));
+    }
+
+    #[Test]
+    public function removingAnEntryFromALedgerChecksItOnce(): void
+    {
+        $response = $this->jsonApi()->withDocument(['data' => [['type' => 'bcEntries', 'id' => '1']]])
+            ->delete('/api/bcLedgers/1/relationships/entries')
+            ->assertStatus(422);
+
+        self::assertSame([$this->error(self::NO_DEFAULT, null, ['type' => 'bcLedgers', 'id' => '1'])], $response->json('errors'));
+        self::assertSame(['1'], BcScenario::$checked);
+        self::assertSame('1', $this->ledgerOf('1'));
+    }
+
+    #[Test]
+    public function anUpdateReplacingALedgersEntriesChecksTheLedgersTheyLeft(): void
+    {
+        $response = $this->jsonApi()->withDocument(['data' => [
+            'type' => 'bcLedgers',
+            'id' => '2',
+            'relationships' => ['entries' => ['data' => [['type' => 'bcEntries', 'id' => '3'], ['type' => 'bcEntries', 'id' => '1']]]],
+        ]])->patch('/api/bcLedgers/2')->assertStatus(422);
+
+        self::assertSame([
+            $this->error(self::NO_DEFAULT, null, ['type' => 'bcLedgers', 'id' => '1']),
+            $this->error(self::TWO_DEFAULTS, '/data/relationships/entries', ['type' => 'bcLedgers', 'id' => '2']),
+        ], $response->json('errors'));
+        self::assertSame('1', $this->ledgerOf('1'));
+    }
+
+    #[Test]
+    public function aCreateTakingEntriesChecksTheLedgersTheyLeft(): void
+    {
+        $response = $this->jsonApi()->withDocument(['data' => [
+            'type' => 'bcLedgers',
+            'attributes' => ['name' => 'third'],
+            'relationships' => ['entries' => ['data' => [['type' => 'bcEntries', 'id' => '1']]]],
+        ]])->post('/api/bcLedgers')->assertStatus(422);
+
+        self::assertSame([$this->error(self::NO_DEFAULT, null, ['type' => 'bcLedgers', 'id' => '1'])], $response->json('errors'));
+        self::assertSame(['first', 'second', 'invalid'], $this->ledgerNames());
+        self::assertSame('1', $this->ledgerOf('1'));
+    }
+
+    #[Test]
+    public function aBatchMovingAnEntryReportsTheLedgerItLeftBeforeTheLedgerItJoined(): void
+    {
+        $response = $this->atomic([
+            ['op' => 'add', 'ref' => ['type' => 'bcLedgers', 'id' => '2', 'relationship' => 'entries'], 'data' => [['type' => 'bcEntries', 'id' => '1']]],
+        ])->assertStatus(422);
+
+        self::assertSame([
+            $this->error(self::NO_DEFAULT, '/atomic:operations/0', ['type' => 'bcLedgers', 'id' => '1']),
+            $this->error(self::TWO_DEFAULTS, '/atomic:operations/0/data/relationships/entries', ['type' => 'bcLedgers', 'id' => '2']),
+        ], $response->json('errors'));
+        self::assertSame('1', $this->ledgerOf('1'));
+    }
+
+    #[Test]
     public function aWritingActionQueuesTheLedgerItChanged(): void
     {
         $response = $this->jsonApi()->withHeader('Content-Type', 'application/vnd.api+json')->post('/api/bcLedgers/1/-actions/spoil')->assertStatus(422);

@@ -64,6 +64,32 @@ final class BeforeCommitValidationTest extends TestCase
     }
 
     #[Test]
+    public function anEntityACheckQueuesIsNamedByNoOperation(): void
+    {
+        [$validation, $server] = $this->wiring([BcUnitWidgetResource::class => BcUnitWidget::class, BcUnitGadgetResource::class => BcUnitGadget::class]);
+
+        $validation->open(true, true);
+        $validation->atOperation(2);
+        $validation->queue(new BcUnitGadget(), $server, 'default', $this->createStub(JsonApiRequestInterface::class));
+
+        try {
+            $validation->validate();
+            self::fail('The queued widget passed its check.');
+        } catch (BeforeCommitValidationFailed $failed) {
+            self::assertNull($failed->getErrors()[0]->source);
+            self::assertSame(['resource' => ['type' => 'bcUnitWidgets', 'id' => 'queued']], $failed->getErrors()[0]->meta);
+        }
+    }
+
+    #[Test]
+    public function aHandBuiltContextQueuesNothing(): void
+    {
+        (new HookContext($this->createStub(JsonApiRequestInterface::class), 'default', 'bcUnitWidgets'))->validateBeforeCommit(new BcUnitWidget());
+
+        self::assertSame([], self::$checked);
+    }
+
+    #[Test]
     public function aClassTwoTypesWriteIsAmbiguous(): void
     {
         [$validation, $server] = $this->wiring([BcUnitWidgetResource::class => BcUnitWidget::class, BcUnitGadgetResource::class => BcUnitWidget::class]);
@@ -142,7 +168,7 @@ final class BeforeCommitValidationTest extends TestCase
             $persisters[] = new InMemoryDataPersister($resource::$type, new InMemoryStore(), static fn(): object => new $class());
         }
 
-        return [new BeforeCommitValidation(null, new DataPersisterRegistry($persisters)), $server];
+        return [new BeforeCommitValidation(null, new DataPersisterRegistry($persisters), static fn(): Server => $server), $server];
     }
 }
 
@@ -174,12 +200,17 @@ final class BcUnitWidgetResource extends AbstractResource implements ValidatesBe
     }
 }
 
-final class BcUnitGadgetResource extends AbstractResource
+final class BcUnitGadgetResource extends AbstractResource implements ValidatesBeforeCommitInterface
 {
     public static string $type = 'bcUnitGadgets';
 
     public function fields(): array
     {
         return [Id::make()];
+    }
+
+    public function validateBeforeCommit(object $entity, HookContext $context): void
+    {
+        $context->validateBeforeCommit(new BcUnitWidget('queued'));
     }
 }

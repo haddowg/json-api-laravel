@@ -14,6 +14,9 @@ final class BcScenario
     /** @var (\Closure(object): list<string>)|null the kinds of a ledger's entries */
     public static ?\Closure $kindsOf = null;
 
+    /** @var (\Closure(BcLedger): list<BcEntry>)|null an in-memory ledger's entries */
+    public static ?\Closure $entriesOf = null;
+
     /** @var (\Closure(string): ?object)|null a ledger by id */
     public static ?\Closure $ledger = null;
 

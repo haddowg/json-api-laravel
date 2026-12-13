@@ -38,7 +38,6 @@ final class BcInMemoryServiceProvider extends ServiceProvider
         $second = new BcLedger('2', 'second');
         $ledgers = new InMemoryDataProvider('bcLedgers', ['1' => $first, '2' => $second, '3' => new BcLedger('3', 'invalid')], identify: self::identify(), assignId: self::assignId(), coordinator: $coordinator);
         JsonApi::provider($ledgers);
-        JsonApi::persister(new InMemoryDataPersister('bcLedgers', $ledgers->store(), static fn(): BcLedger => new BcLedger()));
 
         $entries = new InMemoryDataProvider(
             'bcEntries',
@@ -48,7 +47,12 @@ final class BcInMemoryServiceProvider extends ServiceProvider
             coordinator: $coordinator,
         );
         JsonApi::provider($entries);
-        $resolver = static fn(string $type, string $id): ?object => $type === 'bcLedgers' ? $ledgers->store()->find($id) : null;
+        $resolver = static fn(string $type, string $id): ?object => match ($type) {
+            'bcLedgers' => $ledgers->store()->find($id),
+            'bcEntries' => $entries->store()->find($id),
+            default => null,
+        };
+        JsonApi::persister(new InMemoryDataPersister('bcLedgers', $ledgers->store(), static fn(): BcLedger => new BcLedger(), $resolver));
         JsonApi::persister(new InMemoryDataPersister('bcEntries', $entries->store(), static fn(): BcEntry => new BcEntry(), $resolver));
 
         $notes = new InMemoryDataProvider('bcNotes', [], identify: self::identify(), assignId: self::assignId(), coordinator: $coordinator);
@@ -60,15 +64,20 @@ final class BcInMemoryServiceProvider extends ServiceProvider
         JsonApi::persister(new NonTransactionalPersister('bcLoose', new InMemoryDataPersister('bcLoose', $loose->store(), static fn(): BcNote => new BcNote())));
 
         BcScenario::$ledger = static fn(string $id): ?object => $ledgers->store()->find($id);
-        BcScenario::$kindsOf = static function (object $ledger) use ($entries): array {
-            $kinds = [];
+        BcScenario::$entriesOf = static function (BcLedger $ledger) use ($entries): array {
+            $held = [];
             foreach ($entries->store()->all() as $entry) {
-                if ($entry instanceof BcEntry && $entry->ledger !== null && $ledger instanceof BcLedger && $entry->ledger->id === $ledger->id) {
-                    $kinds[] = $entry->kind;
+                if ($entry instanceof BcEntry && $entry->ledger !== null && $entry->ledger->id === $ledger->id) {
+                    $held[] = $entry;
                 }
             }
 
-            return $kinds;
+            return $held;
+        };
+        BcScenario::$kindsOf = static function (object $ledger): array {
+            \assert($ledger instanceof BcLedger && BcScenario::$entriesOf !== null);
+
+            return \array_map(static fn(BcEntry $entry): string => $entry->kind, (BcScenario::$entriesOf)($ledger));
         };
     }
 
