@@ -90,6 +90,23 @@ final class BeforeCommitValidationTest extends TestCase
     }
 
     #[Test]
+    public function aSubclassResolvesToTheTypeMappedToItsParentClass(): void
+    {
+        $validation = $this->mapped([BcUnitWidgetResource::class => BcUnitBase::class]);
+
+        $this->expectCheckedAs($validation, new BcUnitChild('7'), 'bcUnitWidgets');
+    }
+
+    #[Test]
+    public function aSubclassResolvesToTheNearestMappedClass(): void
+    {
+        $validation = $this->mapped([BcUnitWidgetResource::class => BcUnitBase::class, BcUnitGadgetResource::class => BcUnitChild::class]);
+
+        $this->expectCheckedAs($validation, new BcUnitChild('7'), 'bcUnitGadgets');
+        $this->expectCheckedAs($validation, new BcUnitBase('8'), 'bcUnitWidgets');
+    }
+
+    #[Test]
     public function aClassTwoTypesWriteIsAmbiguous(): void
     {
         [$validation, $server] = $this->wiring([BcUnitWidgetResource::class => BcUnitWidget::class, BcUnitGadgetResource::class => BcUnitWidget::class]);
@@ -155,6 +172,43 @@ final class BeforeCommitValidationTest extends TestCase
     }
 
     /**
+     * A collector whose types come from a declared type-to-model map, with no persisters.
+     *
+     * @param array<class-string<AbstractResource>, class-string> $resources each resource and its declared model
+     *
+     * @return array{BeforeCommitValidation, Server}
+     */
+    private function mapped(array $resources): array
+    {
+        $server = new Server();
+        $map = [];
+        foreach ($resources as $resource => $class) {
+            $server = $server->register($resource);
+            $map[$resource::$type] = $class;
+        }
+
+        return [new BeforeCommitValidation(null, new DataPersisterRegistry([]), static fn(): Server => $server, static fn(): array => $map), $server];
+    }
+
+    /**
+     * @param array{BeforeCommitValidation, Server} $wiring
+     */
+    private function expectCheckedAs(array $wiring, BcUnitBase $entity, string $type): void
+    {
+        [$validation, $server] = $wiring;
+        $validation->reset();
+        $validation->open(false, true);
+        $validation->queue($entity, $server, 'default', $this->createStub(JsonApiRequestInterface::class));
+
+        try {
+            $validation->validate();
+            self::fail('The entity passed its check.');
+        } catch (BeforeCommitValidationFailed $failed) {
+            self::assertSame(['resource' => ['type' => $type, 'id' => $entity->id]], $failed->getErrors()[0]->meta);
+        }
+    }
+
+    /**
      * @param array<class-string<AbstractResource>, class-string> $resources each resource and the class its persister writes
      *
      * @return array{BeforeCommitValidation, Server}
@@ -177,6 +231,13 @@ final class BcUnitWidget
     public function __construct(public string $id = '') {}
 }
 
+class BcUnitBase
+{
+    public function __construct(public string $id = '') {}
+}
+
+class BcUnitChild extends BcUnitBase {}
+
 final class BcUnitGadget
 {
     public string $id = '';
@@ -193,7 +254,7 @@ final class BcUnitWidgetResource extends AbstractResource implements ValidatesBe
 
     public function validateBeforeCommit(object $entity, HookContext $context): void
     {
-        \assert($entity instanceof BcUnitWidget);
+        \assert($entity instanceof BcUnitWidget || $entity instanceof BcUnitBase);
         BeforeCommitValidationTest::$checked[] = $entity->id;
 
         throw new ValidationFailed([new \haddowg\JsonApi\Schema\Error\Error(status: '422', detail: 'Refused.')]);
@@ -211,6 +272,10 @@ final class BcUnitGadgetResource extends AbstractResource implements ValidatesBe
 
     public function validateBeforeCommit(object $entity, HookContext $context): void
     {
+        if ($entity instanceof BcUnitBase) {
+            throw new ValidationFailed([new \haddowg\JsonApi\Schema\Error\Error(status: '422', detail: 'Refused.')]);
+        }
+
         $context->validateBeforeCommit(new BcUnitWidget('queued'));
     }
 }
