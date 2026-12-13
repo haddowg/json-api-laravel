@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.30.0](https://github.com/haddowg/json-api-laravel/compare/v2.29.1...v2.30.0) (2026-12-13)
+
+
+### Features
+
+* validate entities before a write commits ([#374](https://github.com/haddowg/json-api-laravel/issues/374)) ([2e373c9](https://github.com/haddowg/json-api-laravel/commit/2e373c98a825e63316e272012976aa983f484ea3))
+
 ## [2.29.1](https://github.com/haddowg/json-api-laravel/compare/v2.29.0...v2.29.1) (2026-12-11)
 
 
