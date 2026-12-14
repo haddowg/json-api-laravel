@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.31.0](https://github.com/haddowg/json-api-laravel/compare/v2.30.0...v2.31.0) (2026-12-14)
+
+
+### Features
+
+* leave types a batch can't write out of the Atomic Operations schemas; a type whose persister isn't transactional, or declared #[AsJsonApiResource(atomic: false)], drops out of the atomic schemas, and atomic: false also refuses a batch naming it with 403 ATOMIC_OPERATIONS_NOT_SUPPORTED ([8a8ed10](https://github.com/haddowg/json-api-laravel/commit/8a8ed10a36a40fea7708b75ec132dd6d2681e3b4))
+* let fillUsing() write a MorphToMany declared with identifiedByRows(); a fill hook now owns every write of such a relation, a foreign-key relation with a fill hook is now written by the hook instead of through its key, relations written by a fill hook or identified MorphToManys no longer advertise REMOVAL_PROHIBITED or FULL_REPLACEMENT_PROHIBITED, and move checks now run for relations a fill hook writes, judged against the request's linkage ([4e4b65b](https://github.com/haddowg/json-api-laravel/commit/4e4b65bcaa5220e4e17ea0f0f92d44e6628583b0))
+
+
+### Bug Fixes
+
+* decide a polymorphic related endpoint's includes from the relation's types; a MorphTo related endpoint over several types now recognises a nested include any of its types declares while holding the target to its own type's safeguards, and a MorphToMany related page applies every type's allowed and excluded include paths and the smallest of their maximum include depths ([5b6e632](https://github.com/haddowg/json-api-laravel/commit/5b6e632b58bd78aaa624ab52b20dcc6e56bf3122))
+* guard every type of an identified relation with its own read check; an identified MorphTo that declares its own read permission now loads its targets for linkage on every type, and a target no row holds renders as null instead of its stored pair ([98c6969](https://github.com/haddowg/json-api-laravel/commit/98c6969bcc5144f8668a8b1ab09074f1e97e22fb))
+* refuse an array for a filter that takes a single value; a list or keyed array sent to such a filter now answers 400 FILTER_VALUE_INVALID instead of filtering on the array ([3a0a142](https://github.com/haddowg/json-api-laravel/commit/3a0a1425c4592196877cb90d44aea92040570f6f))
+* write relationships after the before-save hooks; every relationship write, including syncs, positions and foreign keys, now reaches the database after the before-save and before-update hooks and the relationship endpoint's checks, so hooks, policies and entity constraints read the database as it was, and a constraint that queries storage for the new state belongs in before-commit validation ([8015523](https://github.com/haddowg/json-api-laravel/commit/80155235f2848e4bd4193780dcc7800fb28d3e31))
+
 ## [2.30.0](https://github.com/haddowg/json-api-laravel/compare/v2.29.1...v2.30.0) (2026-12-13)
 
 
