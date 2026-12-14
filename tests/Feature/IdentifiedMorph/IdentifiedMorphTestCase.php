@@ -9,6 +9,7 @@ use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorph\HidesUmbrellaPolicy;
 use haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorph\IdentifiedMorphServiceProvider;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -64,6 +65,7 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         $config->set('identified.store', $this->store());
         // Resources register before a test's own environment applies, so the test is named here.
         $config->set('identified.policed', $this->name() === 'aTargetIsGatedByItsOwnTypesPolicyNotAnotherCandidates');
+        $config->set('identified.relationRead', $this->name() === 'aRelationsOwnReadPermissionGuardsEveryType');
 
         return [JsonApiServiceProvider::class, IdentifiedMorphServiceProvider::class];
     }
@@ -111,6 +113,31 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         if ($queries !== null) {
             self::assertSame(1, $this->reads($queries, 'im_agencies'));
         }
+    }
+
+    #[Test]
+    public function anUnguardedTypesMissingTargetKeepsItsPair(): void
+    {
+        $this->addCampaign(11, 'agency', 99);
+
+        $this->read('/api/campaigns/11')->assertJsonPath('data.relationships.target.data', ['type' => 'agencies', 'id' => '99']);
+        $this->read('/api/campaigns/11/relationships/target')->assertJsonPath('data', ['type' => 'agencies', 'id' => '99']);
+    }
+
+    #[Test]
+    public function aRelationsOwnReadPermissionGuardsEveryType(): void
+    {
+        // The relation declares `security(read: 'readCampaignTarget')`, which allows.
+        Gate::define('readCampaignTarget', static fn(?Authenticatable $user = null): bool => true);
+        $this->assertEveryTypeIsGuarded();
+    }
+
+    #[Test]
+    public function aViewRelationAbilityGuardsEveryType(): void
+    {
+        // A `viewTarget` ability is the relation's own read permission by convention.
+        Gate::define('viewTarget', static fn(?Authenticatable $user = null): bool => true);
+        $this->assertEveryTypeIsGuarded();
     }
 
     #[Test]
@@ -269,6 +296,26 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         $file = $response->json('errors.0.meta.file');
         self::assertIsString($file);
         self::assertStringEndsWith('MorphTo.php', $file);
+    }
+
+    /**
+     * With the relation's own read permission, agencies load like any guarded type: a missing
+     * agency reads as none everywhere, and one that exists renders as before.
+     */
+    private function assertEveryTypeIsGuarded(): void
+    {
+        $this->addCampaign(11, 'agency', 99);
+
+        $this->read('/api/campaigns/11')->assertJsonPath('data.relationships.target.data', null);
+        $this->read('/api/campaigns/11/relationships/target')->assertJsonPath('data', null);
+        $included = $this->read('/api/campaigns/11?include=target');
+        $included->assertJsonPath('data.relationships.target.data', null);
+        $included->assertJsonPath('included', []);
+        $this->read('/api/campaigns/11/target')->assertJsonPath('data', null);
+
+        $this->read('/api/campaigns/2')->assertJsonPath('data.relationships.target.data', ['type' => 'agencies', 'id' => '1']);
+        $this->read('/api/campaigns/2/relationships/target')->assertJsonPath('data', ['type' => 'agencies', 'id' => '1']);
+        self::assertSame(['type' => 'advertisers', 'id' => '1'], $this->linkage($this->read('/api/campaigns'))[0]);
     }
 
     /**

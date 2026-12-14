@@ -367,7 +367,7 @@ final class RelatedIncludeBatcher
 
             if (IdentifiedMorphTargets::identifies($relation)) {
                 if (!$included) {
-                    $this->identified->load($parents, $relation, $request, $this->identified->guardedTypes($relation));
+                    $this->identified->load($parents, $relation, $request, $this->identified->guardedTypes($relation, $parents[0]));
 
                     continue;
                 }

@@ -95,6 +95,21 @@ final class ViewableRows
     }
 
     /**
+     * Whether `$relation` declares a read check of its own on `$parent`: a string
+     * `security(read:)` or a `view{Relation}` ability. A bool `security(read:)` checks nothing.
+     */
+    public function declaresReadCheck(object $parent, RelationInterface $relation): bool
+    {
+        $read = $relation->securityRead();
+        if (\is_bool($read)) {
+            return false;
+        }
+
+        return \is_string($read)
+            || $this->authorizer->conventionReadAbility($this->declaringType($relation) ?? '', $relation, $parent, $this->serverName) !== null;
+    }
+
+    /**
      * Whether the caller may see `$row`, reached through `$relation`, as `$type` when the caller
      * knows it, otherwise as the type `$relation` resolves for the row.
      */
