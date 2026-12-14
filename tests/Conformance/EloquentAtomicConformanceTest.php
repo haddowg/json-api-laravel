@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
+use haddowg\JsonApiLaravel\Tests\Fixtures\AtomicRefusal\Draft;
+use haddowg\JsonApiLaravel\Tests\Fixtures\AtomicRefusal\EloquentAtomicRefusalServiceProvider;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\Test;
 use Workbench\App\Models\Album;
 use Workbench\App\Models\Artist;
 use Workbench\App\Providers\SurfaceEloquentServiceProvider;
@@ -23,6 +26,11 @@ final class EloquentAtomicConformanceTest extends AtomicConformanceTestCase
     protected function conformanceServiceProvider(): string
     {
         return SurfaceEloquentServiceProvider::class;
+    }
+
+    protected function refusalServiceProvider(): string
+    {
+        return EloquentAtomicRefusalServiceProvider::class;
     }
 
     /**
@@ -48,8 +56,18 @@ final class EloquentAtomicConformanceTest extends AtomicConformanceTestCase
         $this->loadMigrationsFrom(\dirname(__DIR__, 2) . '/workbench/database/migrations');
     }
 
+    #[Test]
+    public function theTypeDeclaredAtomicFalseIsWrittenThroughEloquent(): void
+    {
+        $this->aTypeDeclaredAtomicFalseIsStillWrittenOnItsOwn();
+
+        $this->assertSame(1, Draft::query()->count());
+    }
+
     protected function seedConformanceData(): void
     {
+        EloquentAtomicRefusalServiceProvider::migrate();
+
         // A baseline matching the in-memory surface seed (artists 1/2, album 1) so the atomic
         // assertions read like-linked data and the created ids fall out the same.
         Artist::query()->create(['name' => 'Radiohead', 'slug' => 'radiohead', 'track_count' => 0, 'created_at' => '1985-01-01T00:00:00+00:00']);

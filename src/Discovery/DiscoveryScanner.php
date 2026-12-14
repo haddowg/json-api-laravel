@@ -587,6 +587,7 @@ final class DiscoveryScanner
             $attribute !== null ? $attribute->deprecatedOperations : [],
             $attribute !== null && $attribute->relatedOnly,
             $singleton,
+            $attribute === null || $attribute->atomic,
         );
     }
 

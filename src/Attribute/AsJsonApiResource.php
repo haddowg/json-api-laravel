@@ -65,6 +65,12 @@ use haddowg\JsonApiLaravel\Operation\Operation;
  * Combining it with a non-empty `operations` list or `readOnly` is a constructor
  * {@see \LogicException}, and mounting a custom action on it fails discovery.
  *
+ * `atomic: false` keeps the type out of Atomic Operations batches even when its persister
+ * is transactional, for a write that must run in a request of its own. A batch naming it
+ * is refused with `403 ATOMIC_OPERATIONS_NOT_SUPPORTED` before any write, and the OpenAPI
+ * document leaves it out of the batch's schemas, as it does a type whose persister is not
+ * transactional.
+ *
  * **Authorization** (policy-first). By default a type is authorized
  * through the model's Gate-registered policy at each lifecycle point
  * (list→`viewAny`, read→`view`, create→`create`, update→`update`, delete→`delete`);
@@ -192,6 +198,7 @@ final readonly class AsJsonApiResource
      * @param list<string>                                               $deprecatedOperations the operations deprecated on their own, named like the `operationExamples` keys
      * @param bool|SoftDeletes                                           $softDeletes     opt this type into first-class soft deletes: `true` (or a configured {@see SoftDeletes}) synthesizes the `restore`/`force-delete` actions (`DELETE` stays a recoverable soft delete); `false` (the default) leaves the type unaffected
      * @param bool                                                       $relatedOnly     the type serves no endpoint of its own, only as a related, included or action input type; mutually exclusive with a non-empty `operations` and with `readOnly`
+     * @param bool                                                       $atomic          `false` keeps the type out of Atomic Operations batches: a batch naming it is refused up front and the OpenAPI document leaves it out of the batch's schemas
      */
     public function __construct(
         public ?string $type = null,
@@ -221,6 +228,7 @@ final readonly class AsJsonApiResource
         public array $operationScopes = [],
         public array $deprecatedOperations = [],
         public bool $relatedOnly = false,
+        public bool $atomic = true,
     ) {
         if ($singular !== null && \trim($singular) === '') {
             throw new \LogicException(

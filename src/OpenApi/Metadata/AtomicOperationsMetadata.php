@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\OpenApi\Metadata;
 
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresAtomicScopes;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresAtomicTypes;
 use haddowg\JsonApi\OpenApi\SecurityRequirement;
 
 /**
@@ -25,8 +26,13 @@ use haddowg\JsonApi\OpenApi\SecurityRequirement;
  * **Scopes**: {@see scopes()} is `jsonapi.atomic_operations.scopes`, the OAuth scopes the
  * endpoint itself needs, or `null` to ask the scope resolver. Each operation in a batch is
  * still checked against its own scopes.
+ *
+ * **Types**: {@see types()} lists the types a batch may write, the ones the executor's
+ * pre-flight accepts ({@see \haddowg\JsonApiLaravel\Atomic\AtomicParticipation}), so the
+ * document offers no batch the server refuses. It is `null` when every type that takes a
+ * write may join a batch.
  */
-final readonly class AtomicOperationsMetadata implements DeclaresAtomicScopes
+final readonly class AtomicOperationsMetadata implements DeclaresAtomicScopes, DeclaresAtomicTypes
 {
     /**
      * The default OpenAPI tag the atomic operation is grouped under.
@@ -36,13 +42,20 @@ final readonly class AtomicOperationsMetadata implements DeclaresAtomicScopes
     /**
      * @param list<SecurityRequirement> $security the OR-ed security alternatives for the atomic operation; empty inherits the document-level default
      * @param list<string>|null         $scopes   the OAuth scopes the endpoint needs (null = ask the scope resolver)
+     * @param list<string>|null         $types    the types a batch may write; null when every type may
      */
     public function __construct(
         private string $path,
         private string $tag = self::DEFAULT_TAG,
         private array $security = [],
         private ?array $scopes = null,
+        private ?array $types = null,
     ) {}
+
+    public function types(): ?array
+    {
+        return $this->types;
+    }
 
     public function scopes(): ?array
     {

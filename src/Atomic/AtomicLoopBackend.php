@@ -130,6 +130,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
 
     /**
      * @param list<OperationDescriptor>   $descriptors        the parsed batch, in request order
+     * @param list<string>                $optedOutOfAtomic   the types whose resource declares `atomic: false`
      * @param array<string, list<string>> $exposedOperations  the per-type exposed CRUD operation allow-list ({@see \haddowg\JsonApiLaravel\Operation\Operation} case values), keyed by JSON:API type — the same allow-list the router gates the direct HTTP surface with; a type absent from the map exposes none
      */
     public function __construct(
@@ -148,6 +149,7 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
         private readonly ?DocumentMetaResolver $documentMeta = null,
         private readonly string $serverName = ServerRegistry::DEFAULT_SERVER,
         private readonly ?BeforeCommitValidation $beforeCommit = null,
+        private readonly array $optedOutOfAtomic = [],
     ) {
         $this->logger = $logger ?? new NullLogger();
 
@@ -411,8 +413,10 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
     /**
      * Resolves the persister of every participating type and returns the transactional
      * ones, keyed by object hash. Refuses the whole batch up front when a participating type
-     * has no registered persister ({@see AtomicTargetTypeUnknown}, `404`) or a persister
-     * that is not transactional ({@see AtomicOperationsNotSupported}, `403`).
+     * has no registered persister ({@see AtomicTargetTypeUnknown}, `404`), or a persister
+     * that is not transactional or a resource declared `atomic: false`
+     * ({@see AtomicOperationsNotSupported}, `403`, through {@see AtomicParticipation}, which
+     * the OpenAPI metadata reads too).
      *
      * @return array<string, TransactionalDataPersisterInterface>
      *
@@ -428,9 +432,11 @@ final class AtomicLoopBackend implements AtomicLoopBackendInterface
             }
 
             $persister = $this->persisters->forType($type);
-            if (!$persister instanceof TransactionalDataPersisterInterface) {
-                throw new AtomicOperationsNotSupported($type);
+            $refusal = AtomicParticipation::refusal($type, $persister, \in_array($type, $this->optedOutOfAtomic, true));
+            if ($refusal !== null) {
+                throw $refusal;
             }
+            \assert($persister instanceof TransactionalDataPersisterInterface);
 
             $transactional[\spl_object_hash($persister)] = $persister;
 
