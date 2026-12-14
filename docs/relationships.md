@@ -762,6 +762,10 @@ On a `HasMany`/`HasOne` (the foreign key is on the related row, so a row has one
 adding a row that another parent holds moves it. That needs the `update` ability on the parent
 that holds it now, or on the row itself, or the write is a `403`.
 Adding a row that no parent holds needs the `update` ability on the row.
+The same check runs for a relation written by a `fillUsing()` hook, before the hook. It judges
+the linkage the request sends, not what the hook writes, so a hook that never actually moves the
+row is still refused when the caller lacks the ability. A relation declared with a foreign key
+and a hook is exempt, since nothing moves through its key.
 Removing a row the parent doesn't hold changes nothing. Removing one whose foreign key column
 is `NOT NULL` is a `403` (`REMOVAL_PROHIBITED`, or `FULL_REPLACEMENT_PROHIBITED` for a
 replacement that would drop it), since the row can't be left without a parent.

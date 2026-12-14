@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Feature;
 
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
+use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\AuthorResource;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
@@ -163,6 +164,23 @@ abstract class RelationshipMutationTestCase extends Orchestra
         ])->assertStatus(403);
 
         $this->readRel('/api/authors')->assertJsonCount(2, 'data');
+        self::assertSame(['2'], $this->linkageIds($this->readRel('/api/authors/2/relationships/posts')));
+    }
+
+    public function test_a_fill_hooks_move_is_gated_from_the_linkage_before_the_hook_runs(): void
+    {
+        AuthorResource::$fills = [];
+        $this->allowUpdateOnlyOn('authors', '1');
+
+        // The hook moves nothing, but the linkage takes post 2 from author 2.
+        $this->writeManyRel('POST', '/api/authors/1/relationships/hookedPosts', [['type' => 'posts', 'id' => '2']])
+            ->assertStatus(403);
+        self::assertSame([], AuthorResource::$fills);
+
+        $this->allowUpdateOnlyOn('authors', '1', '2');
+        $this->writeManyRel('POST', '/api/authors/1/relationships/hookedPosts', [['type' => 'posts', 'id' => '2']])
+            ->assertOk();
+        self::assertSame([['2']], AuthorResource::$fills);
         self::assertSame(['2'], $this->linkageIds($this->readRel('/api/authors/2/relationships/posts')));
     }
 

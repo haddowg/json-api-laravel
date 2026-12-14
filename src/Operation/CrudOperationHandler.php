@@ -2964,9 +2964,10 @@ final class CrudOperationHandler implements OperationHandlerInterface
     private function guardReparenting(string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, string $serverName): void
     {
         $persister = $this->persisters->forType($type);
-        // A fill hook decides where the linkage lands, so there is no stored owner to read.
-        // A foreign key's moves are gated as its write plans them.
-        if ($mode === Mode::Remove || !$persister instanceof ReportsCurrentOwners || RelationFillHook::declaredBy($relation) || $this->declaresLinkRows($relation)
+        // A foreign key's moves are gated as its write plans them, and a hooked one moves
+        // nothing. An identified MorphToMany's members are link rows, which no other parent
+        // holds. A fill hook's moves are judged from the request, before the hook runs.
+        if ($mode === Mode::Remove || !$persister instanceof ReportsCurrentOwners || IdentifiedMorphMembers::identifies($relation)
             || $this->foreignKeys()->reads($relation)) {
             return;
         }

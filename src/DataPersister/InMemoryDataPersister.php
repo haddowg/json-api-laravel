@@ -272,8 +272,10 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
             }
         }
 
-        // A member no stored parent holds has no owner, so the handler checks it alone.
-        foreach ($incoming as $id => $memberType) {
+        // A member no stored parent holds has no owner, so the handler checks it alone. A
+        // persister with no resolver can't load it; one whose relations a fill hook writes
+        // needs none.
+        foreach ($this->relatedResolver === null ? [] : $incoming as $id => $memberType) {
             $member = isset($placed[(string) $id]) ? null : $this->resolveRelated($memberType, (string) $id);
             if ($member !== null) {
                 $owners[] = ['memberType' => $memberType, 'member' => $member, 'ownerType' => null, 'owner' => null];
