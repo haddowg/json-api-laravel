@@ -277,7 +277,8 @@ persister writes a `hasMany` position on the related row and a join position on 
 An identified `MorphToMany` declared with `identifiedByRows()` and no `fillUsing()` takes its
 positions from core's link-row write plan: the persister deletes the dropped rows, parks the movers, updates the kept
 rows and inserts each new row straight at its final position, so the position column can be
-`NOT NULL` under the unique index. One whose `fillUsing()` hook writes it, declared with an
+`NOT NULL` under the unique index. Those passes run after the before-update hooks, as the
+next paragraphs describe. One whose `fillUsing()` hook writes it, declared with an
 `identifiedBy()` closure or with `identifiedByRows()`, leaves its rows to the hook, and the
 positions are written onto them afterwards. An Eloquent row that hook
 creates is inserted at once, before Laravel can give it a position, so the hook must create it
@@ -771,7 +772,8 @@ loads a member no parent holds through the persister's
 one fails the write with a `LogicException` saying to construct it with a resolver.
 Removing a row the parent doesn't hold changes nothing. Removing one whose foreign key column
 is `NOT NULL` is a `403` (`REMOVAL_PROHIBITED`, or `FULL_REPLACEMENT_PROHIBITED` for a
-replacement that would drop it), since the row can't be left without a parent.
+replacement that would drop it), since the row can't be left without a parent. Storage raises
+that refusal when the write is stored, after an update's before hooks.
 
 ### Fixing a to-many's members
 
@@ -1070,9 +1072,16 @@ receives.
 Without `fillUsing()`, Laravel writes a declared relation's rows itself. A write's
 `meta.pivot` is validated against the writable pivot fields, and core plans the write: the rows
 to delete, the rows that move, the rows to update and the rows to insert. The Eloquent persister
-applies each pass in turn inside the write's transaction, saving a new row of the `through()`
-model with its owner associated and its values in storage form. The in-memory persister applies
-the plan to the rows held on the parent.
+first applies the plan to the parent's loaded rows: the dropped rows leave the relation, the kept
+rows take their final positions and pivot values, and each new row of the `through()` model joins
+it with its owner associated and its values in storage form. Nothing is saved yet, so a
+before-update hook sees the new rows on the parent while the database, and each kept row's
+`getOriginal()`, still hold the old ones. After the hooks, in the persister's `update()`, it runs
+the passes in turn inside the write's transaction. On the relationship endpoint they run after
+the changed parent's entity checks and the mutate policy, which see the new rows on the parent
+and the old ones in the database. Every
+other relationship write is held the same way ([lifecycle hooks](lifecycle-hooks.md#before-vs-after)).
+The in-memory persister applies the plan to the rows held on the parent.
 
 Declare `fillUsing()` beside `identifiedByRows()` when the application writes the rows its own
 way and only wants the declared rows for reads, such as a `WhereMorph` filter run in SQL:

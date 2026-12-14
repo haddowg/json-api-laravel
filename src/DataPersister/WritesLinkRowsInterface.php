@@ -16,7 +16,9 @@ interface WritesLinkRowsInterface
 {
     /**
      * Applies `$plan` to `$parent`'s link rows of `$relation`. With `$flush` the passes run in
-     * their own transaction, else inline under the write that embeds them.
+     * their own transaction, else under the write that embeds them: a persister that
+     * implements {@see DefersRelationshipWritesInterface} applies the plan to the rows in
+     * memory and writes the passes after the before hooks.
      */
     public function writeLinkRows(string $type, object $parent, MorphToMany $relation, LinkRowWritePlan $plan, bool $flush = true): object;
 }

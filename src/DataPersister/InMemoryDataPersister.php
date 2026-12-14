@@ -45,8 +45,23 @@ use Illuminate\Container\Container;
  *
  * @template-covariant TModel of object = object
  */
-final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersisterInterface, DeclaresWriteRefusalsInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
+final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRelationshipWritesInterface, DataPersisterInterface, DeclaresWriteRefusalsInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
 {
+    /**
+     * The parents a link-row write changed with `$flush = false`, saved by
+     * {@see writeDeferred()}, keyed by object id.
+     *
+     * @var array<int, object>
+     */
+    private array $held = [];
+
+    /**
+     * How many parents were held when each transaction began, innermost last.
+     *
+     * @var list<int>
+     */
+    private array $heldAt = [];
+
     /**
      * @param InMemoryStore<TModel>                    $store           the store shared with the read provider
      * @param \Closure(): TModel                       $factory         builds a fresh, unpopulated instance for create
@@ -88,6 +103,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
      */
     public function beginTransaction(): void
     {
+        $this->heldAt[] = \count($this->held);
         $this->store->snapshot();
     }
 
@@ -97,6 +113,9 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
      */
     public function commit(): void
     {
+        if (\count($this->held) > (\array_pop($this->heldAt) ?? 0)) {
+            throw new \LogicException('Relationship writes held during the write were never saved: call writeDeferred() before the transaction commits.');
+        }
         $this->store->discardSnapshot();
     }
 
@@ -106,7 +125,31 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
      */
     public function rollback(): void
     {
+        \array_pop($this->heldAt);
+        $this->held = [];
         $this->store->restore();
+    }
+
+    /**
+     * The store keeps nothing apart from the models, so a write the handler hands over is
+     * made at once, where a hook sees it.
+     */
+    public function defer(\Closure $write): void
+    {
+        $write();
+    }
+
+    /**
+     * Saves the parents the link-row writes since the last write changed. The store keeps no
+     * unique position key, so the rows already hold their final positions.
+     */
+    public function writeDeferred(): void
+    {
+        $held = $this->held;
+        $this->held = [];
+        foreach ($held as $parent) {
+            $this->store->save($parent);
+        }
     }
 
     public function instantiate(string $type): object
@@ -128,6 +171,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
             throw new ClientGeneratedIdAlreadyExists($id);
         }
 
+        $this->writeDeferred();
         $this->store->save($entity);
 
         return $entity;
@@ -135,6 +179,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
 
     public function update(string $type, object $entity): object
     {
+        $this->writeDeferred();
         $this->store->save($entity);
 
         return $entity;
@@ -156,7 +201,10 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
         \assert(\is_object($written));
 
         if ($flush) {
+            $this->writeDeferred();
             $this->store->save($written);
+        } else {
+            $this->held[\spl_object_id($written)] = $written;
         }
 
         return $written;
@@ -223,7 +271,10 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
         }
 
         if ($flush) {
+            $this->writeDeferred();
             $this->store->save($entity);
+        } else {
+            $this->held[\spl_object_id($entity)] = $entity;
         }
 
         return $entity;

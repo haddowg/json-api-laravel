@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Feature;
 
+use haddowg\JsonApi\Resource\Field\Accessor;
+use haddowg\JsonApiLaravel\Event\BeforeUpdateEvent;
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\AuthorResource;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
@@ -57,6 +60,85 @@ abstract class RelationshipMutationTestCase extends Orchestra
         $response->assertOk();
         self::assertNull($response->json('data'));
         self::assertNull($this->readRel('/api/posts/1/relationships/author')->json('data'));
+    }
+
+    // --- what an update's before hooks see --------------------------------------
+
+    public function test_an_update_hook_sees_a_sync_applied_but_not_yet_stored(): void
+    {
+        $seen = [];
+        Event::listen(BeforeUpdateEvent::class, function (BeforeUpdateEvent $event) use (&$seen): void {
+            $seen = ['members' => $this->ids(Accessor::get($event->entity, 'tags')), 'stored' => $this->storedTagsOfPostOne()];
+        });
+
+        $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['tags' => ['data' => [['type' => 'tags', 'id' => '3']]]]]])->assertOk();
+
+        self::assertSame(['3'], $seen['members'] ?? null);
+        $this->assertStoredAsBefore(['1', '2'], $seen['stored'] ?? null);
+        self::assertSame(['3'], $this->linkageIds($this->readRel('/api/posts/1/relationships/tags')));
+    }
+
+    public function test_an_update_hook_sees_a_foreign_key_move_applied_but_not_yet_stored(): void
+    {
+        $seen = [];
+        Event::listen(BeforeUpdateEvent::class, function (BeforeUpdateEvent $event) use (&$seen): void {
+            $seen = ['members' => $this->ids(Accessor::get($event->entity, 'posts')), 'stored' => $this->storedPostsOfAuthorTwo()];
+        });
+
+        // Post 1 moves from Ada to Grace, who keeps post 2.
+        $this->writeJsonApi('PATCH', '/api/authors/2', ['data' => ['type' => 'authors', 'id' => '2', 'relationships' => ['posts' => ['data' => [['type' => 'posts', 'id' => '1'], ['type' => 'posts', 'id' => '2']]]]]])->assertOk();
+
+        self::assertSame(['1', '2'], $seen['members'] ?? null);
+        $this->assertStoredAsBefore(['2'], $seen['stored'] ?? null);
+        self::assertSame(['1', '2'], $this->linkageIds($this->readRel('/api/authors/2/relationships/posts')));
+    }
+
+    /**
+     * The tags storage links post 1 to, in id order, or `null` where the store keeps nothing
+     * apart from the models.
+     *
+     * @return list<string>|null
+     */
+    protected function storedTagsOfPostOne(): ?array
+    {
+        return null;
+    }
+
+    /**
+     * The posts storage gives author 2, in id order, or `null` where the store keeps nothing
+     * apart from the models.
+     *
+     * @return list<string>|null
+     */
+    protected function storedPostsOfAuthorTwo(): ?array
+    {
+        return null;
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    protected function assertStoredAsBefore(array $expected, mixed $actual): void
+    {
+        self::assertNull($actual);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ids(mixed $members): array
+    {
+        self::assertIsIterable($members);
+        $ids = [];
+        foreach ($members as $member) {
+            self::assertIsObject($member);
+            $id = Accessor::get($member, 'id');
+            self::assertTrue(\is_scalar($id));
+            $ids[] = (string) $id;
+        }
+        \sort($ids);
+
+        return $ids;
     }
 
     // --- to-many (join-table BelongsToMany) -----------------------------------

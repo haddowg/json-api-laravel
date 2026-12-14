@@ -10,6 +10,7 @@ use haddowg\JsonApiLaravel\Tests\Fixtures\RelationshipEntityConstraints\Eloquent
 use haddowg\JsonApiLaravel\Tests\Fixtures\RelationshipEntityConstraints\IntegrationUser;
 use haddowg\JsonApiLaravel\Tests\Fixtures\RelationshipEntityConstraints\Team;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\CoversNothing;
 
@@ -48,6 +49,16 @@ final class EloquentRelationshipEntityConstraintsTest extends RelationshipEntity
             'prefix' => '',
             'foreign_key_constraints' => false,
         ]);
+    }
+
+    protected function storedCompaniesOfUserOne(): array
+    {
+        return \array_values(\array_map(\strval(...), \array_filter(DB::table('rec_integration_user_company')->where('integration_user_id', 1)->orderBy('company_id')->pluck('company_id')->all(), \is_scalar(...))));
+    }
+
+    protected function assertStoredAsBefore(array $expected, mixed $actual): void
+    {
+        self::assertSame($expected, $actual);
     }
 
     protected function defineDatabaseMigrations(): void
