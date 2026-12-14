@@ -1036,7 +1036,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
             } else {
                 $this->windowBatcher->refuse($request);
                 $groups = $this->groupByRenderedType($server, $relation, $items, $identifiedTypes ?? []);
-                $this->preloadGroups($server, $groups, $request);
+                // The page may hold any of the relation's types, so it renders to the smallest
+                // of their depth caps.
+                $this->preloadGroups($server, $groups, $request, $relation->relatedTypes());
                 $this->applyGroupedRelationshipCounts($server, $groups, $request);
             }
 
@@ -1653,8 +1655,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
      * scoped linkage.
      *
      * @param array<string, list<object>> $groups
+     * @param list<string>|null           $candidateTypes the types the page may hold, when it is a polymorphic to-many's
      */
-    private function preloadGroups(Server $server, array $groups, JsonApiRequestInterface $request): void
+    private function preloadGroups(Server $server, array $groups, JsonApiRequestInterface $request, ?array $candidateTypes = null): void
     {
         $this->relationshipLinkage->resetScope();
         $this->relationshipPagination->setIncluded(null);
@@ -1666,7 +1669,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             }
 
             $this->markPreloaded($members);
-            $scoped = $this->includeBatcher->preload($server, $members, $type, $request);
+            $scoped = $this->includeBatcher->preload($server, $members, $type, $request, candidateTypes: $candidateTypes);
             if ($scoped !== null) {
                 $this->relationshipLinkage->addScope($scoped);
             }

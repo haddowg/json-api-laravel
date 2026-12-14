@@ -94,6 +94,50 @@ abstract class PolymorphicNestedIncludeConformanceTestCase extends Orchestra
         $response->assertJsonPath('errors.0.source.parameter', 'include');
     }
 
+    #[Test]
+    public function aMorphToTargetIsHeldToItsOwnTypesSafeguards(): void
+    {
+        // Authors exclude `idol` from their own includes. Post 2's feature is an author.
+        $this->assertRefused('/api/posts/2/feature?include=idol', 'INCLUSION_NOT_ALLOWED');
+
+        // Post 1's feature is a tag, and tags cap the depth at one.
+        $this->assertRefused('/api/posts/1/feature?include=owner.mentor', 'INCLUSION_DEPTH_EXCEEDED');
+        $this->fetch('/api/posts/2/feature?include=mentor.mentor')->assertOk();
+    }
+
+    #[Test]
+    public function aMixedPageTakesTheSmallestDepthCapOfItsTypes(): void
+    {
+        // Only authors have `mentor`, but tags cap the depth at one, so the path is refused
+        // even on post 2's page, which holds a tag alone.
+        foreach (['/api/posts/1/related?include=mentor.mentor', '/api/posts/2/related?include=mentor.mentor'] as $uri) {
+            $this->assertRefused($uri, 'INCLUSION_DEPTH_EXCEEDED');
+        }
+    }
+
+    #[Test]
+    public function aTypesWhitelistOnAMixedPageLeavesAPathItCannotServe(): void
+    {
+        // Tags allow only `owner.mentor` and `fan`, but they have no `mentor` to refuse.
+        $this->fetch('/api/posts/1/related?include=mentor')->assertOk();
+    }
+
+    #[Test]
+    public function aSegmentAnyTypeForbidsIsRefusedWhereOnlyTheAllowingTypeIsReached(): void
+    {
+        // Tags forbid including `fan` and authors allow it. Post 2's feature is an author.
+        $this->assertRefused('/api/posts/2?include=feature.fan', 'INCLUSION_NOT_ALLOWED');
+        $this->assertRefused('/api/posts/2/feature?include=fan', 'INCLUSION_NOT_ALLOWED');
+    }
+
+    protected function assertRefused(string $uri, string $code): void
+    {
+        $response = $this->fetch($uri);
+
+        $response->assertStatus(400);
+        $response->assertJsonPath('errors.0.code', $code);
+    }
+
     /**
      * @param TestResponse<\Symfony\Component\HttpFoundation\Response> $response
      *

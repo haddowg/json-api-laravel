@@ -30,7 +30,22 @@ final class TagResource extends AbstractResource
             Id::make(),
             Str::make('label')->sortable(),
             BelongsTo::make('owner', 'authors'),
+            // Authors let `fan` be included, so a nested `feature.fan` is refused either way.
+            BelongsTo::make('fan', 'authors')->cannotBeIncluded()->extractUsing(static fn(): mixed => null),
         ];
+    }
+
+    /**
+     * Tags declare no `mentor`, so this whitelist never judges it on a mixed page.
+     */
+    public function getAllowedIncludePaths(): array
+    {
+        return ['owner.mentor', 'fan'];
+    }
+
+    public function maxIncludeDepth(): int
+    {
+        return 1;
     }
 
     public function filters(): array
