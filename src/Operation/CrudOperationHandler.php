@@ -1164,10 +1164,11 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $this->applyRelationshipWindows($server, $relatedType, [], $request);
         }
 
-        // A polymorphic target still renders through its own type's serializer, but names every
-        // type of the relation, so a nested include only some of them declare leaves it out
-        // rather than failing, as it does below the relation on the parent.
-        if (\is_object($related) && Polymorphism::of($relation)) {
+        // A target of a relation over several types still renders through its own type's
+        // serializer, but names every type of the relation, so a nested include only some of
+        // them declare leaves it out rather than failing, as it does below the relation on the
+        // parent. A relation over one type keeps that type's include safeguards.
+        if (\is_object($related) && \count($relation->relatedTypes()) > 1) {
             $serializer = new PolymorphicSerializer(static fn(mixed $object): SerializerInterface => $serializer, PolymorphicSerializer::forRelation($relation, $rendering)->members());
         }
 
