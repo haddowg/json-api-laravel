@@ -143,7 +143,7 @@ abstract class ListFilterAndFamilyConformanceTestCase extends Orchestra
     #[Test]
     #[Group('spec:fetching-filtering')]
     #[Group('spec:errors')]
-    public function aFilterTakingASingleValueRefusesTheArrayForm(): void
+    public function aFilterTakingASingleValueRefusesAnArray(): void
     {
         self::assertSame(['3', '5'], $this->ids('/api/books?filter[attr.genre]=classic'));
         self::assertSame(['1'], $this->ids('/api/books?filter[attr.title]=hello'));
@@ -154,6 +154,8 @@ abstract class ListFilterAndFamilyConformanceTestCase extends Orchestra
         // The shape is refused before the integer rule reads the member.
         self::assertListRefused($this->request('/api/books?filter[attr.pages][]=480'), 'attr.pages');
         self::assertListRefused($this->request('/api/books?filter[title][]=Dune'), 'title');
+        self::assertListRefused($this->request('/api/books?filter[title][x]=Dune'), 'title');
+        self::assertListRefused($this->request('/api/books?filter[attr.genre][min]=classic'), 'attr.genre');
     }
 
     #[Test]
@@ -162,16 +164,19 @@ abstract class ListFilterAndFamilyConformanceTestCase extends Orchestra
     {
         self::assertSame(['3', '5', '6'], $this->ids('/api/books?filter[genreIn][]=classic&filter[genreIn][]=scifi&filter[pageCounts]=400,250,270'));
         self::assertSame(['3', '5', '6'], $this->ids('/api/books?filter[genreIn]=classic,scifi&filter[pageCounts]=400,250,270'));
+        // A string-keyed array still reads as the set's members, as it always has.
+        self::assertSame(['3', '5', '6'], $this->ids('/api/books?filter[genreIn][a]=classic&filter[genreIn][b]=scifi&filter[pageCounts]=400,250,270'));
     }
 
     #[Test]
     #[Group('spec:fetching-filtering')]
     #[Group('spec:errors')]
-    public function aGroupFanningASingleValueRefusesTheArrayForm(): void
+    public function aGroupFanningASingleValueRefusesAnArray(): void
     {
         self::assertSame(['3', '5'], $this->ids('/api/books?filter[search]=classic'));
 
         self::assertListRefused($this->request('/api/books?filter[search][]=classic'), 'search');
+        self::assertListRefused($this->request('/api/books?filter[search][x]=classic'), 'search');
     }
 
     #[Test]

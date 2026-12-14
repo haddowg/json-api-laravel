@@ -8,8 +8,8 @@ use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Assert;
 
 /**
- * Asserts that the array form `filter[<key>][]=…` of a filter taking a single value is one
- * `400 FILTER_VALUE_INVALID` at `filter[<key>]`.
+ * Asserts that an array, `filter[<key>][]=…` or `filter[<key>][name]=…`, sent to a filter
+ * taking a single value is one `400 FILTER_VALUE_INVALID` at `filter[<key>]`.
  */
 trait AssertsListRefused
 {
