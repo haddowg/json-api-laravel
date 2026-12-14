@@ -8,6 +8,7 @@ use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\OpenApi\ArtifactStore;
 use haddowg\JsonApiLaravel\Testing\SchemaConformanceTrait;
 use haddowg\JsonApiLaravel\Testing\SchemaDocumentKind;
+use haddowg\JsonApiLaravel\Tests\Support\AssertsListRefused;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -31,6 +32,7 @@ use Workbench\App\MusicCatalog\Support\Fixtures;
 #[CoversNothing]
 abstract class MusicCatalogSmokeTestCase extends Orchestra
 {
+    use AssertsListRefused;
     use SchemaConformanceTrait;
 
     public const string MEDIA_TYPE = 'application/vnd.api+json';
@@ -244,6 +246,14 @@ abstract class MusicCatalogSmokeTestCase extends Orchestra
         // A name no member type counts is still refused.
         $refused = $this->get('/api/libraries/1/items?withCount=owner', $counts)->assertStatus(400);
         self::assertSame('RELATIONSHIP_COUNT_NOT_ALLOWED', $refused->json('errors.0.code'));
+    }
+
+    public function test_a_custom_filter_describing_a_single_value_refuses_the_array_form(): void
+    {
+        self::assertSame(['1'], $this->sortedIds($this->fetch('/api/artists?filter[q]=abingdon')->assertOk()->json('data')));
+
+        // The arm would read a non-scalar as an empty term and match every artist.
+        self::assertListRefused($this->fetch('/api/artists?filter[q][]=abingdon'), 'q');
     }
 
     public function test_the_album_title_filter_keeps_artists_with_a_matching_album_ignoring_case(): void

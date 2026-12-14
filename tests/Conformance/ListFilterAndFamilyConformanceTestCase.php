@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\Tests\Conformance;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Tests\Fixtures\FilterFamilies\FilterFamiliesServiceProvider;
+use haddowg\JsonApiLaravel\Tests\Support\AssertsListRefused;
 use haddowg\JsonApiLaravel\Tests\Support\InteractsWithOpenApiDocument;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -27,6 +28,7 @@ use PHPUnit\Framework\Attributes\Test;
  */
 abstract class ListFilterAndFamilyConformanceTestCase extends Orchestra
 {
+    use AssertsListRefused;
     use InteractsWithOpenApiDocument;
 
     public const string MEDIA_TYPE = 'application/vnd.api+json';
@@ -137,6 +139,40 @@ abstract class ListFilterAndFamilyConformanceTestCase extends Orchestra
     }
 
     // --- filter families -------------------------------------------------------
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    #[Group('spec:errors')]
+    public function aFilterTakingASingleValueRefusesTheArrayForm(): void
+    {
+        self::assertSame(['3', '5'], $this->ids('/api/books?filter[attr.genre]=classic'));
+        self::assertSame(['1'], $this->ids('/api/books?filter[attr.title]=hello'));
+
+        self::assertListRefused($this->request('/api/books?filter[attr.genre][]=classic'), 'attr.genre');
+        self::assertListRefused($this->request('/api/books?filter[attr.genre][]=classic&filter[attr.genre][]=scifi'), 'attr.genre');
+        self::assertListRefused($this->request('/api/books?filter[attr.title][]=hello'), 'attr.title');
+        // The shape is refused before the integer rule reads the member.
+        self::assertListRefused($this->request('/api/books?filter[attr.pages][]=480'), 'attr.pages');
+        self::assertListRefused($this->request('/api/books?filter[title][]=Dune'), 'title');
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function aSetFilterWithoutADeclaredListKeepsBothForms(): void
+    {
+        self::assertSame(['3', '5', '6'], $this->ids('/api/books?filter[genreIn][]=classic&filter[genreIn][]=scifi&filter[pageCounts]=400,250,270'));
+        self::assertSame(['3', '5', '6'], $this->ids('/api/books?filter[genreIn]=classic,scifi&filter[pageCounts]=400,250,270'));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    #[Group('spec:errors')]
+    public function aGroupFanningASingleValueRefusesTheArrayForm(): void
+    {
+        self::assertSame(['3', '5'], $this->ids('/api/books?filter[search]=classic'));
+
+        self::assertListRefused($this->request('/api/books?filter[search][]=classic'), 'search');
+    }
 
     #[Test]
     #[Group('spec:fetching-filtering')]
