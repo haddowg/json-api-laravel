@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
 use haddowg\JsonApi\Atomic\AtomicExtension;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresDetachmentRefusal;
+use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
+use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Testing\InteractsWithJsonApi;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Gate;
@@ -13,6 +16,7 @@ use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use Workbench\App\ForeignKey\FkUserResource;
 
 /**
  * A relation declared with a foreign key reads the related rows whose foreign key holds the
@@ -626,6 +630,53 @@ abstract class ForeignKeyConformanceTestCase extends Orchestra
         ]);
         self::assertContains($committed->getStatusCode(), [200, 204], (string) $committed->getContent());
         self::assertSame(['1'], $this->ids($this->fetch('/fk-teams/2/relationships/members')['data'] ?? null));
+    }
+
+    #[Test]
+    public function aForeignKeyRelationWithAFillHookIsWrittenByTheHookOnEveryRoute(): void
+    {
+        FkUserResource::$fills = [];
+
+        // A note's owner can't be cleared, so the foreign key's writer would refuse each of these.
+        $this->jsonApi()->withData([])->patch('/api/fk-users/ada/relationships/hookedNotes')->assertOk();
+        $this->jsonApi()->withData([['type' => 'fk-notes', 'id' => '1']])->delete('/api/fk-users/ada/relationships/hookedNotes')->assertOk();
+        $this->jsonApi()->withData([['type' => 'fk-notes', 'id' => '3']])->post('/api/fk-users/ada/relationships/hookedNotes')->assertOk();
+        $this->jsonApi()->withData(['type' => 'fk-users', 'id' => 'ada', 'relationships' => ['hookedNotes' => ['data' => []]]])->patch('/api/fk-users/ada')->assertOk();
+        self::assertSame([
+            [Mode::Replace, []],
+            [Mode::Remove, ['1']],
+            [Mode::Add, ['3']],
+            [Mode::Replace, []],
+        ], FkUserResource::$fills);
+        // The hook moved nothing.
+        self::assertSame(['1'], $this->ids($this->fetch('/fk-users/ada/relationships/notes')['data'] ?? null));
+        self::assertSame(['3'], $this->ids($this->fetch('/fk-users/bob/relationships/notes')['data'] ?? null));
+    }
+
+    #[Test]
+    public function aForeignKeyRelationWithAFillHookOffersNoDetachmentRefusal(): void
+    {
+        self::assertFalse($this->userRelation('hookedNotes')->canRefuseDetachment());
+    }
+
+    protected function userRelation(string $name): DeclaresDetachmentRefusal
+    {
+        $source = $this->app?->make(MetadataSource::class);
+        self::assertInstanceOf(MetadataSource::class, $source);
+        foreach ($source->forServer()->types() as $type) {
+            if ($type->type() !== 'fk-users') {
+                continue;
+            }
+            foreach ($type->relations() as $relation) {
+                if ($relation->name() === $name) {
+                    self::assertInstanceOf(DeclaresDetachmentRefusal::class, $relation);
+
+                    return $relation;
+                }
+            }
+        }
+
+        self::fail('fk-users declares no relation ' . $name);
     }
 
     /**

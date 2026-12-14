@@ -176,4 +176,11 @@ final class EloquentForeignKeyConformanceTest extends ForeignKeyConformanceTestC
 
         return $selects;
     }
+
+    #[Test]
+    public function theSameForeignKeyWithoutAHookStillOffersTheDetachmentRefusal(): void
+    {
+        // A note's owner column is NOT NULL.
+        self::assertTrue($this->userRelation('notes')->canRefuseDetachment());
+    }
 }
