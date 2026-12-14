@@ -39,7 +39,8 @@ final class HookedBoardResource extends AbstractResource
             MorphToMany::make('items', ['notes', 'photos'])
                 ->storedAs('boardItems')
                 ->through(BoardItem::class)
-                ->identifiedByRows(owner: 'board', type: 'item_type', id: 'item_id')
+                // `note` is a legacy stored value the hook never writes; it still reads as a note.
+                ->identifiedByRows(owner: 'board', type: 'item_type', id: 'item_id', typeMap: ['notes' => 'notes', 'note' => 'notes', 'photos' => 'photos'])
                 ->fields(Integer::make('position'), Str::make('label')->nullable())
                 ->positionedBy('position')
                 ->fillUsing(static function (mixed $board, mixed $linkage, array $data): mixed {

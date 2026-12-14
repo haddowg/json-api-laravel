@@ -57,6 +57,11 @@ abstract class HookedLinkRowsConformanceTestCase extends Orchestra
 
     protected function seedConformanceData(): void {}
 
+    /**
+     * Stores a link row naming the stored type `$type` on board `$board`.
+     */
+    abstract protected function storeItem(string $board, string $type, int $id): void;
+
     protected function setUp(): void
     {
         HookedBoardResource::$fills = [];
@@ -69,6 +74,20 @@ abstract class HookedLinkRowsConformanceTestCase extends Orchestra
     {
         self::assertSame(['1'], $this->ids('/api/hooked-boards?filter[item][type]=notes&filter[item][id]=2'));
         self::assertSame([], $this->ids('/api/hooked-boards?filter[item][type]=notes&filter[item][id]=3'));
+    }
+
+    #[Test]
+    public function everyStoredValueATypeMapsReadsAndFiltersAsThatType(): void
+    {
+        $this->storeItem('2', 'note', 3);
+
+        self::assertSame(['notes:3'], $this->keys($this->read('/api/hooked-boards/2/relationships/items')->json('data')));
+        self::assertSame(['2'], $this->ids('/api/hooked-boards?filter[item][type]=notes&filter[item][id]=3'));
+
+        $response = $this->write('POST', '/api/hooked-boards/2/relationships/items', ['data' => [['type' => 'photos', 'id' => '1']]]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        self::assertSame(['notes:3', 'photos:1'], $this->keys($this->read('/api/hooked-boards/2/relationships/items')->json('data')));
+        self::assertSame([[Mode::Add, ['photos:1']]], HookedBoardResource::$fills);
     }
 
     #[Test]

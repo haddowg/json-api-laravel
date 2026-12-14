@@ -161,7 +161,8 @@ tells core what decides that from its own runtime:
   policy refuses with `403` whoever calls, so no ability adds it.
 - `FULL_REPLACEMENT_PROHIBITED` and `REMOVAL_PROHIBITED` from the data layer appear on an
   inverse foreign key (`HasOne`, `HasMany` and their morph twins) whose column is `NOT NULL`,
-  read from the database's schema.
+  read from the database's schema. A relation with a `fillUsing()` hook, or an identified
+  `MorphToMany`, never offers them, since the persister doesn't write it through that key.
 - `RESOURCE_NOT_FOUND` appears on a create whose linkage can name a missing resource: a
   related type a provider of your own serves, one with an id encoder or an integer key, or a
   model with global scopes.

@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
+use haddowg\JsonApi\Resource\Field\HasMany;
+use haddowg\JsonApi\Resource\Field\MorphToMany;
+use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\Test;
 use Workbench\App\LinkRows\Fixtures;
 use Workbench\App\Models\Board;
+use Workbench\App\Models\BoardItem;
 use Workbench\App\Models\Note;
 use Workbench\App\Models\Photo;
 use Workbench\App\Providers\LinkRowsEloquentServiceProvider;
@@ -61,5 +67,25 @@ final class EloquentHookedLinkRowsConformanceTest extends HookedLinkRowsConforma
                 $board->boardItems()->create(['item_type' => $item['type'], 'item_id' => $item['id'], 'position' => $item['position'], 'label' => $item['label']]);
             }
         }
+    }
+
+    protected function storeItem(string $board, string $type, int $id): void
+    {
+        BoardItem::query()->create(['board_id' => (int) $board, 'item_type' => $type, 'item_id' => $id, 'position' => 0]);
+    }
+
+    #[Test]
+    public function onlyARelationWrittenThroughItsForeignKeyCanRefuseToDetach(): void
+    {
+        $persister = $this->app?->make(DataPersisterRegistry::class)->forType('boards');
+        self::assertInstanceOf(EloquentDataPersister::class, $persister);
+        $hook = static fn(mixed $board): mixed => $board;
+
+        // A board item's board_id is NOT NULL.
+        self::assertTrue($persister->canRefuseDetachment('boards', HasMany::make('boardItems', 'notes')->build()));
+        // A fill hook, or an identified MorphToMany's link rows, never reach that check.
+        self::assertFalse($persister->canRefuseDetachment('boards', HasMany::make('boardItems', 'notes')->fillUsing($hook)->build()));
+        self::assertFalse($persister->canRefuseDetachment('boards', MorphToMany::make('items', ['notes', 'photos'])->storedAs('boardItems')->through(BoardItem::class)->identifiedByRows(owner: 'board', type: 'item_type', id: 'item_id')->build()));
+        self::assertFalse($persister->canRefuseDetachment('boards', MorphToMany::make('items', ['notes', 'photos'])->storedAs('boardItems')->through(BoardItem::class)->identifiedByRows(owner: 'board', type: 'item_type', id: 'item_id')->fillUsing($hook)->build()));
     }
 }
