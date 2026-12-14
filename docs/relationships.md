@@ -765,7 +765,10 @@ Adding a row that no parent holds needs the `update` ability on the row.
 The same check runs for a relation written by a `fillUsing()` hook, before the hook. It judges
 the linkage the request sends, not what the hook writes, so a hook that never actually moves the
 row is still refused when the caller lacks the ability. A relation declared with a foreign key
-and a hook is exempt, since nothing moves through its key.
+and a hook is exempt, since nothing moves through its key. On the in-memory provider the check
+loads a member no parent holds through the persister's
+[related-object resolver](custom-data-providers.md#the-in-memory-provider), so a persister without
+one fails the write with a `LogicException` saying to construct it with a resolver.
 Removing a row the parent doesn't hold changes nothing. Removing one whose foreign key column
 is `NOT NULL` is a `403` (`REMOVAL_PROHIBITED`, or `FULL_REPLACEMENT_PROHIBITED` for a
 replacement that would drop it), since the row can't be left without a parent.
