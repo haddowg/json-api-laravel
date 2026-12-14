@@ -45,8 +45,16 @@ use Illuminate\Container\Container;
  *
  * @template-covariant TModel of object = object
  */
-final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersisterInterface, DeclaresWriteRefusalsInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
+final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRelationshipWritesInterface, DataPersisterInterface, DeclaresWriteRefusalsInterface, TransactionalDataPersisterInterface, ReportsCurrentOwners, WritesForeignKeysInterface
 {
+    /**
+     * The parents a link-row write changed with `$flush = false`, saved by
+     * {@see writeDeferred()}, keyed by object id.
+     *
+     * @var array<int, object>
+     */
+    private array $held = [];
+
     /**
      * @param InMemoryStore<TModel>                    $store           the store shared with the read provider
      * @param \Closure(): TModel                       $factory         builds a fresh, unpopulated instance for create
@@ -106,7 +114,21 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
      */
     public function rollback(): void
     {
+        $this->held = [];
         $this->store->restore();
+    }
+
+    /**
+     * Saves the parents the link-row writes since the last write changed. The store keeps no
+     * unique position key, so the rows already hold their final positions.
+     */
+    public function writeDeferred(): void
+    {
+        $held = $this->held;
+        $this->held = [];
+        foreach ($held as $parent) {
+            $this->store->save($parent);
+        }
     }
 
     public function instantiate(string $type): object
@@ -128,6 +150,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
             throw new ClientGeneratedIdAlreadyExists($id);
         }
 
+        $this->writeDeferred();
         $this->store->save($entity);
 
         return $entity;
@@ -135,6 +158,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
 
     public function update(string $type, object $entity): object
     {
+        $this->writeDeferred();
         $this->store->save($entity);
 
         return $entity;
@@ -156,7 +180,10 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DataPersis
         \assert(\is_object($written));
 
         if ($flush) {
+            $this->writeDeferred();
             $this->store->save($written);
+        } else {
+            $this->held[\spl_object_id($written)] = $written;
         }
 
         return $written;

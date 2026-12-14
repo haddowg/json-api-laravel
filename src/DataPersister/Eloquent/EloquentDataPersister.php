@@ -30,6 +30,7 @@ use haddowg\JsonApi\Resource\Field\Union;
 use haddowg\JsonApi\Schema\ResourceIdentifier;
 use haddowg\JsonApiLaravel\DataPersister\AbstractDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\DeclaresWriteRefusalsInterface;
+use haddowg\JsonApiLaravel\DataPersister\DefersRelationshipWritesInterface;
 use haddowg\JsonApiLaravel\DataPersister\PositionColumn;
 use haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners;
 use haddowg\JsonApiLaravel\DataPersister\SoftDeleteCapable;
@@ -89,7 +90,7 @@ use Illuminate\Support\Facades\DB;
  * An application may extend it to override {@see instantiate()} or {@see delete()} for the
  * types it registers the subclass for, keeping every other write and capability.
  */
-class EloquentDataPersister extends AbstractDataPersister implements DeclaresWriteRefusalsInterface, WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, WritesForeignKeysInterface
+class EloquentDataPersister extends AbstractDataPersister implements DeclaresWriteRefusalsInterface, DefersRelationshipWritesInterface, WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, WritesForeignKeysInterface
 {
     /**
      * @var array<string, class-string<Model>>
@@ -109,6 +110,22 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      * @var list<int>
      */
     private array $openedAt = [];
+
+    /**
+     * How many link-row writes were held when each transaction this persister opened began,
+     * innermost last, so a rollback forgets the ones it undoes.
+     *
+     * @var list<int>
+     */
+    private array $heldAt = [];
+
+    /**
+     * The link-row writes applied to the models and not yet written, in the order they were
+     * made.
+     *
+     * @var list<\Closure(): void>
+     */
+    private array $held = [];
 
     /**
      * The id-encoder resolver linkage wire ids decode through — injected, or
@@ -166,6 +183,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $entity->getConnection()->transaction(function () use ($entity): void {
                 $entity->save();
                 $this->saveChangedToOneTargets($entity);
+                $this->writeHeld();
             });
         } catch (UniqueConstraintViolationException $exception) {
             // A concurrent create can take the key between the check above and the insert. An
@@ -201,9 +219,29 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         $entity->getConnection()->transaction(function () use ($entity): void {
             $entity->save();
             $this->saveChangedToOneTargets($entity);
+            $this->writeHeld();
         });
 
         return $entity;
+    }
+
+    /**
+     * Writes the link-row passes held since the last write, in one transaction.
+     */
+    public function writeDeferred(): void
+    {
+        if ($this->held !== []) {
+            $this->connection()->transaction(fn() => $this->writeHeld());
+        }
+    }
+
+    private function writeHeld(): void
+    {
+        $held = $this->held;
+        $this->held = [];
+        foreach ($held as $write) {
+            $write();
+        }
     }
 
     public function delete(string $type, object $entity): void
@@ -517,6 +555,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         $level = $connection->transactionLevel();
         $connection->beginTransaction();
         $this->openedAt[] = $level;
+        $this->heldAt[] = \count($this->held);
     }
 
     /**
@@ -528,6 +567,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         $this->forgetClosedLevels();
         $this->connection()->commit();
         \array_pop($this->openedAt);
+        \array_pop($this->heldAt);
     }
 
     /**
@@ -541,6 +581,8 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     {
         $this->forgetClosedLevels();
         $level = \array_pop($this->openedAt) ?? 0;
+        // The rolled-back writes' link rows are never written.
+        $this->held = \array_slice($this->held, 0, \array_pop($this->heldAt) ?? 0);
         $connection = $this->connection();
         while ($connection->transactionLevel() > $level) {
             $connection->rollBack();
@@ -556,6 +598,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         $current = $this->connection()->transactionLevel();
         while ($this->openedAt !== [] && \end($this->openedAt) >= $current) {
             \array_pop($this->openedAt);
+            \array_pop($this->heldAt);
         }
     }
 
@@ -717,12 +760,18 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     }
 
     /**
-     * Writes a declared `MorphToMany`'s link rows from core's plan: each deleted row is deleted,
-     * each moving row saved at its temporary position, each kept row saved with its final
-     * position and pivot values, then each new row of the `through()` model inserted with its
-     * owner associated and its values in storage form. An open pivot's extra members go to its
-     * entry's fill hook with the row before it is saved. Every pass finishes before the next, so
-     * a unique owner and position index holds throughout.
+     * Applies a declared `MorphToMany`'s link rows from core's plan to the parent's loaded
+     * rows: each deleted row leaves the relation, each kept row takes its final position and
+     * pivot values, and each new row of the `through()` model joins it with its owner
+     * associated and its values in storage form. An open pivot's extra members go to its
+     * entry's fill hook with the row.
+     *
+     * Nothing is saved until the next {@see update()}, {@see create()} or
+     * {@see writeDeferred()}, so a before hook sees the new rows on the parent while the
+     * database, and each row's original attributes, still hold the old ones. The passes then
+     * run in order, each finished before the next, so a unique owner and position index holds
+     * throughout: the deletes, each moving row saved at its temporary position, the kept rows,
+     * then the new rows. With `$flush` they run now, in their own transaction.
      */
     public function writeLinkRows(string $type, object $parent, MorphToMany $relation, LinkRowWritePlan $plan, bool $flush = true): object
     {
@@ -733,50 +782,86 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             throw new \LogicException(\sprintf('MorphToMany relation "%s" declares fillUsing(), which writes its link rows, so it has no link-row plan to apply.', $relation->name()));
         }
 
-        $apply = function () use ($parent, $relation, $plan, $fields): void {
-            foreach ($plan->deletes as $member) {
-                if ($member->row instanceof Model) {
-                    $member->row->delete();
-                }
-            }
+        $name = $relation->column() ?? $relation->name();
+        $position = LinkRowWritePlan::positionColumn($relation);
 
-            foreach ([$plan->temporary, $plan->updates] as $pass) {
-                foreach ($pass as $write) {
-                    $row = $write->member->row;
-                    if ($row instanceof Model) {
-                        $this->fillLinkRow($row, $relation, $write->values);
-                        $row = $write->fillAdditional($relation, $row);
-                        \assert($row instanceof Model);
-                        $row->save();
-                    }
-                }
+        $deleted = [];
+        foreach ($plan->deletes as $member) {
+            if ($member->row instanceof Model) {
+                $deleted[\spl_object_id($member->row)] = $member->row;
             }
+        }
 
-            $class = $fields->through;
-            foreach ($plan->inserts as $write) {
-                $row = new $class();
-                \assert($row instanceof Model);
-                $owner = \method_exists($row, $fields->owner) ? $row->{$fields->owner}() : null;
-                $values = $write->values;
-                unset($values[$fields->owner]);
-                if ($owner instanceof BelongsTo) {
-                    $owner->associate($parent);
-                } else {
-                    $row->setAttribute($fields->owner, StoredKey::keyOf($parent));
-                }
-                $this->fillLinkRow($row, $relation, $values);
+        $temporary = [];
+        foreach ($plan->temporary as $write) {
+            $at = $position !== null ? ($write->values[$position] ?? null) : null;
+            if ($write->member->row instanceof Model && $at !== null) {
+                $temporary[] = [$write->member->row, $at];
+            }
+        }
+
+        $updated = [];
+        foreach ($plan->updates as $write) {
+            $row = $write->member->row;
+            if ($row instanceof Model) {
+                $this->fillLinkRow($row, $relation, $write->values);
                 $row = $write->fillAdditional($relation, $row);
                 \assert($row instanceof Model);
+                $updated[] = $row;
+            }
+        }
+
+        $class = $fields->through;
+        $inserted = [];
+        foreach ($plan->inserts as $write) {
+            $row = new $class();
+            $owner = \method_exists($row, $fields->owner) ? $row->{$fields->owner}() : null;
+            $values = $write->values;
+            unset($values[$fields->owner]);
+            if ($owner instanceof BelongsTo) {
+                $owner->associate($parent);
+            } else {
+                $row->setAttribute($fields->owner, StoredKey::keyOf($parent));
+            }
+            $this->fillLinkRow($row, $relation, $values);
+            $row = $write->fillAdditional($relation, $row);
+            \assert($row instanceof Model);
+            $inserted[] = $row;
+        }
+
+        // The parent holds the rows the write leaves, the new ones last, until the passes run.
+        $loaded = $parent->relationLoaded($name) ? $parent->getRelation($name) : $parent->getRelationValue($name);
+        $kept = [];
+        foreach (\is_iterable($loaded) ? $loaded : [] as $row) {
+            if ($row instanceof Model && !isset($deleted[\spl_object_id($row)])) {
+                $kept[] = $row;
+            }
+        }
+        $parent->setRelation($name, $parent->newCollection([...$kept, ...$inserted]));
+
+        $this->held[] = static function () use ($parent, $name, $deleted, $temporary, $updated, $inserted, $position): void {
+            foreach ($deleted as $row) {
+                $row->delete();
+            }
+            foreach ($temporary as [$row, $at]) {
+                \assert($position !== null);
+                $final = $row->getAttribute($position);
+                $row->setAttribute($position, $at);
+                $row->save();
+                $row->setAttribute($position, $final);
+            }
+            foreach ($updated as $row) {
+                $row->save();
+            }
+            foreach ($inserted as $row) {
                 $row->save();
             }
 
-            $parent->unsetRelation($relation->column() ?? $relation->name());
+            $parent->unsetRelation($name);
         };
 
         if ($flush) {
-            $parent->getConnection()->transaction($apply);
-        } else {
-            $apply();
+            $parent->getConnection()->transaction(fn() => $this->writeHeld());
         }
 
         return $parent;

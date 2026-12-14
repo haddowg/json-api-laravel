@@ -27,6 +27,12 @@ final class QueueResource extends AbstractResource
 {
     public static string $type = 'queues';
 
+    /**
+     * The ability a write to `mix` asks the Gate for, before and after it applies; none by
+     * default.
+     */
+    public static ?string $mixAbility = null;
+
     public function fields(): array
     {
         return [
@@ -38,7 +44,8 @@ final class QueueResource extends AbstractResource
                 ->through(MixRowModel::class)
                 ->identifiedByRows(owner: 'queue', type: 'item_type', id: 'song_id')
                 ->fields(Integer::make('position'))
-                ->positionedBy('position'),
+                ->positionedBy('position')
+                ->security(mutate: self::$mixAbility),
             MorphToMany::make('looseMix', ['songs'])
                 ->storedAs('looseMixRows')
                 ->identifiedBy(static fn(mixed $queue): array => self::looseMix($queue))

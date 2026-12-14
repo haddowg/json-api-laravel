@@ -101,6 +101,7 @@ use haddowg\JsonApiLaravel\DataPersister\AsyncWriteNotAllowedInAtomicOperation;
 use haddowg\JsonApiLaravel\DataPersister\BeforeCommitValidation;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
+use haddowg\JsonApiLaravel\DataPersister\DefersRelationshipWritesInterface;
 use haddowg\JsonApiLaravel\DataPersister\PositionColumn;
 use haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners;
 use haddowg\JsonApiLaravel\DataPersister\WritesLinkRowsInterface;
@@ -2734,9 +2735,11 @@ final class CrudOperationHandler implements OperationHandlerInterface
             [$membersBefore, $members] = $this->membersBefore($server, $parent, [['relation' => $relation, 'linkage' => $applied, 'mode' => $mode]], $request, false);
 
             $this->queueLinkRowWrite($server, $parent, $relation, $applied, $mode, $request);
+            // A persister that defers link-row writes holds them on the parent until its checks pass.
+            $defers = $this->declaresLinkRows($relation) && $persister instanceof DefersRelationshipWritesInterface;
             $changed = match (true) {
                 $this->foreignKeyWrites()->writes($relation) => $this->writeForeignKey($server, $type, $parent, $relation, $applied, $mode, $request, $serverName),
-                $this->declaresLinkRows($relation) => $this->writeDeclaredLinkRows($server, $persister, $type, $parent, $relation, $applied, $mode, $request, flush: true),
+                $this->declaresLinkRows($relation) => $this->writeDeclaredLinkRows($server, $persister, $type, $parent, $relation, $applied, $mode, $request, flush: !$defers),
                 RelationFillHook::declaredBy($relation) => $persister->update($type, RelationFillHook::apply($relation, $parent, $applied, $mode)),
                 default => $persister->mutateRelationship($type, $parent, $relation, $applied, $mode),
             };
@@ -2750,6 +2753,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 $this->validator->validateEntity($resource, $changed, false);
             }
             $this->gateMutate($type, $changed, $relation, $serverName);
+            if ($defers && $persister instanceof DefersRelationshipWritesInterface) {
+                $persister->writeDeferred();
+            }
             // The request's document is linkage, not the parent's resource, so the parent is never primary.
             $this->recordWrite($server, $type, $changed, $request, false, before: [...$parentsBefore, ...$membersBefore], members: $members);
 

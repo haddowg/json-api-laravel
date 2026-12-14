@@ -72,6 +72,15 @@ you need.
   write's own. Work that must wait for the commit, such as queueing a job, goes to the
   [`AfterCommit`](lifecycle.md#running-code-after-the-commit) service, which the resource
   can take in its constructor.
+- **Link rows reach the database after the before hooks.** An update applies a declared
+  `MorphToMany`'s link rows to the parent before `beforeSave` and `beforeUpdate` run, so a hook
+  sees the new rows on the parent, and writes them only after the hooks, in the persister's
+  `update()`. A query the hook runs reads the rows as they were, and each kept row's
+  `getOriginal()` holds its stored values. Inside an [atomic batch](atomic-operations.md) each
+  operation writes its rows before the next starts. Other relationship writes on Eloquent, such
+  as a `belongsToMany` sync or a `hasMany`'s foreign keys and positions, are made as the write
+  applies them, since Eloquent keeps no unit of work to hold them in. A hook that saves a link
+  row itself writes it then, outside the passes that keep a unique position index.
 - **After hooks and the response** come after the commit, so a failure while serializing the
   response returns an error with the write already stored.
 - **An after hook** runs after the operation and, by returning a response value object, **may
