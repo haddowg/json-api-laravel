@@ -969,8 +969,12 @@ is worked out once per server and type and kept.
   as linkage. The related endpoint, `GET /campaigns/{id}/target`, fetches the one target
   through its type's provider and renders `data: null` for an empty pair or a hidden target.
 
-A read permission the relation itself declares is checked against the parent, so it needs no
-load: when it refuses, the linkage is `null` whatever the pair says.
+A read permission the relation itself declares, a string `security(read:)` or a
+`view{Relation}` ability, is checked against the parent: when it refuses, the linkage is `null`
+whatever the pair says. It also makes every declared type that a provider serves guarded for
+that relation, so when it allows, each pair's target loads before the linkage renders and a
+target no row holds renders as `null`, on the relationship endpoint too. A bool
+`security(read: true)` checks nothing and guards nothing.
 
 A pair naming a type the relation doesn't declare is a `500`, from core's `\LogicException`.
 The target renders with the serializer of the pair's type, and the `view` check, the related

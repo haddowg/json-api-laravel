@@ -11,6 +11,7 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Schema\Relationship\ToOneRelationshipLinkage;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Authorization\GuardedTypes;
+use haddowg\JsonApiLaravel\Authorization\ViewableRows;
 use haddowg\JsonApiLaravel\Server\ServerRegistry;
 
 /**
@@ -39,6 +40,7 @@ final class IdentifiedMorphTargets
     public function __construct(
         private readonly DataProviderRegistry $providers,
         private readonly GuardedTypes $guarded,
+        private readonly ViewableRows $rows,
     ) {
         $this->loaded = new \WeakMap();
     }
@@ -73,12 +75,19 @@ final class IdentifiedMorphTargets
     }
 
     /**
-     * The declared types of `$relation` whose rows are guarded on the bound server.
+     * The declared types of `$relation` whose rows are guarded on the bound server. A relation
+     * that declares its own read check on `$parent` guards every type a provider serves, so a
+     * missing target reads as none rather than its pair.
      *
      * @return list<string>
      */
-    public function guardedTypes(MorphTo $relation): array
+    public function guardedTypes(MorphTo $relation, ?object $parent = null): array
     {
+        if ($parent !== null && $this->rows->declaresReadCheck($parent, $relation)) {
+            // A type no provider serves has nothing to load, so its pair still renders.
+            return \array_values(\array_filter($relation->relatedTypes(), $this->providers->supportsType(...)));
+        }
+
         return \array_values(\array_filter(
             $relation->relatedTypes(),
             fn(string $type): bool => $this->guarded->isGuarded($this->serverName, $type),
@@ -146,7 +155,7 @@ final class IdentifiedMorphTargets
 
         $name = $relation->name();
         if (!isset($this->loaded[$model][$name])) {
-            $this->load([$model], $relation, $request, $this->guardedTypes($relation));
+            $this->load([$model], $relation, $request, $this->guardedTypes($relation, $model));
         }
 
         return $this->loaded[$model][$name] ?? null;
