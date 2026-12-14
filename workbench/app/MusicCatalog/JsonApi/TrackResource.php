@@ -63,14 +63,15 @@ final class TrackResource extends AbstractResource
     {
         return [
             Id::make()->example('1'),
-            Str::make('title')->example('Come Together')->required()->sortable(),
-            Integer::make('trackNumber')->example(1)->storedAs('track_number')->required()->min(1)->sortable(),
+            Str::make('title')->example('Come Together')->required()->guaranteed()->sortable(),
+            Integer::make('trackNumber')->example(1)->storedAs('track_number')->required()->guaranteed()->min(1)->sortable(),
             Integer::make('durationSeconds')->example(259)->storedAs('length_seconds')->guaranteed(),
             Boolean::make('explicit')->example(false)->guaranteed(),
             // No sensible default, so a create must send a non-empty list (required()
             // already rejects an empty one) and an update can't empty it.
             ArrayList::make('genres')->example(['rock'])
                 ->required()
+                ->guaranteed()
                 ->onUpdate(static function (ArrayListBuilder $genres): void {
                     $genres->minItems(1);
                 })
