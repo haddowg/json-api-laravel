@@ -1,0 +1,3 @@
+# The document offers a batch only the types its pre-flight accepts
+
+A batch naming a type whose persister isn't transactional was refused with a `403`, yet the OpenAPI document still offered that type on `POST /operations`, so generated clients built batches that always failed. The metadata now lists the types the executor's pre-flight accepts, through one shared check (`AtomicParticipation`), and `#[AsJsonApiResource(atomic: false)]` lets a transactional type opt out of both the batch and the document, matching the Symfony bundle's option of the same name. When every type taking a write qualifies the list is `null`, which keeps existing documents byte for byte, because a list also drops any shared kind no listed type can take.

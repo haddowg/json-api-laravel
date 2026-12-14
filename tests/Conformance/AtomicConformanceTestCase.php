@@ -6,11 +6,14 @@ namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
 use haddowg\JsonApi\Atomic\AtomicExtension;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
+use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
+use haddowg\JsonApiLaravel\Tests\Fixtures\AtomicRefusal\AtomicRefusalServiceProvider;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /**
  * The JSON:API **Atomic Operations** acceptance suite, asserted
@@ -39,6 +42,16 @@ abstract class AtomicConformanceTestCase extends Orchestra
     abstract protected function conformanceServiceProvider(): string;
 
     /**
+     * The provider adding the types a batch refuses, on the same data layer.
+     *
+     * @return class-string
+     */
+    protected function refusalServiceProvider(): string
+    {
+        return AtomicRefusalServiceProvider::class;
+    }
+
+    /**
      * @param \Illuminate\Foundation\Application $app
      *
      * @return array<int, class-string>
@@ -48,6 +61,7 @@ abstract class AtomicConformanceTestCase extends Orchestra
         return [
             JsonApiServiceProvider::class,
             $this->conformanceServiceProvider(),
+            $this->refusalServiceProvider(),
         ];
     }
 
@@ -106,6 +120,76 @@ abstract class AtomicConformanceTestCase extends Orchestra
         $this->readJsonApi('/api/albums/' . $albumId)
             ->assertOk()
             ->assertJsonPath('data.relationships.artist.data.id', $artistId);
+    }
+
+    /**
+     * @param array<string, mixed> $refused
+     */
+    #[Test]
+    #[Group('spec:atomic')]
+    #[TestWith(['not transactional', ['op' => 'add', 'data' => ['type' => 'ledgers', 'attributes' => ['name' => 'entry']]]], 'add of a type whose persister is not transactional')]
+    #[TestWith(['not transactional', ['op' => 'update', 'ref' => ['type' => 'ledgers', 'id' => '1'], 'data' => ['type' => 'ledgers', 'id' => '1', 'attributes' => ['name' => 'Renamed']]]], 'update of a type whose persister is not transactional')]
+    #[TestWith(['not transactional', ['op' => 'update', 'ref' => ['type' => 'ledgers', 'id' => '1', 'relationship' => 'artist'], 'data' => null]], 'relationship update of a type whose persister is not transactional')]
+    #[TestWith(['atomic: false', ['op' => 'add', 'data' => ['type' => 'drafts', 'attributes' => ['title' => 'Kept apart']]]], 'add of a type declared atomic: false')]
+    #[TestWith(['atomic: false', ['op' => 'remove', 'ref' => ['type' => 'drafts', 'id' => '1']]], 'remove of a type declared atomic: false')]
+    public function aBatchNamingATypeItCannotWriteIsRefusedBeforeAnyWrite(string $reason, array $refused): void
+    {
+        // op0 adds an artist; op1 names a type a batch may not write, so the whole batch is
+        // refused in pre-flight, before op0 writes anything.
+        $before = $this->readJsonApi('/api/artists')->json('data');
+        $this->assertIsArray($before);
+
+        $response = $this->atomic([
+            ['op' => 'add', 'data' => ['type' => 'artists', 'attributes' => ['name' => 'Ghost', 'slug' => 'ghost']]],
+            $refused,
+        ]);
+
+        $response
+            ->assertStatus(403)
+            ->assertJsonPath('errors.0.code', 'ATOMIC_OPERATIONS_NOT_SUPPORTED');
+        $detail = $response->json('errors.0.detail');
+        $this->assertIsString($detail);
+        $this->assertStringContainsString($reason, $detail);
+        $this->readJsonApi('/api/artists')->assertJsonCount(\count($before), 'data');
+    }
+
+    #[Test]
+    #[Group('spec:atomic')]
+    public function aBatchOfTheOtherTypesStillCommits(): void
+    {
+        $this->atomic([
+            ['op' => 'add', 'data' => ['type' => 'artists', 'attributes' => ['name' => 'Aphex Twin', 'slug' => 'aphex-twin']]],
+        ])->assertOk()->assertJsonPath('atomic:results.0.data.attributes.name', 'Aphex Twin');
+    }
+
+    #[Test]
+    #[Group('spec:atomic')]
+    public function aTypeDeclaredAtomicFalseIsStillWrittenOnItsOwn(): void
+    {
+        $this->call('POST', '/api/drafts', [], [], [], [
+            'HTTP_ACCEPT' => self::MEDIA_TYPE,
+            'CONTENT_TYPE' => self::MEDIA_TYPE,
+        ], (string) \json_encode(['data' => ['type' => 'drafts', 'attributes' => ['title' => 'On its own']]]))
+            ->assertCreated();
+    }
+
+    #[Test]
+    #[Group('spec:openapi')]
+    public function theDocumentLeavesTheTypesABatchCannotWriteOutOfTheBatch(): void
+    {
+        $factory = $this->app?->make(DocumentFactory::class);
+        $this->assertInstanceOf(DocumentFactory::class, $factory);
+        $schemas = $this->member($factory->forServer()->toArray(), 'components', 'schemas');
+
+        foreach (['LedgersAtomicAdd', 'LedgersAtomicUpdate', 'DraftsAtomicAdd', 'DraftsAtomicUpdate'] as $name) {
+            $this->assertArrayNotHasKey($name, $schemas);
+        }
+        $this->assertArrayHasKey('ArtistsAtomicAdd', $schemas);
+        $this->assertSame(['albums', 'artists'], \array_keys($this->member($schemas, 'AtomicAddOperation', 'properties', 'data', 'discriminator', 'mapping')));
+
+        $excluded = static fn(string $type): array => ['properties' => ['type' => ['type' => 'string', 'const' => $type]], 'required' => ['type']];
+        $this->assertSame(['not' => ['anyOf' => [$excluded('drafts'), $excluded('ledgers')]]], $this->member($schemas, 'AtomicRemoveOperation', 'properties', 'ref', 'allOf')[1] ?? null);
+        $this->assertSame(['not' => $excluded('ledgers')], $this->member($schemas, 'AtomicRelationshipUpdateOperation', 'properties', 'ref', 'allOf')[1] ?? null);
     }
 
     #[Test]
@@ -493,6 +577,23 @@ abstract class AtomicConformanceTestCase extends Orchestra
             'HTTP_ACCEPT' => self::ATOMIC_MEDIA_TYPE,
             'CONTENT_TYPE' => self::ATOMIC_MEDIA_TYPE,
         ], $body);
+    }
+
+    /**
+     * The array at `$keys` inside `$value`.
+     *
+     * @param array<array-key, mixed> $value
+     *
+     * @return array<array-key, mixed>
+     */
+    private function member(array $value, string ...$keys): array
+    {
+        foreach ($keys as $key) {
+            $value = $value[$key] ?? null;
+            $this->assertIsArray($value, $key);
+        }
+
+        return $value;
     }
 
     /**

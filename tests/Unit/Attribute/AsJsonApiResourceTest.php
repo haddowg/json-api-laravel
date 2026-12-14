@@ -36,6 +36,12 @@ final class AsJsonApiResourceTest extends TestCase
         self::assertFalse((new AsJsonApiResource())->relatedOnly);
     }
 
+    public function test_a_type_joins_atomic_batches_unless_declared_otherwise(): void
+    {
+        self::assertTrue((new AsJsonApiResource())->atomic);
+        self::assertFalse((new AsJsonApiResource(atomic: false))->atomic);
+    }
+
     public function test_it_rejects_related_only_with_operations(): void
     {
         $this->expectException(\LogicException::class);

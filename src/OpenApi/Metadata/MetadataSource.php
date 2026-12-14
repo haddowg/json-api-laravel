@@ -21,6 +21,7 @@ use haddowg\JsonApi\Resource\Filter\RelationHop;
 use haddowg\JsonApi\Serializer\DeclaresDocumentMetaInterface;
 use haddowg\JsonApi\Serializer\IncludeControlsInterface;
 use haddowg\JsonApi\Server\Server;
+use haddowg\JsonApiLaravel\Atomic\AtomicParticipation;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiSerializer;
 use haddowg\JsonApiLaravel\Authorization\OperationSecurityFacts;
@@ -184,7 +185,7 @@ final class MetadataSource
             defaultSecurity: $config->defaultSecurity,
             externalDocs: $config->externalDocs,
             types: $types,
-            atomicOperations: $this->atomicOperations(),
+            atomicOperations: $this->atomicOperations(\array_map(static fn(TypeMetadataInterface $type): array => [$serverName, $type], $types)),
             profiles: $this->profileUris($server),
             errorSources: $this->errorSources(),
             rendersLinkObjects: $server->rendersLinkObjects(),
@@ -323,7 +324,7 @@ final class MetadataSource
             defaultSecurity: $defaultConfig->defaultSecurity,
             externalDocs: $defaultConfig->externalDocs,
             types: $types,
-            atomicOperations: $this->atomicOperations(),
+            atomicOperations: $this->atomicOperations(\array_map(static fn(TypeMetadataInterface $type): array => [$serverOfType[$type->type()], $type], $types)),
             // One combined document carries one `jsonapi` object, so its profile enum
             // reflects the default server's registered set (mirroring how the info block
             // and JSON:API version come from the default server).
@@ -373,14 +374,41 @@ final class MetadataSource
      * so every server's document carries the same metadata when enabled. The atomic
      * operation carries no per-endpoint security of its own (empty `security()`), so
      * core's projector falls back to the document-level default.
+     *
+     * @param list<array{string, TypeMetadataInterface}> $types each type the document describes, with the server it is registered on
      */
-    private function atomicOperations(): ?AtomicOperationsMetadata
+    private function atomicOperations(array $types): ?AtomicOperationsMetadata
     {
         if (!$this->atomicEnabled) {
             return null;
         }
 
-        return new AtomicOperationsMetadata($this->atomicPath, scopes: $this->atomicScopes);
+        // The types the executor's pre-flight accepts. When it accepts every type taking a
+        // write, the list says nothing a `null` doesn't, and `null` keeps the document as
+        // it was before the list existed. Without persisters there is nothing to ask.
+        if ($this->persisters === null) {
+            return new AtomicOperationsMetadata($this->atomicPath, scopes: $this->atomicScopes);
+        }
+        $optedOut = [];
+        foreach ($types as [$serverName, $type]) {
+            foreach ($this->discovery->resourcesFor($serverName) as $descriptor) {
+                if (!$descriptor->atomic) {
+                    $optedOut[$serverName][$descriptor->type] = true;
+                }
+            }
+        }
+        $listed = [];
+        $refuses = false;
+        foreach ($types as [$serverName, $type]) {
+            $persister = $this->persisters->supportsType($type->type()) ? $this->persisters->forType($type->type()) : null;
+            if (AtomicParticipation::refusal($type->type(), $persister, isset($optedOut[$serverName][$type->type()])) === null) {
+                $listed[] = $type->type();
+            } elseif (\array_filter($type->operations(), static fn(OperationType $operation): bool => $operation !== OperationType::FetchOne && $operation !== OperationType::FetchCollection) !== []) {
+                $refuses = true;
+            }
+        }
+
+        return new AtomicOperationsMetadata($this->atomicPath, scopes: $this->atomicScopes, types: $refuses ? $listed : null);
     }
 
     /**

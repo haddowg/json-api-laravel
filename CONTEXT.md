@@ -95,6 +95,11 @@ caller's id once per request and then runs the ordinary fetch, update, relations
 paths with it; it keeps its real id everywhere else.
 _Avoid_: current-user resource, me endpoint
 
+**Atomic participation**:
+Whether a type may be written in an Atomic Operations batch: its persister is transactional and its
+resource is not declared `atomic: false`. The batch's pre-flight refuses any other type, and the
+OpenAPI document leaves those types out of the batch's schemas.
+
 **Operation allow-list**:
 The set of CRUD operations a type exposes, which decides the routes registered for it.
 

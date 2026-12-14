@@ -617,6 +617,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $this->documentMeta?->checks() === true ? $this->documentMeta : null,
             $this->serverName($request),
             $this->beforeCommit,
+            $this->optedOutOfAtomic($this->serverName($request)),
         );
 
         $this->inBatch = true;
@@ -650,6 +651,23 @@ final class CrudOperationHandler implements OperationHandlerInterface
         }
 
         return $exposed;
+    }
+
+    /**
+     * The types on `$server` whose resource declares `atomic: false`.
+     *
+     * @return list<string>
+     */
+    private function optedOutOfAtomic(string $server): array
+    {
+        $types = [];
+        foreach ($this->discovery?->resourcesFor($server) ?? [] as $descriptor) {
+            if (!$descriptor->atomic) {
+                $types[] = $descriptor->type;
+            }
+        }
+
+        return $types;
     }
 
     private function fetch(FetchResourceOperation $operation): DataResponse|SeeOtherResponse|ErrorResponse

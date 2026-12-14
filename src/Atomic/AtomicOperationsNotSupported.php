@@ -23,12 +23,24 @@ use haddowg\JsonApi\OpenApi\Metadata\OperationKind;
  */
 final class AtomicOperationsNotSupported extends \RuntimeException implements DescribedErrorInterface
 {
-    public function __construct(public readonly string $type)
+    public function __construct(public readonly string $type, ?string $message = null)
     {
-        parent::__construct(\sprintf(
+        parent::__construct($message ?? \sprintf(
             'The JSON:API type "%s" cannot take part in an Atomic Operations batch: its data persister is '
             . 'not transactional. Implement TransactionalDataPersisterInterface on the persister for this type '
             . 'to enable all-or-nothing batched writes.',
+            $type,
+        ));
+    }
+
+    /**
+     * The refusal for a type whose resource declares `#[AsJsonApiResource(atomic: false)]`.
+     */
+    public static function optedOut(string $type): self
+    {
+        return new self($type, \sprintf(
+            'The JSON:API type "%s" cannot take part in an Atomic Operations batch: its resource is declared '
+            . 'with atomic: false. Write it in a request of its own.',
             $type,
         ));
     }
