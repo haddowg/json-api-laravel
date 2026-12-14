@@ -12,10 +12,10 @@ opposite of the Symfony bundle, where you import a route type by hand.
 | Laravel | `^12.10 \|\| ^13.0` (via the `illuminate/*` components) |
 
 > [!WARNING]
-> No Laravel 12 release fixes [GHSA-4829-mfp9-g3rr](https://github.com/laravel/framework/security/advisories/GHSA-4829-mfp9-g3rr),
-> an operator injection in the two-argument form of `whereRelation()`, `wherePivot()` and
-> `whereNot()`. The package never calls those forms, but an application's own code may. Use
-> Laravel 13.46 or later where you can.
+> [GHSA-4829-mfp9-g3rr](https://github.com/laravel/framework/security/advisories/GHSA-4829-mfp9-g3rr)
+> is an operator injection in the two-argument form of `whereRelation()`, `wherePivot()` and
+> `whereNot()`, fixed in Laravel 12.77.0 and 13.46.0. The package never calls those forms, but
+> an application's own code may, so upgrade to one of those releases.
 
 The hard runtime dependencies beyond Laravel are the PSR-7 bridge the controller uses:
 `nyholm/psr7` and `symfony/psr-http-message-bridge`. Both are direct `require` entries, so
