@@ -948,9 +948,9 @@ is worked out once per server and type and kept.
   return renders as `null` linkage and is left out of `included`, whatever the type's guard.
   So a pair naming an unguarded type whose row is gone renders as stored without the include
   and as `null` with it. The include stays `null` because a client that asked for the target
-  expects a full resource in `included`, not a bare identifier. A type with nothing to load,
-  known only by its id, is better left unserved, or its relation declared
-  `cannotBeIncluded()`. Includes below the target, such as `target.owner`, are loaded as usual.
+  expects a full resource in `included`, not a bare identifier. A stored id names a row, so
+  a served type must be able to load the rows its pairs name, and a type with no rows to load
+  shouldn't be served. Includes below the target, such as `target.owner`, are loaded as usual.
 - The relationship endpoint, `GET /campaigns/{id}/relationships/target`, follows the same rule
   as linkage. The related endpoint, `GET /campaigns/{id}/target`, fetches the one target
   through its type's provider and renders `data: null` for an empty pair or a hidden target.
