@@ -53,6 +53,11 @@ abstract class IdentifiedMorphTestCase extends Orchestra
     abstract protected function addCampaign(int $id, string $type, int $target): void;
 
     /**
+     * Makes campaign `$previous` the one campaign `$id` follows on from.
+     */
+    abstract protected function setPrevious(int $id, int $previous): void;
+
+    /**
      * @param \Illuminate\Foundation\Application $app
      *
      * @return array<int, class-string>
@@ -213,6 +218,58 @@ abstract class IdentifiedMorphTestCase extends Orchestra
     }
 
     #[Test]
+    public function anIncludeKeepsThePairOfAnUnguardedTypeItFindsNoRowFor(): void
+    {
+        // Agencies aren't guarded, so the missing agency 99 names the same subject with or
+        // without the include, and nothing joins `included` for it.
+        $this->addCampaign(11, 'agency', 99);
+
+        $this->read('/api/campaigns/11')->assertJsonPath('data.relationships.target.data', ['type' => 'agencies', 'id' => '99']);
+        $included = $this->read('/api/campaigns/11?include=target');
+        $included->assertJsonPath('data.relationships.target.data', ['type' => 'agencies', 'id' => '99']);
+        $included->assertJsonPath('included', []);
+
+        $page = $this->read('/api/campaigns?include=target');
+        self::assertSame(['type' => 'agencies', 'id' => '99'], $this->linkage($page)[10]);
+        self::assertSame(['advertisers:1', 'advertisers:2', 'agencies:1', 'agencies:2'], $this->included($page));
+
+        $this->read('/api/campaigns/11/target')->assertJsonPath('data', null);
+
+        $this->app?->make(RelatedIncludeBatcher::class)->disable();
+        $unbatched = $this->read('/api/campaigns/11?include=target');
+        $unbatched->assertJsonPath('data.relationships.target.data', ['type' => 'agencies', 'id' => '99']);
+        $unbatched->assertJsonPath('included', []);
+    }
+
+    #[Test]
+    public function anIncludeStillEmptiesAGuardedTypesPairItFindsNoRowFor(): void
+    {
+        // Advertisers are guarded, so a missing advertiser reads as hidden either way.
+        $this->addCampaign(11, 'advertiser', 98);
+
+        $this->read('/api/campaigns/11')->assertJsonPath('data.relationships.target.data', null);
+        $included = $this->read('/api/campaigns/11?include=target');
+        $included->assertJsonPath('data.relationships.target.data', null);
+        $included->assertJsonPath('included', []);
+    }
+
+    #[Test]
+    public function aNestedIncludeFollowsTheSameRule(): void
+    {
+        $this->addCampaign(11, 'agency', 99);
+        $this->setPrevious(1, 11);
+        $this->setPrevious(2, 5);
+
+        $unguarded = $this->read('/api/campaigns/1?include=previous.target');
+        self::assertSame(['campaigns:11'], $this->included($unguarded));
+        self::assertSame(['type' => 'agencies', 'id' => '99'], $this->includedTarget($unguarded, '11'));
+
+        $guarded = $this->read('/api/campaigns/2?include=previous.target');
+        self::assertSame(['campaigns:5'], $this->included($guarded));
+        self::assertNull($this->includedTarget($guarded, '5'));
+    }
+
+    #[Test]
     public function theRelatedEndpointReadsTheTargetThroughItsType(): void
     {
         $advertiser = $this->read('/api/campaigns/1/target');
@@ -304,6 +361,30 @@ abstract class IdentifiedMorphTestCase extends Orchestra
         return \array_values(\array_map(static fn(mixed $resource): mixed => \is_array($resource) && \is_array($resource['relationships'] ?? null) && \is_array($resource['relationships']['target'] ?? null)
             ? $resource['relationships']['target']['data'] ?? null
             : 'missing', $data));
+    }
+
+    /**
+     * The `target` linkage of included campaign `$id`.
+     *
+     * @param TestResponse<Response> $response
+     */
+    private function includedTarget(TestResponse $response, string $id): mixed
+    {
+        $included = $response->json('included');
+        self::assertIsArray($included);
+        foreach ($included as $resource) {
+            if (\is_array($resource) && ($resource['type'] ?? null) === 'campaigns' && ($resource['id'] ?? null) === $id) {
+                $relationships = $resource['relationships'] ?? null;
+                self::assertIsArray($relationships);
+                $target = $relationships['target'] ?? null;
+                self::assertIsArray($target);
+                self::assertArrayHasKey('data', $target);
+
+                return $target['data'];
+            }
+        }
+
+        self::fail('campaign ' . $id . ' is not included');
     }
 
     /**

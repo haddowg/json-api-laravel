@@ -11,5 +11,6 @@ final class CampaignRecord
         public string $name = '',
         public ?string $target_type = null,
         public ?string $target_id = null,
+        public ?CampaignRecord $previous = null,
     ) {}
 }

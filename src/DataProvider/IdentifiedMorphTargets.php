@@ -23,7 +23,9 @@ use haddowg\JsonApiLaravel\Server\ServerRegistry;
  * Each type's ids load in one read through that type's own provider, the read
  * `GET /{type}/{id}` makes, so a global scope or a scoping provider hides a target exactly as it
  * hides the row there. Each parent then holds its target, or none when the provider didn't return
- * it, until {@see forget()}; the linkage seam hands that answer to core.
+ * it, until {@see forget()}; the linkage seam hands that answer to core. A type nothing guards
+ * hides no row, so a pair its provider returns no row for renders as stored, as it does when
+ * nothing is included.
  */
 final class IdentifiedMorphTargets
 {
@@ -32,7 +34,9 @@ final class IdentifiedMorphTargets
     private string $serverName = ServerRegistry::DEFAULT_SERVER;
 
     /**
-     * @var \WeakMap<object, array<string, ToOneRelationshipLinkage>>
+     * Each parent's loaded target by relation, `null` for a pair that renders as stored.
+     *
+     * @var \WeakMap<object, array<string, ToOneRelationshipLinkage|null>>
      */
     private \WeakMap $loaded;
 
@@ -104,11 +108,12 @@ final class IdentifiedMorphTargets
         $name = $relation->name();
         $pending = [];
         foreach ($parents as $parent) {
-            if (!isset($this->loaded[$parent][$name])) {
+            if (!$this->isLoaded($parent, $name)) {
                 $pending[] = $parent;
             }
         }
 
+        $guarded = $types ?? $this->guardedTypes($relation);
         $rows = [];
         $targets = [];
         foreach ($relation->storedIdentifiers($pending, $request) as $type => $keys) {
@@ -127,7 +132,11 @@ final class IdentifiedMorphTargets
             $target = $pair === null ? null : ($rows[$pair[0]][StoredIds::wireId($this->server, $pair[0], $pair[1])] ?? null);
 
             $entry = $this->loaded[$parent] ?? [];
-            $entry[$name] = $target === null ? ToOneRelationshipLinkage::none() : ToOneRelationshipLinkage::to($target);
+            $entry[$name] = match (true) {
+                $target !== null => ToOneRelationshipLinkage::to($target),
+                $pair !== null && !\in_array($pair[0], $guarded, true) => null,
+                default => ToOneRelationshipLinkage::none(),
+            };
             $this->loaded[$parent] = $entry;
         }
 
@@ -145,11 +154,16 @@ final class IdentifiedMorphTargets
         }
 
         $name = $relation->name();
-        if (!isset($this->loaded[$model][$name])) {
+        if (!$this->isLoaded($model, $name)) {
             $this->load([$model], $relation, $request, $this->guardedTypes($relation));
         }
 
         return $this->loaded[$model][$name] ?? null;
+    }
+
+    private function isLoaded(object $parent, string $name): bool
+    {
+        return isset($this->loaded[$parent]) && \array_key_exists($name, $this->loaded[$parent]);
     }
 
     /**

@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorph;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\BelongsTo;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\MorphTo;
 use haddowg\JsonApi\Resource\Field\Str;
 
 /**
  * A campaign targets an advertiser or an agency, stored as two plain columns: a short type
- * name and the target's key.
+ * name and the target's key. `previous` is the campaign it follows on from, so an include can
+ * reach the targets a level down.
  */
 final class CampaignResource extends AbstractResource
 {
@@ -35,6 +37,7 @@ final class CampaignResource extends AbstractResource
 
                     return $type === null || $id === null ? null : [self::TYPES[$type] ?? $type, $id];
                 }),
+            BelongsTo::make('previous', 'campaigns'),
         ];
     }
 }

@@ -930,10 +930,14 @@ is worked out once per server and type and kept.
   refuses, renders as `null` linkage, the same as any guarded to-one. Unguarded types in the
   same relation keep rendering their pairs.
 - `?include=target` loads every type's targets the same way, and a hidden one is left out of
-  `included`. Includes below the target, such as `target.owner`, are loaded as usual.
+  `included`. An unguarded type's target that no row holds keeps its pair as the linkage, the
+  same subject the relation names without the include, and adds nothing to `included`.
+  Includes below the target, such as `target.owner`, are loaded as usual, and a nested path
+  such as `usages.subject` follows the same rule.
 - The relationship endpoint, `GET /campaigns/{id}/relationships/target`, follows the same rule
   as linkage. The related endpoint, `GET /campaigns/{id}/target`, fetches the one target
-  through its type's provider and renders `data: null` for an empty pair or a hidden target.
+  through its type's provider and renders `data: null` for an empty pair, a hidden target or a
+  target no row holds.
 
 A read permission the relation itself declares is checked against the parent, so it needs no
 load: when it refuses, the linkage is `null` whatever the pair says.

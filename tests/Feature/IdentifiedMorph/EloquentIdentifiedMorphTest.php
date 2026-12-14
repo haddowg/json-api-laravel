@@ -49,6 +49,11 @@ final class EloquentIdentifiedMorphTest extends IdentifiedMorphTestCase
         DB::table('im_campaigns')->insert(['id' => $id, 'name' => 'Campaign ' . $id, 'target_type' => $type, 'target_id' => $target]);
     }
 
+    protected function setPrevious(int $id, int $previous): void
+    {
+        DB::table('im_campaigns')->where('id', $id)->update(['previous_id' => $previous]);
+    }
+
     /**
      * @param \Illuminate\Foundation\Application $app
      */
@@ -82,6 +87,7 @@ final class EloquentIdentifiedMorphTest extends IdentifiedMorphTestCase
             $table->string('name');
             $table->string('target_type')->nullable();
             $table->unsignedInteger('target_id')->nullable();
+            $table->unsignedInteger('previous_id')->nullable();
         });
 
         DB::table('im_people')->insert([['id' => 1, 'name' => 'Ada'], ['id' => 2, 'name' => 'Bob']]);
