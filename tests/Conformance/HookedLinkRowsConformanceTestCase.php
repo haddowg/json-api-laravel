@@ -40,6 +40,7 @@ abstract class HookedLinkRowsConformanceTestCase extends Orchestra
         /** @var \Illuminate\Contracts\Config\Repository $config */
         $config = $app['config'];
         $config->set('link_rows.hooked', true);
+        $config->set('jsonapi.atomic_operations.enabled', true);
 
         return [JsonApiServiceProvider::class, $this->conformanceServiceProvider()];
     }
@@ -115,6 +116,65 @@ abstract class HookedLinkRowsConformanceTestCase extends Orchestra
             [Mode::Remove, ['photos:2']],
             [Mode::Replace, ['notes:2', 'photos:1']],
         ], HookedBoardResource::$fills);
+    }
+
+    #[Test]
+    public function anAtomicBatchAddsAParentByLidAndWritesItsRowsThroughTheHook(): void
+    {
+        $response = $this->atomic([
+            ['op' => 'add', 'data' => [
+                'type' => 'hooked-boards',
+                'lid' => 'new',
+                'attributes' => ['name' => 'Fresh'],
+                'relationships' => ['items' => ['data' => [['type' => 'notes', 'id' => '1']]]],
+            ]],
+            ['op' => 'update', 'ref' => ['type' => 'hooked-boards', 'lid' => 'new'], 'data' => [
+                'type' => 'hooked-boards',
+                'lid' => 'new',
+                'relationships' => ['items' => ['data' => [['type' => 'notes', 'id' => '1'], ['type' => 'photos', 'id' => '2']]]],
+            ]],
+        ]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+
+        $id = $response->json('atomic:results.0.data.id');
+        self::assertIsString($id);
+        self::assertSame(['notes:1' => [0, null], 'photos:2' => [1, null]], $this->rows($id));
+        self::assertSame([
+            [Mode::Replace, ['notes:1']],
+            [Mode::Replace, ['notes:1', 'photos:2']],
+        ], HookedBoardResource::$fills);
+    }
+
+    #[Test]
+    public function anAtomicBatchUpdatesAParentsRowsThroughTheHook(): void
+    {
+        $response = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'hooked-boards', 'id' => '2'], 'data' => [
+                'type' => 'hooked-boards',
+                'id' => '2',
+                'relationships' => ['items' => ['data' => [['type' => 'photos', 'id' => '1']]]],
+            ]],
+            ['op' => 'add', 'ref' => ['type' => 'hooked-boards', 'id' => '2', 'relationship' => 'items'], 'data' => [['type' => 'notes', 'id' => '3']]],
+        ]);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+
+        self::assertSame(['photos:1' => [0, null], 'notes:3' => [1, null]], $this->rows('2'));
+        self::assertSame([
+            [Mode::Replace, ['photos:1']],
+            [Mode::Add, ['notes:3']],
+        ], HookedBoardResource::$fills);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $operations
+     *
+     * @return TestResponse<\Symfony\Component\HttpFoundation\Response>
+     */
+    private function atomic(array $operations): TestResponse
+    {
+        $ext = 'application/vnd.api+json; ext="https://jsonapi.org/ext/atomic"';
+
+        return $this->call('POST', '/api/operations', [], [], [], ['HTTP_ACCEPT' => $ext, 'CONTENT_TYPE' => $ext], \json_encode(['atomic:operations' => $operations], \JSON_THROW_ON_ERROR));
     }
 
     /**

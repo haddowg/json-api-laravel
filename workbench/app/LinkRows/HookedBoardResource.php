@@ -12,6 +12,7 @@ use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Filter\WhereMorph;
+use Workbench\App\Models\Board as BoardModel;
 use Workbench\App\Models\BoardItem;
 
 /**
@@ -46,6 +47,16 @@ final class HookedBoardResource extends AbstractResource
                     $mode = $data['mode'] ?? null;
                     \assert($mode === null || $mode instanceof Mode);
                     self::$fills[] = [$mode, \array_values(\array_map(static fn($identifier): string => $identifier->type . ':' . $identifier->id, $linkage->resourceIdentifiers))];
+                    // A new Eloquent board has no key yet, so its rows are created once it is inserted.
+                    if ($board instanceof BoardModel && !$board->exists) {
+                        BoardModel::created(static function (BoardModel $created) use ($board, $linkage, $mode): void {
+                            if ($created === $board) {
+                                BoardResource::fillLooseItems($board, $linkage, $mode ?? Mode::Replace);
+                            }
+                        });
+
+                        return $board;
+                    }
                     BoardResource::fillLooseItems($board, $linkage, $mode ?? Mode::Replace);
 
                     return $board;

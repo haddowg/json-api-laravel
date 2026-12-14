@@ -77,7 +77,10 @@ final class LinkRowsInMemoryServiceProvider extends ServiceProvider
         // The same boards as `hooked-boards`, whose link rows a fill hook writes.
         if (config('link_rows.hooked') === true) {
             JsonApi::register([HookedBoardResource::class]);
-            $hookedBoards = new InMemoryDataProvider('hooked-boards', $boards, identify: $identify, coordinator: $coordinator);
+            $hookedBoards = new InMemoryDataProvider('hooked-boards', $boards, identify: $identify, coordinator: $coordinator, assignId: static function (object $board, string $id): void {
+                \assert($board instanceof Board);
+                $board->id = $id;
+            });
             JsonApi::provider($hookedBoards);
             JsonApi::persister(new InMemoryDataPersister('hooked-boards', $hookedBoards->store(), static fn(): Board => new Board()));
         }
