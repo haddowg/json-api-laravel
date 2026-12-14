@@ -9,6 +9,7 @@ use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 use Workbench\App\LinkRows\BoardResource;
+use Workbench\App\LinkRows\HookedBoardResource;
 use Workbench\App\LinkRows\NoteResource;
 use Workbench\App\LinkRows\PhotoResource;
 use Workbench\App\LinkRows\TagBoardResource;
@@ -31,6 +32,12 @@ final class LinkRowsEloquentServiceProvider extends ServiceProvider
         if (config('link_rows.tags') === true) {
             JsonApi::register([TagBoardResource::class]);
             $modelByType['tag-boards'] = Board::class;
+        }
+
+        // The same boards as `hooked-boards`, whose link rows a fill hook writes.
+        if (config('link_rows.hooked') === true) {
+            JsonApi::register([HookedBoardResource::class]);
+            $modelByType['hooked-boards'] = Board::class;
         }
 
         JsonApi::provider(new EloquentDataProvider($modelByType), priority: -128);

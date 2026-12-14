@@ -721,6 +721,9 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         \assert($parent instanceof Model);
         $fields = $relation->linkRowFields();
         \assert($fields !== null && \is_a($fields->through, Model::class, true));
+        if (!$relation->writesLinkRows()) {
+            throw new \LogicException(\sprintf('MorphToMany relation "%s" declares fillUsing(), which writes its link rows, so it has no link-row plan to apply.', $relation->name()));
+        }
 
         $apply = function () use ($parent, $relation, $plan, $fields): void {
             foreach ($plan->deletes as $member) {

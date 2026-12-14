@@ -3342,14 +3342,15 @@ final class CrudOperationHandler implements OperationHandlerInterface
     }
 
     /**
-     * Whether `$relation` is a `MorphToMany` declared with `identifiedByRows()`, whose link
-     * rows Laravel writes from core's plan.
+     * Whether `$relation` is a `MorphToMany` declared with `identifiedByRows()` and no
+     * `fillUsing()`, whose link rows Laravel writes from core's plan. A fill hook writes
+     * the relation itself.
      *
      * @phpstan-assert-if-true MorphToMany $relation
      */
     private function declaresLinkRows(RelationInterface $relation): bool
     {
-        return $relation instanceof MorphToMany && $relation->linkRowFields() !== null;
+        return $relation instanceof MorphToMany && $relation->writesLinkRows();
     }
 
     /**
@@ -3467,7 +3468,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
     {
         if ($mode === Mode::Remove || !IdentifiedMorphMembers::identifies($relation) || !$linkage instanceof ToManyRelationship
             || ($relation->storedPivotFields() === [] && !($relation->pivotAdditionalProperties()?->fills() ?? false))
-            || $relation->linkRowFields() !== null) {
+            || $relation->writesLinkRows()) {
             return;
         }
 

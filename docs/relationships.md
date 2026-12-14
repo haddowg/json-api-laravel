@@ -274,11 +274,12 @@ Positions are usually unique per owner, so both providers write them in core's t
 row that moves is first parked past the positions in use, then each takes its final position,
 and a unique owner and position index never sees two rows at one position. The Eloquent
 persister writes a `hasMany` position on the related row and a join position on the pivot row.
-An identified `MorphToMany` declared with `identifiedByRows()` takes its positions from core's
-link-row write plan: the persister deletes the dropped rows, parks the movers, updates the kept
+An identified `MorphToMany` declared with `identifiedByRows()` and no `fillUsing()` takes its
+positions from core's link-row write plan: the persister deletes the dropped rows, parks the movers, updates the kept
 rows and inserts each new row straight at its final position, so the position column can be
-`NOT NULL` under the unique index. One declared with an `identifiedBy()` closure leaves its rows
-to `fillUsing()`, and the positions are written onto them afterwards. An Eloquent row that hook
+`NOT NULL` under the unique index. One whose `fillUsing()` hook writes it, declared with an
+`identifiedBy()` closure or with `identifiedByRows()`, leaves its rows to the hook, and the
+positions are written onto them afterwards. An Eloquent row that hook
 creates is inserted at once, before Laravel can give it a position, so the hook must create it
 with an empty position and that form's position column must be nullable. The in-memory witness holds
 no join pivot, so route registration and `jsonapi:optimize` refuse a positioned `BelongsToMany`
@@ -1055,12 +1056,34 @@ then one admission per scoped type. The in-memory provider runs the same rules o
 core reads off the parent. A write keeps the members a scope hides, which core's write plan
 receives.
 
-Laravel writes a declared relation's rows itself, so it takes no `fillUsing()`. A write's
+Without `fillUsing()`, Laravel writes a declared relation's rows itself. A write's
 `meta.pivot` is validated against the writable pivot fields, and core plans the write: the rows
 to delete, the rows that move, the rows to update and the rows to insert. The Eloquent persister
 applies each pass in turn inside the write's transaction, saving a new row of the `through()`
 model with its owner associated and its values in storage form. The in-memory persister applies
 the plan to the rows held on the parent.
+
+Declare `fillUsing()` beside `identifiedByRows()` when the application writes the rows its own
+way and only wants the declared rows for reads, such as a `WhereMorph` filter run in SQL:
+
+```php
+MorphToMany::make('items', ['notes', 'photos'])
+    ->storedAs('boardItems')
+    ->through(BoardItem::class)
+    ->identifiedByRows(owner: 'board', type: 'item_type', id: 'item_id')
+    ->fillUsing(static function (Board $board, ToManyRelationship $linkage, array $data): Board {
+        $board->syncItems($linkage, $data['mode'] ?? Mode::Replace);
+
+        return $board;
+    }),
+```
+
+The hook then writes the relation on every write path: the `data.relationships` of a create or
+an update, the relationship endpoint's replace, add and remove, and each of those in an atomic
+batch. Laravel never plans or writes the rows. Reads don't change: the linkage, `WhereMorph`,
+the pivot sorts and filters, paging and the narrowing of a scoped member type still run over the
+declared rows. Once the hook has run, each member's `meta.pivot` values and any positions are
+written onto the rows it left, as for a relation declared with an `identifiedBy()` closure.
 
 A relation declared with an `identifiedBy()` closure, for rows these fields can't describe, is
 served in memory on every provider: each read loads all of a parent's rows through the closure.
