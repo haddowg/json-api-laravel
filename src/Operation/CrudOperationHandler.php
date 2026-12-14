@@ -2313,6 +2313,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
             $this->applyRelationships($persister, $type, $created, $deferred, $body, true, $server, $request, flush: true);
             $this->writeLinkRows($server, $created, $request);
+            $this->writeDeferred($persister);
             $this->recordWrite($server, $type, $created, $request, $this->depth === 1 && !$this->inBatch, created: true, before: $membersBefore, members: $members);
 
             return $created;
@@ -2448,6 +2449,8 @@ final class CrudOperationHandler implements OperationHandlerInterface
             // the same `403` a PATCH …/relationships/{rel} would raise.
             [$membersBefore, $members] = $this->membersBefore($server, $entity, $relationships, $request, false);
             $entity = $this->applyRelationships($persister, $type, $entity, $relationships, $body, false, $server, $request, flush: false);
+            // A fill hook's rows take their pivot values and positions before the hooks see them.
+            $this->writeLinkRows($server, $entity, $request, $persister instanceof DefersRelationshipWritesInterface ? $persister : null);
 
             $entity = $hydrator->hydrate($this->datesInStorageZone($resource, $entity, $this->withoutRelationships($body)), $entity);
             \assert(\is_object($entity));
@@ -2473,7 +2476,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
             $updated = $persister->update($type, $entity);
             if (!$updated instanceof AcceptedForProcessing) {
-                $this->writeLinkRows($server, $updated, $request);
+                $this->writeDeferred($persister);
                 $this->recordWrite($server, $type, $updated, $request, $this->depth === 1 && !$this->inBatch, before: [...$this->parentsBefore($server, $type, $original, $request), ...$membersBefore], members: $members);
             }
 
@@ -2735,27 +2738,30 @@ final class CrudOperationHandler implements OperationHandlerInterface
             [$membersBefore, $members] = $this->membersBefore($server, $parent, [['relation' => $relation, 'linkage' => $applied, 'mode' => $mode]], $request, false);
 
             $this->queueLinkRowWrite($server, $parent, $relation, $applied, $mode, $request);
-            // A persister that defers link-row writes holds them on the parent until its checks pass.
-            $defers = $this->declaresLinkRows($relation) && $persister instanceof DefersRelationshipWritesInterface;
+            // A persister that defers relationship writes holds them on the parent until its
+            // checks pass.
+            $holder = $persister instanceof DefersRelationshipWritesInterface ? $persister : null;
             $changed = match (true) {
-                $this->foreignKeyWrites()->writes($relation) => $this->writeForeignKey($server, $type, $parent, $relation, $applied, $mode, $request, $serverName),
-                $this->declaresLinkRows($relation) => $this->writeDeclaredLinkRows($server, $persister, $type, $parent, $relation, $applied, $mode, $request, flush: !$defers),
-                RelationFillHook::declaredBy($relation) => $persister->update($type, RelationFillHook::apply($relation, $parent, $applied, $mode)),
-                default => $persister->mutateRelationship($type, $parent, $relation, $applied, $mode),
+                $this->foreignKeyWrites()->writes($relation) => $this->writeForeignKey($server, $type, $parent, $relation, $applied, $mode, $request, $serverName, $holder),
+                $this->declaresLinkRows($relation) => $this->writeDeclaredLinkRows($server, $persister, $type, $parent, $relation, $applied, $mode, $request, flush: $holder === null),
+                RelationFillHook::declaredBy($relation) => RelationFillHook::apply($relation, $parent, $applied, $mode),
+                default => $persister->mutateRelationship($type, $parent, $relation, $applied, $mode, flush: $holder === null),
             };
+            $this->writeLinkRows($server, $changed, $request, $holder);
             // A relation that declares fillUsing() saves its parent through update(), which a
             // persister may accept for asynchronous processing, as the bundle does.
-            if ($changed instanceof AcceptedForProcessing) {
-                return $changed;
+            if (RelationFillHook::declaredBy($relation)) {
+                $changed = $persister->update($type, $changed);
+                if ($changed instanceof AcceptedForProcessing) {
+                    return $changed;
+                }
             }
-            $this->writeLinkRows($server, $changed, $request);
+            // The entity checks read the relationship as stored, so the held writes run first.
+            $holder?->writeDeferred();
             if ($resource !== null) {
                 $this->validator->validateEntity($resource, $changed, false);
             }
             $this->gateMutate($type, $changed, $relation, $serverName);
-            if ($defers && $persister instanceof DefersRelationshipWritesInterface) {
-                $persister->writeDeferred();
-            }
             // The request's document is linkage, not the parent's resource, so the parent is never primary.
             $this->recordWrite($server, $type, $changed, $request, false, before: [...$parentsBefore, ...$membersBefore], members: $members);
 
@@ -3071,7 +3077,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
             $linkage = $this->scopeWrittenLinkage($entity, $relation, $relationship['linkage'], Mode::Replace, $server, $request, $creating);
             if ($this->foreignKeyWrites()->writes($relation)) {
-                $entity = $this->writeForeignKey($server, $type, $entity, $relation, $linkage, Mode::Replace, $request, $this->serverNameFor($request, $server));
+                $entity = $this->writeForeignKey($server, $type, $entity, $relation, $linkage, Mode::Replace, $request, $this->serverNameFor($request, $server), !$flush && $persister instanceof DefersRelationshipWritesInterface ? $persister : null);
 
                 continue;
             }
@@ -3128,11 +3134,14 @@ final class CrudOperationHandler implements OperationHandlerInterface
      * each row it takes from another parent ({@see authorizeMoves()}), and returns the parent
      * unchanged: it holds nothing of the relation.
      */
-    private function writeForeignKey(Server $server, string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, JsonApiRequestInterface $request, string $serverName): object
+    private function writeForeignKey(Server $server, string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, JsonApiRequestInterface $request, string $serverName, ?DefersRelationshipWritesInterface $holder = null): object
     {
         $plan = $this->foreignKeyWrites()->plan($server, $type, $parent, $relation, $linkage, $mode, $request);
         $this->authorizeMoves($this->foreignKeyWrites()->moves($server, $type, $relation, $plan), $serverName);
-        $this->foreignKeyWrites()->apply($relation, $parent, $plan);
+        // The related type's persister writes the keys; the parent's persister holds the write
+        // with its own, so it reaches storage after the before hooks too.
+        $apply = fn() => $this->foreignKeyWrites()->apply($relation, $parent, $plan);
+        $holder !== null ? $holder->defer($apply) : $apply();
 
         return $parent;
     }
@@ -3434,7 +3443,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
      * @param array<string, int>              $held    the positions before the write, by type and wire id
      * @param array<string, IdentifiedMember> $members the members after it, by type and wire id
      */
-    private function writeLinkRowPositions(MorphToMany $relation, ToManyRelationship $linkage, Mode $mode, array $held, array $members): void
+    private function writeLinkRowPositions(MorphToMany $relation, ToManyRelationship $linkage, Mode $mode, array $held, array $members, ?DefersRelationshipWritesInterface $holder = null): void
     {
         $position = PositionColumn::of($relation);
         if ($position === null) {
@@ -3452,16 +3461,43 @@ final class CrudOperationHandler implements OperationHandlerInterface
             : $current + Positions::forAdd($current, $sent);
         $plan = Positions::plan($current, \array_intersect_key($target, $members));
 
-        foreach ([$plan->temporary, $plan->final] as $pass) {
-            foreach ($pass as $key => $at) {
-                $row = $members[$key]->row;
-                if (\is_object($row)) {
-                    Accessor::set($row, $position, $at);
-                    if ($row instanceof Model && $row->exists) {
-                        $row->save();
+        // Every row holds its final position on the model; a stored row reaches it in passes.
+        $stored = [];
+        foreach ($plan->final as $key => $at) {
+            $row = $members[$key]->row;
+            if (\is_object($row)) {
+                Accessor::set($row, $position, $at);
+                if ($row instanceof Model && $row->exists) {
+                    $stored[$key] = $row;
+                }
+            }
+        }
+        if ($stored === []) {
+            return;
+        }
+
+        $save = static function () use ($plan, $stored, $position): void {
+            foreach ([$plan->temporary, $plan->final] as $pass) {
+                foreach ($pass as $key => $at) {
+                    if (isset($stored[$key])) {
+                        $stored[$key]->setAttribute($position, $at);
+                        $stored[$key]->save();
                     }
                 }
             }
+        };
+        $holder !== null ? $holder->defer($save) : $save();
+    }
+
+    /**
+     * Writes what a persister that defers relationship writes still holds. Its own `update()`
+     * or `create()` normally has, but one that overrides them without writing the held changes
+     * would otherwise drop them.
+     */
+    private function writeDeferred(DataPersisterInterface $persister): void
+    {
+        if ($persister instanceof DefersRelationshipWritesInterface) {
+            $persister->writeDeferred();
         }
     }
 
@@ -3494,7 +3530,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
      * create-context fields, an existing one its update-context fields. An Eloquent row is saved,
      * and any other object row is written in place, which is how the in-memory witness keeps it.
      */
-    private function writeLinkRows(Server $server, object $parent, JsonApiRequestInterface $request): void
+    private function writeLinkRows(Server $server, object $parent, JsonApiRequestInterface $request, ?DefersRelationshipWritesInterface $holder = null): void
     {
         $writes = $this->linkRowWrites;
         $this->linkRowWrites = [];
@@ -3504,7 +3540,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 $parent->unsetRelation($relation->column() ?? $relation->name());
             }
             $members = $this->relationshipLinkage->members()->membersByKey($server, $parent, $relation, $request);
-            $this->writeLinkRowPositions($relation, $linkage, $mode, $held, $members);
+            $this->writeLinkRowPositions($relation, $linkage, $mode, $held, $members, $holder);
 
             foreach ($linkage->resourceIdentifiers as $identifier) {
                 $pivot = $identifier->meta['pivot'] ?? null;
@@ -3538,8 +3574,13 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 }
 
                 // An unsaved row is an in-memory one, held on the parent.
-                if ($row instanceof Model && $row->exists && $row->isDirty()) {
-                    $row->save();
+                if ($row instanceof Model && $row->exists) {
+                    $save = static function () use ($row): void {
+                        if ($row->isDirty()) {
+                            $row->save();
+                        }
+                    };
+                    $holder !== null ? $holder->defer($save) : $save();
                 }
             }
         }

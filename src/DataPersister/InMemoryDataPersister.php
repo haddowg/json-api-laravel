@@ -56,6 +56,13 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
     private array $held = [];
 
     /**
+     * How many parents were held when each transaction began, innermost last.
+     *
+     * @var list<int>
+     */
+    private array $heldAt = [];
+
+    /**
      * @param InMemoryStore<TModel>                    $store           the store shared with the read provider
      * @param \Closure(): TModel                       $factory         builds a fresh, unpopulated instance for create
      * @param (\Closure(string, string): ?object)|null $relatedResolver resolves a related (type, id) to the stored object,
@@ -96,6 +103,7 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
      */
     public function beginTransaction(): void
     {
+        $this->heldAt[] = \count($this->held);
         $this->store->snapshot();
     }
 
@@ -105,6 +113,9 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
      */
     public function commit(): void
     {
+        if (\count($this->held) > (\array_pop($this->heldAt) ?? 0)) {
+            throw new \LogicException('Relationship writes held during the write were never saved: call writeDeferred() before the transaction commits.');
+        }
         $this->store->discardSnapshot();
     }
 
@@ -114,8 +125,18 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
      */
     public function rollback(): void
     {
+        \array_pop($this->heldAt);
         $this->held = [];
         $this->store->restore();
+    }
+
+    /**
+     * The store keeps nothing apart from the models, so a write the handler hands over is
+     * made at once, where a hook sees it.
+     */
+    public function defer(\Closure $write): void
+    {
+        $write();
     }
 
     /**
@@ -250,7 +271,10 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
         }
 
         if ($flush) {
+            $this->writeDeferred();
             $this->store->save($entity);
+        } else {
+            $this->held[\spl_object_id($entity)] = $entity;
         }
 
         return $entity;

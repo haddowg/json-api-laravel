@@ -507,41 +507,79 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     ): object {
         \assert($entity instanceof Model);
 
-        $apply = function () use ($entity, $relation, $linkage, $mode, $flush): void {
-            $method = $relation->column() ?? $relation->name();
-            // A MorphTo identified by columns, with no Eloquent relation behind it, writes them.
-            $columns = $relation instanceof MorphToField ? $relation->identifierColumns() : null;
-            if ($columns !== null && !\method_exists($entity, $method)) {
-                $this->writeMorphColumns($entity, $columns, $relation, $linkage, $flush);
+        $method = $relation->column() ?? $relation->name();
+        // A MorphTo identified by columns, with no Eloquent relation behind it, writes them.
+        $columns = $relation instanceof MorphToField ? $relation->identifierColumns() : null;
+        if ($columns !== null && !\method_exists($entity, $method)) {
+            $this->writeMorphColumns($entity, $columns, $relation, $linkage);
+            $this->hold($entity, [static function () use ($entity): void {
+                $entity->save();
+            }], $flush);
 
-                return;
-            }
-            $eloquentRelation = $entity->{$method}();
-            \assert($eloquentRelation instanceof Relation);
+            return $entity;
+        }
+        $eloquentRelation = $entity->{$method}();
+        \assert($eloquentRelation instanceof Relation);
 
-            match (true) {
-                // MorphTo extends BelongsTo, MorphToMany extends BelongsToMany, and
-                // MorphOne/MorphMany extend HasOneOrMany, so each instanceof also matches its
-                // polymorphic subclass — the member-model resolution below reads each
-                // linkage's own type, so a morph member resolves to the right class.
-                $eloquentRelation instanceof BelongsTo => $this->mutateBelongsTo($entity, $eloquentRelation, $relation, $linkage, $flush),
-                $eloquentRelation instanceof BelongsToMany => $this->mutateBelongsToMany($eloquentRelation, $relation, $linkage, $mode),
-                $eloquentRelation instanceof HasOneOrMany => $this->mutateHasOneOrMany($eloquentRelation, $relation, $linkage, $mode),
-                default => throw new \LogicException(\sprintf(
-                    'The "%s" relation resolves to an unsupported Eloquent relation type %s for mutation.',
-                    $relation->name(),
-                    $eloquentRelation::class,
-                )),
-            };
+        // Each mutation changes the models and returns the statements that store the change, in
+        // the order they must run; a to-one on the parent's own row is stored by its save.
+        $writes = match (true) {
+            // MorphTo extends BelongsTo, MorphToMany extends BelongsToMany, and
+            // MorphOne/MorphMany extend HasOneOrMany, so each instanceof also matches its
+            // polymorphic subclass — the member-model resolution below reads each
+            // linkage's own type, so a morph member resolves to the right class.
+            $eloquentRelation instanceof BelongsTo => $this->mutateBelongsTo($entity, $eloquentRelation, $relation, $linkage),
+            $eloquentRelation instanceof BelongsToMany => $this->mutateBelongsToMany($entity, $method, $eloquentRelation, $relation, $linkage, $mode),
+            $eloquentRelation instanceof HasOneOrMany => $this->mutateHasOneOrMany($entity, $method, $eloquentRelation, $relation, $linkage, $mode),
+            default => throw new \LogicException(\sprintf(
+                'The "%s" relation resolves to an unsupported Eloquent relation type %s for mutation.',
+                $relation->name(),
+                $eloquentRelation::class,
+            )),
         };
 
-        if ($flush) {
-            $entity->getConnection()->transaction($apply);
-        } else {
-            $apply();
+        // Once stored, the relation reads again from storage, pivot values included.
+        if (!$eloquentRelation instanceof BelongsTo) {
+            $writes[] = static function () use ($entity, $method): void {
+                $entity->unsetRelation($method);
+            };
         }
 
+        $this->hold($entity, $writes, $flush);
+
         return $entity;
+    }
+
+    /**
+     * Holds `$writes` until the write's before hooks have run, or with `$flush` runs them now in
+     * a transaction.
+     *
+     * @param list<\Closure(): void> $writes
+     */
+    private function hold(Model $parent, array $writes, bool $flush): void
+    {
+        if (!$flush) {
+            \array_push($this->held, ...$writes);
+
+            return;
+        }
+
+        if ($writes !== []) {
+            $parent->getConnection()->transaction(static function () use ($writes): void {
+                foreach ($writes as $write) {
+                    $write();
+                }
+            });
+        }
+    }
+
+    /**
+     * Holds a write the handler makes outside the persister, such as a foreign key another
+     * type's persister writes, so it runs with this persister's held writes, in order.
+     */
+    public function defer(\Closure $write): void
+    {
+        $this->held[] = $write;
     }
 
     /**
@@ -565,6 +603,9 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     public function commit(): void
     {
         $this->forgetClosedLevels();
+        if (\count($this->held) > (\end($this->heldAt) ?: 0)) {
+            throw new \LogicException('Relationship writes held during the write were never written: call writeDeferred() before the transaction commits.');
+        }
         $this->connection()->commit();
         \array_pop($this->openedAt);
         \array_pop($this->heldAt);
@@ -646,7 +687,12 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      *
      * @param BelongsTo<Model, Model> $eloquentRelation
      */
-    private function mutateBelongsTo(Model $parent, BelongsTo $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, bool $flush): void
+    /**
+     * @param BelongsTo<Model, Model> $eloquentRelation
+     *
+     * @return list<\Closure(): void>
+     */
+    private function mutateBelongsTo(Model $parent, BelongsTo $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage): array
     {
         $identifier = $linkage instanceof ToOneRelationship ? $linkage->resourceIdentifier : null;
 
@@ -656,9 +702,11 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $eloquentRelation->associate($this->referenceFor($relation, $identifier));
         }
 
-        if ($flush) {
+        // The key is on the parent's own row, which an update saves anyway; the save here
+        // stores it on the relationship endpoint.
+        return [static function () use ($parent): void {
             $parent->save();
-        }
+        }];
     }
 
     /**
@@ -670,7 +718,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      *
      * @throws ResourceNotFound when no row of the target's type holds the id
      */
-    private function writeMorphColumns(Model $parent, MorphColumns $columns, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, bool $flush): void
+    private function writeMorphColumns(Model $parent, MorphColumns $columns, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage): void
     {
         $identifier = $linkage instanceof ToOneRelationship ? $linkage->resourceIdentifier : null;
         if ($identifier === null || $identifier->id === null) {
@@ -684,9 +732,6 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $parent->setAttribute($columns->id, $encoder !== null ? $encoder->encode(StoredKey::keyOf($target)) : StoredKey::keyOf($target));
         }
 
-        if ($flush) {
-            $parent->save();
-        }
     }
 
     /**
@@ -695,9 +740,14 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      * Replace re-parents the incoming members and orphans the dropped ones (nulling their
      * FK), an Add sets the FK on the incoming, a Remove nulls it on the incoming.
      *
+     * The members take their new foreign keys on the models, and the parent holds them as the
+     * loaded relation; the saves are returned to run later, the orphans first.
+     *
      * @param HasOneOrMany<Model, Model, mixed> $eloquentRelation
+     *
+     * @return list<\Closure(): void>
      */
-    private function mutateHasOneOrMany(HasOneOrMany $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode): void
+    private function mutateHasOneOrMany(Model $parent, string $method, HasOneOrMany $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode): array
     {
         $foreignKey = $eloquentRelation->getForeignKeyName();
         // A polymorphic inverse FK (MorphOne/MorphMany) also carries a `*_type` discriminator on
@@ -705,58 +755,109 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         // dangling type pointing at the former parent's class.
         $morphType = $eloquentRelation instanceof MorphOneOrMany ? $eloquentRelation->getMorphType() : null;
         $incoming = $this->incomingModels($relation, $linkage);
+        $writes = [];
 
         // A to-one inverse FK (HasOne): orphan the current holder, then adopt the incoming.
         if ($linkage instanceof ToOneRelationship) {
             $current = $eloquentRelation->getResults();
             if ($current instanceof Model) {
-                $this->orphan($current, $foreignKey, $morphType, $linkage->isEmpty()
+                $writes[] = $this->orphanLater($current, $foreignKey, $morphType, $linkage->isEmpty()
                     ? new RemovalProhibited($relation->name())
                     : new FullReplacementProhibited($relation->name()));
             }
             foreach ($incoming as $member) {
-                $eloquentRelation->save($member);
+                $writes[] = $this->adopt($eloquentRelation, $member);
             }
+            $parent->setRelation($method, $incoming[0] ?? null);
 
-            return;
+            return $writes;
+        }
+
+        $current = [];
+        foreach ($eloquentRelation->get() as $row) {
+            \assert($row instanceof Model);
+            $current[$this->key($row)] = $row;
         }
 
         // Removing a row that is not a member (another parent's, or nobody's) is a no-op.
         if ($mode === Mode::Remove) {
             foreach ($incoming as $member) {
                 if ($this->isMemberOf($eloquentRelation, $member)) {
-                    $this->orphan($member, $foreignKey, $morphType, new RemovalProhibited($relation->name()));
+                    $writes[] = $this->orphanLater($member, $foreignKey, $morphType, new RemovalProhibited($relation->name()));
+                    unset($current[$this->key($member)]);
                 }
             }
+            $parent->setRelation($method, $parent->newCollection(\array_values($current)));
 
-            return;
+            return $writes;
         }
 
         $position = PositionColumn::of($relation, $this->idEncoders());
         if ($position !== null) {
-            $this->mutatePositionedHasMany($eloquentRelation, $relation, $incoming, $mode, $position, $foreignKey, $morphType);
-
-            return;
+            return $this->mutatePositionedHasMany($parent, $method, $eloquentRelation, $relation, $current, $incoming, $mode, $position, $foreignKey, $morphType);
         }
 
         // A full Replace orphans the current members not in the incoming set (an FK-move):
         // null their FK before the incoming are re-parented below.
-        if ($mode === Mode::Replace) {
-            $keep = [];
-            foreach ($incoming as $member) {
-                $keep[$this->key($member)] = true;
-            }
-            foreach ($eloquentRelation->get() as $current) {
-                \assert($current instanceof Model);
-                if (!isset($keep[$this->key($current)])) {
-                    $this->orphan($current, $foreignKey, $morphType, new FullReplacementProhibited($relation->name()));
+        $members = [];
+        $keep = [];
+        foreach ($incoming as $member) {
+            $keep[$this->key($member)] = true;
+        }
+        foreach ($current as $key => $row) {
+            if (!isset($keep[$key])) {
+                if ($mode === Mode::Replace) {
+                    $writes[] = $this->orphanLater($row, $foreignKey, $morphType, new FullReplacementProhibited($relation->name()));
+                } else {
+                    $members[$key] = $row;
                 }
             }
         }
 
         foreach ($incoming as $member) {
-            $eloquentRelation->save($member);
+            $writes[] = $this->adopt($eloquentRelation, $member);
+            $members[$this->key($member)] = $member;
         }
+        $parent->setRelation($method, $parent->newCollection(\array_values($members)));
+
+        return $writes;
+    }
+
+    /**
+     * Points `$member` at the relation's parent on the model, and returns the save that stores it.
+     *
+     * @param HasOneOrMany<Model, Model, mixed> $eloquentRelation
+     *
+     * @return \Closure(): void
+     */
+    private function adopt(HasOneOrMany $eloquentRelation, Model $member): \Closure
+    {
+        $member->setAttribute($eloquentRelation->getForeignKeyName(), $eloquentRelation->getParentKey());
+        if ($eloquentRelation instanceof MorphOneOrMany) {
+            $member->setAttribute($eloquentRelation->getMorphType(), $eloquentRelation->getMorphClass());
+        }
+
+        return static function () use ($eloquentRelation, $member): void {
+            $eloquentRelation->save($member);
+        };
+    }
+
+    /**
+     * Clears `$member`'s foreign key on the model, and returns the save that stores it, which
+     * refuses with `$refusal` when storage won't hold the cleared key ({@see orphan()}).
+     *
+     * @return \Closure(): void
+     */
+    private function orphanLater(Model $member, string $foreignKey, ?string $morphType, RemovalProhibited|FullReplacementProhibited $refusal): \Closure
+    {
+        $member->setAttribute($foreignKey, null);
+        if ($morphType !== null) {
+            $member->setAttribute($morphType, null);
+        }
+
+        return function () use ($member, $foreignKey, $morphType, $refusal): void {
+            $this->orphan($member, $foreignKey, $morphType, $refusal);
+        };
     }
 
     /**
@@ -839,7 +940,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         }
         $parent->setRelation($name, $parent->newCollection([...$kept, ...$inserted]));
 
-        $this->held[] = static function () use ($parent, $name, $deleted, $temporary, $updated, $inserted, $position): void {
+        $this->hold($parent, [static function () use ($parent, $name, $deleted, $temporary, $updated, $inserted, $position): void {
             foreach ($deleted as $row) {
                 $row->delete();
             }
@@ -858,11 +959,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             }
 
             $parent->unsetRelation($name);
-        };
-
-        if ($flush) {
-            $parent->getConnection()->transaction(fn() => $this->writeHeld());
-        }
+        }], $flush);
 
         return $parent;
     }
@@ -896,23 +993,24 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     /**
      * A replace or add on a `hasMany` positioned with `positionedBy()`, whose positions live on
      * the related rows: a replace orphans the dropped rows and gives each member its linkage
-     * index, an add appends the new members after the highest position. Core's
-     * {@see Positions::plan()} orders the writes so a unique owner and position index never sees
-     * two rows at one position: every row that moves is parked past the positions in use, then
-     * each member is adopted at its final position.
+     * index, an add appends the new members after the highest position. Each member takes its
+     * final position and foreign key on the model. Core's {@see Positions::plan()} orders the
+     * saves returned so a unique owner and position index never sees two rows at one position:
+     * the dropped rows are orphaned, every row that moves is parked past the positions in use,
+     * then each member is adopted at its final position.
      *
      * @param HasOneOrMany<Model, Model, mixed> $eloquentRelation
+     * @param array<string, Model>              $rows             the current members, by key
      * @param list<Model>                       $incoming
+     *
+     * @return list<\Closure(): void>
      */
-    private function mutatePositionedHasMany(HasOneOrMany $eloquentRelation, RelationInterface $relation, array $incoming, Mode $mode, string $position, string $foreignKey, ?string $morphType): void
+    private function mutatePositionedHasMany(Model $parent, string $method, HasOneOrMany $eloquentRelation, RelationInterface $relation, array $rows, array $incoming, Mode $mode, string $position, string $foreignKey, ?string $morphType): array
     {
         $current = [];
-        $rows = [];
-        foreach ($eloquentRelation->get() as $row) {
-            \assert($row instanceof Model);
-            $rows[$this->key($row)] = $row;
+        foreach ($rows as $key => $row) {
             $at = $row->getAttribute($position);
-            $current[$this->key($row)] = \is_numeric($at) ? (int) $at : 0;
+            $current[$key] = \is_numeric($at) ? (int) $at : 0;
         }
 
         $byKey = [];
@@ -925,18 +1023,33 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             : $current + Positions::forAdd($current, \array_keys($byKey));
         $plan = Positions::plan($current, $target);
 
+        $writes = [];
         foreach ($plan->removed as $key) {
-            $this->orphan($rows[$key], $foreignKey, $morphType, new FullReplacementProhibited($relation->name()));
+            $writes[] = $this->orphanLater($rows[$key], $foreignKey, $morphType, new FullReplacementProhibited($relation->name()));
         }
         foreach ($plan->temporary as $key => $at) {
-            $rows[$key]->setAttribute($position, $at);
-            $rows[$key]->save();
+            $row = $rows[$key];
+            $final = $plan->final[$key];
+            $writes[] = static function () use ($row, $position, $at, $final): void {
+                $row->setAttribute($position, $at);
+                $row->save();
+                $row->setAttribute($position, $final);
+            };
         }
         foreach ($plan->final as $key => $at) {
             $member = $rows[$key] ?? $byKey[$key];
             $member->setAttribute($position, $at);
-            $eloquentRelation->save($member);
+            $writes[] = $this->adopt($eloquentRelation, $member);
         }
+
+        $members = [];
+        foreach ($target as $key => $at) {
+            $members[$at] = $rows[$key] ?? $byKey[$key];
+        }
+        \ksort($members);
+        $parent->setRelation($method, $parent->newCollection(\array_values($members)));
+
+        return $writes;
     }
 
     public function currentOwners(string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage): array
@@ -1052,12 +1165,17 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      * meta (it takes its server-owned default on insert). A bare join (no pivot fields) or a
      * Remove uses the id-only form.
      *
+     * The parent holds the members as the loaded relation, and the join statements are returned
+     * to run later.
+     *
      * @param BelongsToMany<Model, Model> $eloquentRelation
+     *
+     * @return list<\Closure(): void>
      */
-    private function mutateBelongsToMany(BelongsToMany $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode): void
+    private function mutateBelongsToMany(Model $parent, string $method, BelongsToMany $eloquentRelation, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode): array
     {
         if (!$linkage instanceof ToManyRelationship) {
-            return; // a to-one linkage to a to-many relation is a cardinality error, caught upstream
+            return []; // a to-one linkage to a to-many relation is a cardinality error, caught upstream
         }
 
         // Linkage ids arrive as WIRE ids; decode each to its storage key (by the member's
@@ -1070,25 +1188,28 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         // The join is written by raw id, past any global scope on the related model, so the ids
         // are checked against the scoped read first, and a replace keeps the hidden members.
         $hidden = $this->hiddenJoinedIds($eloquentRelation, $ids, $mode);
+        $this->holdJoinedMembers($parent, $method, $eloquentRelation, $relation, $linkage, $mode);
 
         $position = $mode !== Mode::Remove ? PositionColumn::of($relation) : null;
         if ($position !== null) {
-            $this->mutatePositionedJoin($eloquentRelation, $relation, $linkage, $mode, $keys, $hidden, $position);
-
-            return;
+            return $this->mutatePositionedJoin($eloquentRelation, $relation, $linkage, $mode, $keys, $hidden, $position);
         }
 
         // A Remove carries no pivot meta, and a bare join, or one whose pivot fields are all
         // computed, has no pivot columns — the id-only sync/attach/detach form covers both.
         if ($mode === Mode::Remove || !$relation instanceof PivotRelation || !self::writesPivotColumns($relation)) {
-            match ($mode) {
-                Mode::Replace => $eloquentRelation->sync([...$ids, ...$hidden]),
-                Mode::Add => $eloquentRelation->syncWithoutDetaching($ids),
+            return [match ($mode) {
+                Mode::Replace => static function () use ($eloquentRelation, $ids, $hidden): void {
+                    $eloquentRelation->sync([...$ids, ...$hidden]);
+                },
+                Mode::Add => static function () use ($eloquentRelation, $ids): void {
+                    $eloquentRelation->syncWithoutDetaching($ids);
+                },
                 // A join row may keep a uuid-like key in either case.
-                Mode::Remove => $eloquentRelation->detach(StoredIdForms::forms(null, $ids)),
-            };
-
-            return;
+                Mode::Remove => static function () use ($eloquentRelation, $ids): void {
+                    $eloquentRelation->detach(StoredIdForms::forms(null, $ids));
+                },
+            }];
         }
 
         // Which members are already attached — so each resolves its writable pivot set in the
@@ -1111,9 +1232,9 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         }
 
         if ($mode === Mode::Add) {
-            $eloquentRelation->syncWithoutDetaching($payload);
-
-            return;
+            return [static function () use ($eloquentRelation, $payload): void {
+                $eloquentRelation->syncWithoutDetaching($payload);
+            }];
         }
 
         // A hidden member's pivot row is left as it is: sync() updates an attached row only
@@ -1122,7 +1243,36 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $payload[$id] ??= [];
         }
 
-        $eloquentRelation->sync($payload);
+        return [static function () use ($eloquentRelation, $payload): void {
+            $eloquentRelation->sync($payload);
+        }];
+    }
+
+    /**
+     * Sets the parent's loaded relation to the members a join write leaves visible: a replace's
+     * linkage, an add's current members and new ones, a remove's current members less the ones
+     * it removes. The members' pivot attributes are the ones stored until the write runs.
+     *
+     * @param BelongsToMany<Model, Model> $eloquentRelation
+     */
+    private function holdJoinedMembers(Model $parent, string $method, BelongsToMany $eloquentRelation, RelationInterface $relation, ToManyRelationship $linkage, Mode $mode): void
+    {
+        $members = [];
+        if ($mode !== Mode::Replace) {
+            foreach ($eloquentRelation->get() as $row) {
+                \assert($row instanceof Model);
+                $members[$this->key($row)] = $row;
+            }
+        }
+        foreach ($this->incomingModels($relation, $linkage) as $member) {
+            if ($mode === Mode::Remove) {
+                unset($members[$this->key($member)]);
+            } else {
+                $members[$this->key($member)] ??= $member;
+            }
+        }
+
+        $parent->setRelation($method, $parent->newCollection(\array_values($members)));
     }
 
     /**
@@ -1136,8 +1286,10 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      * @param BelongsToMany<Model, Model> $eloquentRelation
      * @param array<int, mixed>           $keys             the incoming storage ids, by linkage index
      * @param list<string>                $hidden           the attached ids a scope hides
+     *
+     * @return list<\Closure(): void>
      */
-    private function mutatePositionedJoin(BelongsToMany $eloquentRelation, RelationInterface $relation, ToManyRelationship $linkage, Mode $mode, array $keys, array $hidden, string $position): void
+    private function mutatePositionedJoin(BelongsToMany $eloquentRelation, RelationInterface $relation, ToManyRelationship $linkage, Mode $mode, array $keys, array $hidden, string $position): array
     {
         $ids = \array_values($keys);
         $relatedKey = $eloquentRelation->getRelatedPivotKeyName();
@@ -1156,13 +1308,6 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             : $current + Positions::forAdd($current, $incoming);
         $plan = Positions::plan($current, $target);
 
-        if ($plan->removed !== []) {
-            $eloquentRelation->detach($plan->removed);
-        }
-        foreach ($plan->temporary as $key => $at) {
-            $eloquentRelation->updateExistingPivot($key, [$position => $at]);
-        }
-
         $stored = $relation instanceof PivotRelation && self::writesPivotColumns($relation);
         $payload = [];
         foreach ($linkage->resourceIdentifiers as $index => $identifier) {
@@ -1177,7 +1322,15 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $payload[$key] = [...($payload[$key] ?? []), $position => $at];
         }
 
-        $eloquentRelation->syncWithoutDetaching($payload);
+        return [static function () use ($eloquentRelation, $plan, $position, $payload): void {
+            if ($plan->removed !== []) {
+                $eloquentRelation->detach($plan->removed);
+            }
+            foreach ($plan->temporary as $key => $at) {
+                $eloquentRelation->updateExistingPivot($key, [$position => $at]);
+            }
+            $eloquentRelation->syncWithoutDetaching($payload);
+        }];
     }
 
     /**

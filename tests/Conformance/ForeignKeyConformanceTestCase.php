@@ -7,10 +7,12 @@ namespace haddowg\JsonApiLaravel\Tests\Conformance;
 use haddowg\JsonApi\Atomic\AtomicExtension;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresDetachmentRefusal;
 use haddowg\JsonApi\Resource\Field\Mode;
+use haddowg\JsonApiLaravel\Event\BeforeUpdateEvent;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Testing\InteractsWithJsonApi;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -289,6 +291,38 @@ abstract class ForeignKeyConformanceTestCase extends Orchestra
         self::assertSame([], $dynamic);
         $missing->assertNotFound();
         self::assertSame(['1', '2', '3'], $this->ids($this->fetch('/fk-teams/1/members?page[size]=10')['data'] ?? null));
+    }
+
+    #[Test]
+    public function anUpdateHookSeesAForeignKeyMoveBeforeItIsStored(): void
+    {
+        $seen = false;
+        $stored = 'unread';
+        Event::listen(BeforeUpdateEvent::class, function () use (&$seen, &$stored): void {
+            $seen = true;
+            $stored = $this->storedTeamOfMemberThree();
+        });
+
+        // Cat moves from team 1 to team 2, whose members another type's persister writes.
+        $this->jsonApi()->withData(['type' => 'fk-teams', 'id' => '2', 'relationships' => ['members' => ['data' => [['type' => 'fk-members', 'id' => '4'], ['type' => 'fk-members', 'id' => '3']]]]])->patch('/api/fk-teams/2')->assertOk();
+
+        self::assertTrue($seen);
+        $this->assertStoredTeamAsBefore(1, $stored);
+        self::assertSame(['3', '4'], $this->ids($this->fetch('/fk-teams/2/relationships/members')['data'] ?? null));
+    }
+
+    /**
+     * The team storage gives member 3, or `null` where the store keeps nothing apart from the
+     * models.
+     */
+    protected function storedTeamOfMemberThree(): ?int
+    {
+        return null;
+    }
+
+    protected function assertStoredTeamAsBefore(int $expected, mixed $actual): void
+    {
+        self::assertNull($actual);
     }
 
     #[Test]

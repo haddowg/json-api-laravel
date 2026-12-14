@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\Test;
 use Workbench\App\Models\Queue;
 use Workbench\App\Models\Song;
 use Workbench\App\Positioned\Fixtures;
@@ -18,7 +20,7 @@ use Workbench\App\Providers\PositionedEloquentServiceProvider;
  * @internal
  */
 #[CoversNothing]
-final class EloquentWriteOrderConformanceTest extends WriteOrderConformanceTestCase
+class EloquentWriteOrderConformanceTest extends WriteOrderConformanceTestCase
 {
     protected function conformanceServiceProvider(): string
     {
@@ -68,11 +70,35 @@ final class EloquentWriteOrderConformanceTest extends WriteOrderConformanceTestC
         }
     }
 
+    #[Test]
+    public function aTransactionRefusesToCommitWritesItNeverRan(): void
+    {
+        $persister = new EloquentDataPersister(['queues' => Queue::class]);
+        $persister->beginTransaction();
+        try {
+            $persister->defer(static function (): void {});
+            $this->expectException(\LogicException::class);
+            $persister->commit();
+        } finally {
+            $persister->rollback();
+        }
+    }
+
     protected function stored(): array
     {
+        $songs = [];
+        foreach (DB::table('pq_songs')->where('queue_id', 1)->orderBy('slot')->get(['id', 'slot']) as $row) {
+            \assert(\is_object($row));
+            $id = $row->id ?? null;
+            $slot = $row->slot ?? null;
+            self::assertTrue(\is_scalar($id));
+            $songs[(string) $id] = \is_numeric($slot) ? (int) $slot : null;
+        }
+
         return [
             'mix' => self::rows('pq_mix_rows'),
             'looseMix' => self::rows('pq_loose_mix_rows'),
+            'songs' => $songs,
         ];
     }
 

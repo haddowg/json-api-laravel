@@ -56,6 +56,18 @@ final class EloquentForeignKeyConformanceTest extends ForeignKeyConformanceTestC
         ForeignKeySeed::seedEloquent();
     }
 
+    protected function storedTeamOfMemberThree(): ?int
+    {
+        $team = DB::table('fk_members')->where('id', 3)->value('team_id');
+
+        return \is_numeric($team) ? (int) $team : null;
+    }
+
+    protected function assertStoredTeamAsBefore(int $expected, mixed $actual): void
+    {
+        self::assertSame($expected, $actual);
+    }
+
     #[Test]
     public function aWriteOnlyToManyNoRequestReadsPassesOptimizeAndOneAnUpdateReadsDoesNot(): void
     {

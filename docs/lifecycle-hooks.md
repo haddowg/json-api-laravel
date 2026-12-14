@@ -72,15 +72,23 @@ you need.
   write's own. Work that must wait for the commit, such as queueing a job, goes to the
   [`AfterCommit`](lifecycle.md#running-code-after-the-commit) service, which the resource
   can take in its constructor.
-- **Link rows reach the database after the before hooks.** An update applies a declared
-  `MorphToMany`'s link rows to the parent before `beforeSave` and `beforeUpdate` run, so a hook
-  sees the new rows on the parent, and writes them only after the hooks, in the persister's
-  `update()`. A query the hook runs reads the rows as they were, and each kept row's
-  `getOriginal()` holds its stored values. Inside an [atomic batch](atomic-operations.md) each
-  operation writes its rows before the next starts. Other relationship writes on Eloquent, such
-  as a `belongsToMany` sync or a `hasMany`'s foreign keys and positions, are made as the write
-  applies them, since Eloquent keeps no unit of work to hold them in. A hook that saves a link
-  row itself writes it then, outside the passes that keep a unique position index.
+- **Hooks run before any relationship write reaches the database.** An update applies the
+  relationships in its body to the models before `beforeSave` and `beforeUpdate` run: the
+  parent holds each to-many's new members as its loaded relation, the members take their new
+  foreign keys and positions, and a declared `MorphToMany`'s link rows and a fill hook's rows
+  take their final positions and pivot values. Nothing is saved until the persister's
+  `update()`, after the hooks, which runs the held writes in order inside the write's
+  transaction: a join's sync, attach and detach, the foreign keys on related rows (another
+  type's persister's included), and positions in the passes that keep a unique index. A query
+  the hook runs reads the relationships as they were, and each changed row's `getOriginal()`
+  holds its stored values. A refusal storage raises, such as `REMOVAL_PROHIBITED` for a row
+  whose foreign key can't be cleared, now comes after the hooks, with the same document. Inside
+  an [atomic batch](atomic-operations.md) each operation writes before the next starts. On the
+  relationship endpoint the writes run before the entity checks and the mutate policy, which
+  read the relationship as stored. A hook that saves a related row itself writes it then,
+  outside the passes that keep a unique position index. An entity constraint on an update
+  runs before the hooks too, so one that queries storage reads the relationships as they were;
+  a check that needs the stored result belongs in a [before-commit check](#validating-before-the-commit).
 - **After hooks and the response** come after the commit, so a failure while serializing the
   response returns an error with the write already stored.
 - **An after hook** runs after the operation and, by returning a response value object, **may

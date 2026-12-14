@@ -125,17 +125,31 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
     }
 
     #[Test]
-    public function anUpdateHookSeesAFillHooksPositionsNotYetStored(): void
+    public function anUpdateHookSeesAFillHooksFinalPositionsNotYetStored(): void
     {
         $this->write('PATCH', '/api/queues/1', ['data' => ['type' => 'queues', 'id' => '1', 'relationships' => ['looseMix' => $this->linkage(['3', '1', '2'])]]], 200);
 
-        $this->assertStoredAsBefore(['looseMix' => self::STORED], $this->seenAt('update')['stored']);
+        $seen = $this->seenAt('update');
+        self::assertSame(['3' => 0, '1' => 1, '2' => 2], $seen['looseMix']);
+        $this->assertStoredAsBefore(['looseMix' => self::STORED], $seen['stored']);
 
         self::assertSame(['3', '1', '2'], $this->ids('looseMix'));
     }
 
     #[Test]
-    public function theRelationshipEndpointsMutateCheckSeesLinkRowsWrittenButNotYetStored(): void
+    public function anUpdateHookSeesAPositionedHasManyReorderNotYetStored(): void
+    {
+        $this->write('PATCH', '/api/queues/1', ['data' => ['type' => 'queues', 'id' => '1', 'relationships' => ['songs' => $this->linkage(['3', '1', '2'])]]], 200);
+
+        $seen = $this->seenAt('update');
+        self::assertSame(['3' => 0, '1' => 1, '2' => 2], $seen['songs']);
+        $this->assertStoredAsBefore(['songs' => self::STORED], $seen['stored']);
+
+        self::assertSame(['3', '1', '2'], $this->ids('songs'));
+    }
+
+    #[Test]
+    public function theRelationshipEndpointsChecksReadTheRowsAsWritten(): void
     {
         QueueResource::$mixAbility = 'reorderMix';
         Gate::define('reorderMix', function (?Authenticatable $user, mixed $queue): bool {
@@ -147,10 +161,13 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
 
         $this->write('PATCH', '/api/queues/1/relationships/mix', $this->linkage(['4', '3', '1']), 200);
 
-        // The ability is asked before the write applies and again after.
-        $seen = $this->seenAt('gate');
-        self::assertSame(['4' => 0, '3' => 1, '1' => 2], $seen['mix']);
-        $this->assertStoredAsBefore(['mix' => self::STORED], $seen['stored']);
+        // The ability is asked before the write applies, and again once it is stored, as the
+        // entity checks before it read it.
+        $seen = $this->seen;
+        self::assertCount(2, $seen);
+        self::assertSame(['gate', 'gate'], \array_column($seen, 0));
+        $this->assertStoredAsBefore(['mix' => self::STORED], $seen[0][1]['stored']);
+        $this->assertStoredAsBefore(['mix' => ['4' => 0, '3' => 1, '1' => 2]], $seen[1][1]['stored']);
 
         self::assertSame(['4', '3', '1'], $this->ids('mix'));
     }
@@ -198,6 +215,8 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
     {
         $this->seen[] = [$check, [
             'mix' => self::positions(Accessor::get($queue, 'mixRows')),
+            'looseMix' => self::positions(Accessor::get($queue, 'looseMixRows')),
+            'songs' => self::positions(Accessor::get($queue, 'songs'), 'id', 'slot'),
             'stored' => $this->stored(),
         ]];
     }
@@ -225,14 +244,14 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
      *
      * @return array<array-key, int|null>
      */
-    private static function positions(mixed $rows): array
+    private static function positions(mixed $rows, string $key = 'song_id', string $column = 'position'): array
     {
         self::assertIsIterable($rows);
         $positions = [];
         foreach ($rows as $row) {
             self::assertIsObject($row);
-            $song = Accessor::get($row, 'song_id');
-            $position = Accessor::get($row, 'position');
+            $song = Accessor::get($row, $key);
+            $position = Accessor::get($row, $column);
             self::assertTrue(\is_scalar($song));
             $positions[(string) $song] = \is_numeric($position) ? (int) $position : null;
         }

@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Feature;
 
+use haddowg\JsonApiLaravel\Event\BeforeUpdateEvent;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\Author;
 use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\EloquentMutationsServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\Post;
 use haddowg\JsonApiLaravel\Tests\Fixtures\Mutations\Tag;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\CoversNothing;
 
@@ -26,6 +29,10 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 #[CoversNothing]
 final class EloquentRelationshipMutationTest extends RelationshipMutationTestCase
 {
+    private const string FULL_REPLACEMENT_PROHIBITED = '{"errors":[{"status":"403","code":"FULL_REPLACEMENT_PROHIBITED","title":"Full replacement is prohibited","detail":"Full replacement of relationship \'posts\' is prohibited!","source":{"pointer":"\/data\/relationships\/posts"}}],"jsonapi":{"version":"1.1"}}';
+
+    private const string REMOVAL_PROHIBITED = '{"errors":[{"status":"403","code":"REMOVAL_PROHIBITED","title":"Removal is prohibited","detail":"Removal of relationship \'posts\' is prohibited!","source":{"pointer":"\/data\/relationships\/posts"}}],"jsonapi":{"version":"1.1"}}';
+
     /**
      * @param \Illuminate\Foundation\Application $app
      *
@@ -115,6 +122,53 @@ final class EloquentRelationshipMutationTest extends RelationshipMutationTestCas
 
         self::assertSame(['1'], $this->linkageIds($this->readRel('/api/authors/1/relationships/posts')));
         self::assertSame(['2'], $this->linkageIds($this->readRel('/api/authors/2/relationships/posts')));
+    }
+
+    public function test_an_orphan_refusal_answers_with_the_same_document_after_the_before_hooks(): void
+    {
+        Schema::drop('mut_posts');
+        Schema::create('mut_posts', static function (Blueprint $table): void {
+            $table->increments('id');
+            $table->string('title');
+            $table->unsignedInteger('author_id');
+            $table->unsignedInteger('sponsor_id')->nullable();
+            $table->unsignedInteger('moderator_id')->nullable();
+            $table->unsignedInteger('feature_id')->nullable();
+            $table->string('feature_type')->nullable();
+        });
+        Post::query()->create(['id' => 1, 'title' => 'Hello', 'author_id' => 1]);
+        Post::query()->create(['id' => 2, 'title' => 'World', 'author_id' => 2]);
+        $updates = 0;
+        Event::listen(BeforeUpdateEvent::class, static function () use (&$updates): void {
+            ++$updates;
+        });
+
+        $replace = $this->writeManyRel('PATCH', '/api/authors/1/relationships/posts', [['type' => 'posts', 'id' => '2']]);
+        $remove = $this->writeManyRel('DELETE', '/api/authors/1/relationships/posts', [['type' => 'posts', 'id' => '1']]);
+        $body = $this->writeJsonApi('PATCH', '/api/authors/1', ['data' => ['type' => 'authors', 'id' => '1', 'relationships' => ['posts' => ['data' => [['type' => 'posts', 'id' => '2']]]]]]);
+
+        self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $replace->getContent());
+        self::assertSame(self::REMOVAL_PROHIBITED, $remove->getContent());
+        self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $body->getContent());
+        // The update's refusal comes from storing the write, after its before hooks.
+        self::assertSame(1, $updates);
+        self::assertSame(['1'], $this->linkageIds($this->readRel('/api/authors/1/relationships/posts')));
+        self::assertSame(['2'], $this->linkageIds($this->readRel('/api/authors/2/relationships/posts')));
+    }
+
+    protected function storedTagsOfPostOne(): array
+    {
+        return \array_values(\array_map(\strval(...), \array_filter(DB::table('mut_post_tag')->where('post_id', 1)->orderBy('tag_id')->pluck('tag_id')->all(), \is_scalar(...))));
+    }
+
+    protected function storedPostsOfAuthorTwo(): array
+    {
+        return \array_values(\array_map(\strval(...), \array_filter(DB::table('mut_posts')->where('author_id', 2)->orderBy('id')->pluck('id')->all(), \is_scalar(...))));
+    }
+
+    protected function assertStoredAsBefore(array $expected, mixed $actual): void
+    {
+        self::assertSame($expected, $actual);
     }
 
     /**

@@ -772,7 +772,8 @@ loads a member no parent holds through the persister's
 one fails the write with a `LogicException` saying to construct it with a resolver.
 Removing a row the parent doesn't hold changes nothing. Removing one whose foreign key column
 is `NOT NULL` is a `403` (`REMOVAL_PROHIBITED`, or `FULL_REPLACEMENT_PROHIBITED` for a
-replacement that would drop it), since the row can't be left without a parent.
+replacement that would drop it), since the row can't be left without a parent. Storage raises
+that refusal when the write is stored, after an update's before hooks.
 
 ### Fixing a to-many's members
 
@@ -1076,9 +1077,10 @@ rows take their final positions and pivot values, and each new row of the `throu
 it with its owner associated and its values in storage form. Nothing is saved yet, so a
 before-update hook sees the new rows on the parent while the database, and each kept row's
 `getOriginal()`, still hold the old ones. After the hooks, in the persister's `update()`, it runs
-the passes in turn inside the write's transaction. On the relationship endpoint they run once the
-changed parent has passed its entity checks and the mutate policy. The in-memory persister
-applies the plan to the rows held on the parent.
+the passes in turn inside the write's transaction. On the relationship endpoint they run before
+the changed parent's entity checks and the mutate policy, which read the rows as stored. Every
+other relationship write is held the same way ([lifecycle hooks](lifecycle-hooks.md#before-vs-after)).
+The in-memory persister applies the plan to the rows held on the parent.
 
 Declare `fillUsing()` beside `identifiedByRows()` when the application writes the rows its own
 way and only wants the declared rows for reads, such as a `WhereMorph` filter run in SQL:
