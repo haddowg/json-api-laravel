@@ -32,11 +32,13 @@ final class TagResource extends AbstractResource
             BelongsTo::make('owner', 'authors'),
             // Authors let `fan` be included, so a nested `feature.fan` is refused either way.
             BelongsTo::make('fan', 'authors')->cannotBeIncluded()->extractUsing(static fn(): mixed => null),
+            BelongsTo::make('curator', 'authors')->extractUsing(static fn(): mixed => null),
         ];
     }
 
     /**
-     * Tags declare no `mentor`, so this whitelist never judges it on a mixed page.
+     * Tags declare no `mentor`, so this whitelist never judges it, on a mixed page or on a
+     * tag that is a post's `feature`. It leaves out `curator`.
      */
     public function getAllowedIncludePaths(): array
     {

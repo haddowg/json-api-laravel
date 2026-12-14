@@ -106,6 +106,15 @@ abstract class PolymorphicNestedIncludeConformanceTestCase extends Orchestra
     }
 
     #[Test]
+    public function aMorphToTargetsWhitelistJudgesOnlyThePathsItsTypeServes(): void
+    {
+        // Post 1's feature is a tag. Tags have no `mentor`, so their whitelist leaves it alone,
+        // but `curator` is theirs and left out.
+        $this->fetch('/api/posts/1/feature?include=mentor')->assertOk();
+        $this->assertRefused('/api/posts/1/feature?include=curator', 'INCLUSION_NOT_ALLOWED');
+    }
+
+    #[Test]
     public function aMixedPageTakesTheSmallestDepthCapOfItsTypes(): void
     {
         // Only authors have `mentor`, but tags cap the depth at one, so the path is refused

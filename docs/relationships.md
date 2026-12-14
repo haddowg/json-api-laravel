@@ -884,8 +884,9 @@ the next segment, and an object whose type lacks it renders without that relatio
 owners and renders the authors without `owner`, whichever types a page holds. The include
 safeguards still apply in full, however the path is reached:
 
-- `GET /posts/{id}/feature` holds the target to its own type's allowed and excluded include
-  paths and maximum include depth, as `GET /authors/{id}` would.
+- `GET /posts/{id}/feature` holds the target to its own type's excluded include paths and
+  maximum include depth, as `GET /authors/{id}` would, and to its allowed include paths for
+  the paths its type can serve, those whose first segment is a relation it declares.
 - A page that may mix types, such as `GET /posts/{id}/related`, applies every type's
   safeguards: each type's allowed and excluded paths judge the paths it can serve, and the
   smallest of the types' depth caps holds.
