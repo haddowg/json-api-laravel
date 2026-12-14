@@ -31,12 +31,18 @@ final class InMemoryFillUsingLinkageServiceProvider extends ServiceProvider
         };
 
         $memos = new InMemoryDataProvider('memos', ['1' => new MemoRecord('1', 'Todo', '1', ['1'], '1', ['1'])], identify: $identify, assignId: $assignId, coordinator: $coordinator);
-        JsonApi::provider(new TemplateSettingsProvider());
+        $settings = new TemplateSettingsProvider();
+        $labels = new InMemoryDataProvider('labels', ['1' => new LabelRecord('1', 'urgent'), '2' => new LabelRecord('2', 'ux')], identify: $identify);
+        JsonApi::provider($settings);
         JsonApi::provider($memos);
-        JsonApi::provider(new InMemoryDataProvider('labels', ['1' => new LabelRecord('1', 'urgent'), '2' => new LabelRecord('2', 'ux')], identify: $identify));
+        JsonApi::provider($labels);
         $stickies = new InMemoryDataProvider('stickies', [], identify: $identify, assignId: $assignId, coordinator: $coordinator);
         JsonApi::provider($stickies);
-        JsonApi::persister(new InMemoryDataPersister('memos', $memos->store(), static fn(): MemoRecord => new MemoRecord()));
-        JsonApi::persister(new InMemoryDataPersister('stickies', $stickies->store(), static fn(): MemoRecord => new MemoRecord()));
+
+        // The rows a write names resolve through the provider serving their type.
+        $providers = ['template-settings' => $settings, 'labels' => $labels, 'memos' => $memos, 'stickies' => $stickies];
+        $resolver = static fn(string $type, string $id): ?object => isset($providers[$type]) ? $providers[$type]->fetchOne($type, $id) : null;
+        JsonApi::persister(new InMemoryDataPersister('memos', $memos->store(), static fn(): MemoRecord => new MemoRecord(), $resolver));
+        JsonApi::persister(new InMemoryDataPersister('stickies', $stickies->store(), static fn(): MemoRecord => new MemoRecord(), $resolver));
     }
 }

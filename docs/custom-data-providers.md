@@ -178,6 +178,20 @@ JsonApi::provider($provider);
 JsonApi::persister(new InMemoryDataPersister('genres', $provider->store(), fn() => new Genre()));
 ```
 
+A persister that writes relationships also takes a related-object resolver as its fourth
+argument, `fn(string $type, string $id): ?object`, which loads a row the linkage names, usually
+through the provider serving that type:
+
+```php
+JsonApi::persister(new InMemoryDataPersister('albums', $albums->store(), fn() => new Album(),
+    static fn(string $type, string $id): ?object => $providers[$type]->fetchOne($type, $id)));
+```
+
+A to-many that a `fillUsing()` hook writes needs one too, unless it is declared with a foreign key
+or is an identified `MorphToMany`. The move check before the hook loads each member no stored
+parent holds through the resolver. Without one, the write fails with a `LogicException` saying to
+construct the persister with a related-object resolver.
+
 The provider, its store and the persister take the class of the rows as a template type, read
 from the seeded rows or from the closures, so `identify` and `assignId` can type their item as
 that class, such as `static fn(Genre $genre): string => $genre->slug`, and pass PHPStan. A

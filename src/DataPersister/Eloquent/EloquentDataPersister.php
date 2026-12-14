@@ -16,6 +16,7 @@ use haddowg\JsonApi\Resource\Field\BelongsToMany as PivotRelation;
 use haddowg\JsonApi\Resource\Field\Date;
 use haddowg\JsonApi\Resource\Field\FieldInterface;
 use haddowg\JsonApi\Resource\Field\ForeignKey;
+use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\IdEncoderInterface;
 use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\MorphColumns;
@@ -275,10 +276,17 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     /**
      * Whether a write to `$relation` of `$type` can be refused because a member it leaves
      * can't be orphaned, as {@see orphan()} refuses: an inverse foreign key
-     * ({@see HasOneOrMany}) whose column is NOT NULL. A schema it can't read may refuse.
+     * ({@see HasOneOrMany}) whose column is NOT NULL. A schema it can't read may refuse. A
+     * relation this persister never writes through that check, an identified `MorphToMany`
+     * or one with a `fillUsing()` hook, can't be refused.
      */
     public function canRefuseDetachment(string $type, RelationInterface $relation): bool
     {
+        if (($relation instanceof MorphToMany && $relation->storesIdentifiers())
+            || ($relation instanceof HookedRelationInterface && $relation->fillsValue())) {
+            return false;
+        }
+
         try {
             $eloquentRelation = $this->inverseForeignKey($type, $relation);
             if ($eloquentRelation === null) {
@@ -721,6 +729,9 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         \assert($parent instanceof Model);
         $fields = $relation->linkRowFields();
         \assert($fields !== null && \is_a($fields->through, Model::class, true));
+        if (!$relation->writesLinkRows()) {
+            throw new \LogicException(\sprintf('MorphToMany relation "%s" declares fillUsing(), which writes its link rows, so it has no link-row plan to apply.', $relation->name()));
+        }
 
         $apply = function () use ($parent, $relation, $plan, $fields): void {
             foreach ($plan->deletes as $member) {

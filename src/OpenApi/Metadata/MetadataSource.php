@@ -39,6 +39,7 @@ use haddowg\JsonApiLaravel\Discovery\SerializerDescriptor;
 use haddowg\JsonApiLaravel\Http\SunsetDate;
 use haddowg\JsonApiLaravel\OpenApi\DocumentUrlProvider;
 use haddowg\JsonApiLaravel\Operation\Operation;
+use haddowg\JsonApiLaravel\Operation\RelationFillHook;
 use haddowg\JsonApiLaravel\Scope\ScopeTables;
 use haddowg\JsonApiLaravel\Server\ServerRegistry;
 use haddowg\JsonApiLaravel\Server\TypeMetadataResolver;
@@ -739,6 +740,10 @@ final class MetadataSource
     {
         if (ForeignKey::nameOf($relation) === null) {
             return null;
+        }
+        // A fill hook writes the relation, so its foreign key is never cleared by the writer.
+        if (RelationFillHook::declaredBy($relation)) {
+            return false;
         }
 
         $foreignKey = ForeignKey::of($relation, $server);

@@ -12,6 +12,7 @@ use Illuminate\Support\ServiceProvider;
 use Workbench\App\LinkRows\Board;
 use Workbench\App\LinkRows\BoardResource;
 use Workbench\App\LinkRows\Fixtures;
+use Workbench\App\LinkRows\HookedBoardResource;
 use Workbench\App\LinkRows\Note;
 use Workbench\App\LinkRows\NoteResource;
 use Workbench\App\LinkRows\Photo;
@@ -71,6 +72,17 @@ final class LinkRowsInMemoryServiceProvider extends ServiceProvider
             $tagBoards = new InMemoryDataProvider('tag-boards', $boards, identify: $identify, coordinator: $coordinator);
             JsonApi::provider($tagBoards);
             JsonApi::persister(new InMemoryDataPersister('tag-boards', $tagBoards->store(), static fn(): Board => new Board()));
+        }
+
+        // The same boards as `hooked-boards`, whose link rows a fill hook writes.
+        if (config('link_rows.hooked') === true) {
+            JsonApi::register([HookedBoardResource::class]);
+            $hookedBoards = new InMemoryDataProvider('hooked-boards', $boards, identify: $identify, coordinator: $coordinator, assignId: static function (object $board, string $id): void {
+                \assert($board instanceof Board);
+                $board->id = $id;
+            });
+            JsonApi::provider($hookedBoards);
+            JsonApi::persister(new InMemoryDataPersister('hooked-boards', $hookedBoards->store(), static fn(): Board => new Board()));
         }
     }
 }

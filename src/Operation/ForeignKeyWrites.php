@@ -44,11 +44,12 @@ final class ForeignKeyWrites
     ) {}
 
     /**
-     * Whether a write of `$relation` goes through its foreign key.
+     * Whether a write of `$relation` goes through its foreign key. A relation with a
+     * `fillUsing()` hook is written by the hook instead.
      */
     public function writes(RelationInterface $relation): bool
     {
-        return $this->reads->reads($relation);
+        return $this->reads->reads($relation) && !RelationFillHook::declaredBy($relation);
     }
 
     /**
