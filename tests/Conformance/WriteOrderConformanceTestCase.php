@@ -149,7 +149,7 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
     }
 
     #[Test]
-    public function theRelationshipEndpointsChecksReadTheRowsAsWritten(): void
+    public function theRelationshipEndpointsMutateCheckSeesTheRowsBeforeTheyAreStored(): void
     {
         QueueResource::$mixAbility = 'reorderMix';
         Gate::define('reorderMix', function (?Authenticatable $user, mixed $queue): bool {
@@ -161,13 +161,13 @@ abstract class WriteOrderConformanceTestCase extends Orchestra
 
         $this->write('PATCH', '/api/queues/1/relationships/mix', $this->linkage(['4', '3', '1']), 200);
 
-        // The ability is asked before the write applies, and again once it is stored, as the
-        // entity checks before it read it.
+        // The ability is asked before the write applies and again on the changed parent; both
+        // times storage holds the rows as they were.
         $seen = $this->seen;
-        self::assertCount(2, $seen);
         self::assertSame(['gate', 'gate'], \array_column($seen, 0));
+        self::assertSame(['4' => 0, '3' => 1, '1' => 2], $seen[1][1]['mix']);
         $this->assertStoredAsBefore(['mix' => self::STORED], $seen[0][1]['stored']);
-        $this->assertStoredAsBefore(['mix' => ['4' => 0, '3' => 1, '1' => 2]], $seen[1][1]['stored']);
+        $this->assertStoredAsBefore(['mix' => self::STORED], $seen[1][1]['stored']);
 
         self::assertSame(['4', '3', '1'], $this->ids('mix'));
     }

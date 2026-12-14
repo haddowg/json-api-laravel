@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Feature;
 
+use haddowg\JsonApiLaravel\Tests\Fixtures\RelationshipEntityConstraints\IntegrationUserResource;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -32,6 +33,44 @@ abstract class RelationshipEntityConstraintsTestCase extends Orchestra
         /** @var \Illuminate\Contracts\Config\Repository $config */
         $config = $app['config'];
         $config->set('jsonapi.atomic_operations.enabled', true);
+    }
+
+    public function test_the_constraint_on_a_relationship_write_reads_storage_as_it_was(): void
+    {
+        $seen = [];
+        IntegrationUserResource::$observe = function () use (&$seen): void {
+            $seen[] = $this->storedCompaniesOfUserOne();
+        };
+        try {
+            $this->write('POST', '/api/integration-users/1/relationships/companies', [['type' => 'companies', 'id' => '2']])->assertOk();
+        } finally {
+            IntegrationUserResource::$observe = null;
+        }
+
+        self::assertNotSame([], $seen);
+        foreach ($seen as $stored) {
+            $this->assertStoredAsBefore(['1'], $stored);
+        }
+        self::assertSame(['1', '2'], $this->companiesOf('integration-users', '1'));
+    }
+
+    /**
+     * The companies storage links user 1 to, in id order, or `null` where the store keeps
+     * nothing apart from the models.
+     *
+     * @return list<string>|null
+     */
+    protected function storedCompaniesOfUserOne(): ?array
+    {
+        return null;
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    protected function assertStoredAsBefore(array $expected, mixed $actual): void
+    {
+        self::assertNull($actual);
     }
 
     public function test_replacing_a_to_many_with_nothing_is_refused(): void

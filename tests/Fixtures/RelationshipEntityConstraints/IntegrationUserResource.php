@@ -21,6 +21,13 @@ final class IntegrationUserResource extends AbstractResource
 {
     public static string $type = 'integration-users';
 
+    /**
+     * Called with the user each time the companies constraint runs; nothing by default.
+     *
+     * @var (\Closure(object): void)|null
+     */
+    public static ?\Closure $observe = null;
+
     public function fields(): array
     {
         return [
@@ -50,8 +57,13 @@ final class IntegrationUserResource extends AbstractResource
 
     private static function companyCount(object $user): int
     {
+        if (self::$observe !== null) {
+            (self::$observe)($user);
+        }
+
         return match (true) {
-            $user instanceof IntegrationUser => $user->companies()->count(),
+            // The loaded relation holds a write's new members before it is stored.
+            $user instanceof IntegrationUser => $user->companies->count(),
             $user instanceof Domain => \count($user->companies),
             default => 0,
         };

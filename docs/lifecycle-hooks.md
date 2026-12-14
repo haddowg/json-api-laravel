@@ -84,11 +84,12 @@ you need.
   holds its stored values. A refusal storage raises, such as `REMOVAL_PROHIBITED` for a row
   whose foreign key can't be cleared, now comes after the hooks, with the same document. Inside
   an [atomic batch](atomic-operations.md) each operation writes before the next starts. On the
-  relationship endpoint the writes run before the entity checks and the mutate policy, which
-  read the relationship as stored. A hook that saves a related row itself writes it then,
-  outside the passes that keep a unique position index. An entity constraint on an update
-  runs before the hooks too, so one that queries storage reads the relationships as they were;
-  a check that needs the stored result belongs in a [before-commit check](#validating-before-the-commit).
+  relationship endpoint the writes run after the entity checks and the mutate policy. A hook
+  that saves a related row itself writes it then, outside the passes that keep a unique
+  position index. Entity constraints and policies run before the write as well: one that
+  reads the model's loaded relation sees the new members, but one that queries storage, such
+  as `$user->companies()->count()`, reads the relationships as they were. A rule that needs the
+  stored result belongs in a [before-commit check](#validating-before-the-commit).
 - **After hooks and the response** come after the commit, so a failure while serializing the
   response returns an error with the write already stored.
 - **An after hook** runs after the operation and, by returning a response value object, **may

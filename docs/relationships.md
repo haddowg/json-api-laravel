@@ -1077,8 +1077,9 @@ rows take their final positions and pivot values, and each new row of the `throu
 it with its owner associated and its values in storage form. Nothing is saved yet, so a
 before-update hook sees the new rows on the parent while the database, and each kept row's
 `getOriginal()`, still hold the old ones. After the hooks, in the persister's `update()`, it runs
-the passes in turn inside the write's transaction. On the relationship endpoint they run before
-the changed parent's entity checks and the mutate policy, which read the rows as stored. Every
+the passes in turn inside the write's transaction. On the relationship endpoint they run after
+the changed parent's entity checks and the mutate policy, which see the new rows on the parent
+and the old ones in the database. Every
 other relationship write is held the same way ([lifecycle hooks](lifecycle-hooks.md#before-vs-after)).
 The in-memory persister applies the plan to the rows held on the parent.
 

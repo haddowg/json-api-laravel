@@ -2748,6 +2748,11 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 default => $persister->mutateRelationship($type, $parent, $relation, $applied, $mode, flush: $holder === null),
             };
             $this->writeLinkRows($server, $changed, $request, $holder);
+            // The entity checks and the gate judge the parent as changed, before it is stored.
+            if ($resource !== null) {
+                $this->validator->validateEntity($resource, $changed, false);
+            }
+            $this->gateMutate($type, $changed, $relation, $serverName);
             // A relation that declares fillUsing() saves its parent through update(), which a
             // persister may accept for asynchronous processing, as the bundle does.
             if (RelationFillHook::declaredBy($relation)) {
@@ -2756,12 +2761,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
                     return $changed;
                 }
             }
-            // The entity checks read the relationship as stored, so the held writes run first.
             $holder?->writeDeferred();
-            if ($resource !== null) {
-                $this->validator->validateEntity($resource, $changed, false);
-            }
-            $this->gateMutate($type, $changed, $relation, $serverName);
             // The request's document is linkage, not the parent's resource, so the parent is never primary.
             $this->recordWrite($server, $type, $changed, $request, false, before: [...$parentsBefore, ...$membersBefore], members: $members);
 
