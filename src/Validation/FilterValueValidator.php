@@ -10,6 +10,7 @@ use haddowg\JsonApi\Resource\DateMessage;
 use haddowg\JsonApi\Resource\Filter\AcceptsList;
 use haddowg\JsonApi\Resource\Filter\DateFilterValue;
 use haddowg\JsonApi\Resource\Filter\DateRange;
+use haddowg\JsonApi\Resource\Filter\FilterDirective;
 use haddowg\JsonApi\Resource\Filter\FilterFamilyInterface;
 use haddowg\JsonApi\Resource\Filter\FilterInterface;
 use haddowg\JsonApi\Resource\Filter\FilterMatcher;
@@ -68,17 +69,16 @@ final class FilterValueValidator
      * @param ?JsonApiRequestInterface $request   the request a filter family resolves a key against
      * @param ?FilterPaths             $paths     resolves a matched filter's traversal path against the filtered type's fields
      *
-     * @throws FilterValueInvalid when a client-supplied value violates its filter's constraints, a list filter's value is not a list it accepts, or a range's value is not an object of single-valued bounds
+     * @throws FilterValueInvalid when a client-supplied value violates its filter's constraints, a list filter's value is not a list it accepts, a filter taking a single value is sent a list, or a range's value is not an object of single-valued bounds
      */
     public function validate(array $requested, array $filters, ?JsonApiRequestInterface $request = null, ?FilterPaths $paths = null): void
     {
         foreach ($this->matched($requested, $filters, $request) as [$key, $filter]) {
             $value = $requested[$key];
-            // Core's directives() makes the same check later; running it first keeps a
-            // malformed range value from reaching the per-bound rules below.
-            if ($filter instanceof Range) {
-                $filter->bounds($value);
-            }
+            // Core's directives() makes the same shape check later; running it first keeps
+            // a list sent to a single-value filter, or a malformed range, from reaching the
+            // per-member checks below.
+            FilterDirective::for($filter, $key, $value);
             $filter = $paths?->resolve($filter) ?? $filter;
 
             if ($filter instanceof WhereMorph && $filter->resolvedTarget() !== null) {

@@ -167,6 +167,17 @@ constraints, so `WhereIn::make('ids')->integer()->acceptsList()` rejects
 `filter[ids][]=1&filter[ids][]=x`. Without `acceptsList()` a set filter reads both forms
 leniently, as it always has.
 
+Every filter that takes a single value refuses an array. `filter[title][]=Kid A` or
+`filter[title][x]=Kid A` on a `Where` is a `400 FILTER_VALUE_INVALID` at `filter[title]` with
+the detail `filter[title] takes a single value.`, so neither the query nor a custom arm ever
+compares a column against an array. The set filters and a declared list keep their lists, a
+`Range` its bounds (`filter[rating][min]=4`), a `WhereMorph` its `[type]` and `[id]`, and a
+custom filter that implements `AcceptsList`, or `DescribesQueryParameter` with an object, list
+or styled shape, reads its own value. A custom filter that reads a keyed value has to declare
+that shape. A group takes an array only when every child that reads its value does. Core makes the check, so the
+reference and in-memory providers refuse the same requests; see core's
+[filters guide](https://github.com/haddowg/json-api/blob/main/docs/filters.md#a-filter-that-takes-a-single-value).
+
 A `WhereIn` or `WhereNotIn` declaring `deserializeUsing()` hands the validated members to its
 closure in one call and runs `whereIn` or `whereNotIn` over the list it returns, so the
 constraints and `enum()` apply to the values a client sends. An empty returned list matches

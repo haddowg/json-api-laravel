@@ -18,6 +18,7 @@ use haddowg\JsonApi\Resource\Filter\Contains;
 use haddowg\JsonApi\Resource\Filter\FilterFamily;
 use haddowg\JsonApi\Resource\Filter\FilterInterface;
 use haddowg\JsonApi\Resource\Filter\Where;
+use haddowg\JsonApi\Resource\Filter\WhereAny;
 use haddowg\JsonApi\Resource\Filter\WhereIn;
 use haddowg\JsonApi\Resource\Filter\WhereNotIn;
 
@@ -61,6 +62,8 @@ final class BookResource extends AbstractResource
                 default => null,
             })->withSuffixPattern('[a-z]+'),
             Where::make('title')->singular(),
+            WhereIn::make('genreIn', 'genre'),
+            WhereAny::make('search', Contains::make('title'), Contains::make('genre')),
             FilterFamily::make('one', static fn(string $suffix, JsonApiRequestInterface $request): ?FilterInterface => \in_array($suffix, ['title', 'genre'], true)
                 ? Where::make('one.' . $suffix, $suffix)->singular()->build()
                 : null),
