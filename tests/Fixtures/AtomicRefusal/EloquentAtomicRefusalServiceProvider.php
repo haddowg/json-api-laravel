@@ -11,12 +11,12 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * {@see AtomicRefusalServiceProvider} with `drafts` stored through Eloquent.
+ * {@see AtomicRefusalServiceProvider} with `drafts` and `memos` stored through Eloquent.
  */
 final class EloquentAtomicRefusalServiceProvider extends AtomicRefusalServiceProvider
 {
     /**
-     * Creates the `drafts` table.
+     * Creates the `drafts` and `memos` tables.
      */
     public static function migrate(): void
     {
@@ -24,11 +24,17 @@ final class EloquentAtomicRefusalServiceProvider extends AtomicRefusalServicePro
             $table->id();
             $table->string('title');
         });
+        Schema::create('memos', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->foreignId('draft_id')->nullable();
+        });
     }
 
     protected function registerDrafts(): void
     {
-        JsonApi::provider(new EloquentDataProvider(['drafts' => Draft::class]));
-        JsonApi::persister(new EloquentDataPersister(['drafts' => Draft::class]));
+        $models = ['drafts' => Draft::class, 'memos' => Memo::class];
+        JsonApi::provider(new EloquentDataProvider($models));
+        JsonApi::persister(new EloquentDataPersister($models));
     }
 }

@@ -45,7 +45,7 @@ final class AlbumResource extends AbstractResource { /* … */ }
 | `operations` | the exposed operation allow-list (`Operation` cases); empty = all five |
 | `readOnly` | shorthand for the two fetch operations (mutually exclusive with `operations`) |
 | `relatedOnly` | the type serves no endpoint of its own, only as a related, included or action input type ([below](#related-only-types)) |
-| `atomic` | `false` keeps the type out of [Atomic Operations](atomic-operations.md#types-a-batch-cant-write) batches while it keeps its own endpoints |
+| `atomic` | `false` keeps the type out of [Atomic Operations](atomic-operations.md#types-a-batch-cant-write) batches as a target while it keeps its own endpoints; a relation written through a foreign key into it still writes it inside a batch |
 | `create` / `update` / `delete` / `fetchOne` / `fetchCollection` | per-operation advertised response shape(s) — see [below](#declaring-response-shapes) |
 | `policy` | a dedicated API policy class ([authorization](authorization.md)) |
 | `abilities` | per-operation Gate ability override ([authorization](authorization.md)) |

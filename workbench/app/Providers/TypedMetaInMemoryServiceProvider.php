@@ -54,6 +54,9 @@ final class TypedMetaInMemoryServiceProvider extends ServiceProvider
             default => null,
         };
         JsonApi::persister(new InMemoryDataPersister('tm-cards', $cardProvider->store(), static fn(): TmCard => new TmCard(), $resolver));
+        // Boards are writable here, as on the Eloquent half, so every type taking a write has
+        // a persister.
+        JsonApi::persister(new InMemoryDataPersister('tm-boards', $boards->store(), static fn(): TmBoard => new TmBoard(), $resolver));
 
         JsonApi::provider(new InMemoryDataProvider('tm-labels', ['urgent' => new TmLabel('urgent', 'Urgent'), 'later' => new TmLabel('later', 'Later')], identify: self::identify()));
     }

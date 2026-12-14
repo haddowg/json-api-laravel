@@ -164,6 +164,34 @@ abstract class AtomicConformanceTestCase extends Orchestra
 
     #[Test]
     #[Group('spec:atomic')]
+    public function aBatchMayLinkToATypeItCannotWrite(): void
+    {
+        $draftId = $this->call('POST', '/api/drafts', [], [], [], [
+            'HTTP_ACCEPT' => self::MEDIA_TYPE,
+            'CONTENT_TYPE' => self::MEDIA_TYPE,
+        ], (string) \json_encode(['data' => ['type' => 'drafts', 'attributes' => ['title' => 'Linked']]]))
+            ->assertCreated()
+            ->json('data.id');
+        $this->assertIsString($draftId);
+
+        $memoId = $this->atomic([[
+            'op' => 'add',
+            'data' => [
+                'type' => 'memos',
+                'attributes' => ['title' => 'About the draft'],
+                'relationships' => ['draft' => ['data' => ['type' => 'drafts', 'id' => $draftId]]],
+            ],
+        ]])->assertOk()->json('atomic:results.0.data.id');
+        $this->assertIsString($memoId);
+
+        $this->readJsonApi('/api/memos/' . $memoId . '/relationships/draft')
+            ->assertOk()
+            ->assertJsonPath('data.type', 'drafts')
+            ->assertJsonPath('data.id', $draftId);
+    }
+
+    #[Test]
+    #[Group('spec:atomic')]
     public function aTypeDeclaredAtomicFalseIsStillWrittenOnItsOwn(): void
     {
         $this->call('POST', '/api/drafts', [], [], [], [
@@ -185,7 +213,7 @@ abstract class AtomicConformanceTestCase extends Orchestra
             $this->assertArrayNotHasKey($name, $schemas);
         }
         $this->assertArrayHasKey('ArtistsAtomicAdd', $schemas);
-        $this->assertSame(['albums', 'artists'], \array_keys($this->member($schemas, 'AtomicAddOperation', 'properties', 'data', 'discriminator', 'mapping')));
+        $this->assertSame(['albums', 'artists', 'memos'], \array_keys($this->member($schemas, 'AtomicAddOperation', 'properties', 'data', 'discriminator', 'mapping')));
 
         $excluded = static fn(string $type): array => ['properties' => ['type' => ['type' => 'string', 'const' => $type]], 'required' => ['type']];
         $this->assertSame(['not' => ['anyOf' => [$excluded('drafts'), $excluded('ledgers')]]], $this->member($schemas, 'AtomicRemoveOperation', 'properties', 'ref', 'allOf')[1] ?? null);
