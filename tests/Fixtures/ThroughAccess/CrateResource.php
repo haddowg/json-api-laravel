@@ -66,7 +66,9 @@ final class CrateResource extends AbstractResource
             WhereAny::make('anyCode', Where::make('name'), WhereThrough::make('code', 'vault.code')),
             WhereMorph::make('about', 'subject'),
             WhereMorph::make('stash'),
-            WhereAny::make('nameOrAbout', Where::make('name'), WhereMorph::make('about', 'subject')),
+            // A group fanning `[type]`/`[id]` to a single-value child would be refused, so the
+            // morph filter is the only child that reads the value.
+            WhereAny::make('nameOrAbout', WhereMorph::make('about', 'subject')),
             // The same reads declared with `->through()`, and an id filter keyed by a relation.
             Where::make('throughParcelLabel', 'label')->through('parcels'),
             Where::make('throughVaultCode', 'code')->through('vault'),
