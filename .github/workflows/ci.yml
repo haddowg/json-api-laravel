@@ -62,13 +62,6 @@ jobs:
           composer config --global policy.advisories.block false
           composer require --dev --no-update "laravel/framework:${{ matrix.floor }}"
 
-      # Packagist's ranges for some laravel/framework advisories cover the releases that fix
-      # them, and one advisory has no 12.x fix, which blocks the Laravel releases these jobs
-      # install. The script says why each one is ignored and when to drop it.
-      - name: Ignore the laravel/framework advisories that block installs
-        if: matrix.dependencies == 'highest'
-        run: .github/scripts/ignore-laravel-advisories ${{ matrix.laravel == '12' && '--laravel-12' || '' }}
-
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
         with:
@@ -107,9 +100,6 @@ jobs:
       - name: Resolve haddowg/json-api from GitHub
         run: composer config --global repositories.haddowg-json-api '{"type":"vcs","url":"https://github.com/haddowg/json-api","no-api":true}'
 
-      - name: Ignore the laravel/framework advisories that block installs
-        run: .github/scripts/ignore-laravel-advisories
-
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
 
@@ -139,9 +129,6 @@ jobs:
       # it was published, so CI reads haddowg/json-api from its GitHub repository.
       - name: Resolve haddowg/json-api from GitHub
         run: composer config --global repositories.haddowg-json-api '{"type":"vcs","url":"https://github.com/haddowg/json-api","no-api":true}'
-
-      - name: Ignore the laravel/framework advisories that block installs
-        run: .github/scripts/ignore-laravel-advisories
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
@@ -227,9 +214,6 @@ jobs:
           core="$(jq -r '."haddowg/json-api"' node_modules/@haddowg/json-api-symfony-specs/versions.json)"
           echo "The bundle documents were projected by haddowg/json-api ${core}."
           composer require --no-update --no-interaction "haddowg/json-api:${core#v}"
-
-      - name: Ignore the laravel/framework advisories that block installs
-        run: .github/scripts/ignore-laravel-advisories
 
       - name: Install dependencies
         uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
