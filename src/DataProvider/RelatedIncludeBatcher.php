@@ -146,6 +146,12 @@ final class RelatedIncludeBatcher
     private ?RelationshipLinkageInterface $windowed = null;
 
     /**
+     * The depth cap the current {@see preload()} walks a polymorphic page to, the smallest
+     * of the types it may hold, or `false` to read the root type's own.
+     */
+    private int|false|null $unionDepth = false;
+
+    /**
      * The resources the include walk visited since {@see forgetLoaded()}, keyed by type then
      * object id.
      *
@@ -238,9 +244,11 @@ final class RelatedIncludeBatcher
      *
      * `$windowed` supplies the Relationship Queries pages already windowed for the primary
      * resources: those pages are what renders, so the walk descends into them instead of
-     * loading the relation again.
+     * loading the relation again. `$candidateTypes`, the types a polymorphic page may hold,
+     * caps the walk at the smallest of their depth caps, as core renders such a page.
      *
-     * @param iterable<object> $entities
+     * @param iterable<object>  $entities
+     * @param list<string>|null $candidateTypes
      */
     public function preload(
         Server $server,
@@ -248,9 +256,11 @@ final class RelatedIncludeBatcher
         string $type,
         JsonApiRequestInterface $request,
         ?RelationshipLinkageInterface $windowed = null,
+        ?array $candidateTypes = null,
     ): ?WindowedRelationshipLinkage {
         $this->pages = [];
         $this->windowed = $windowed;
+        $this->unionDepth = $candidateTypes === null ? false : $this->smallestMaxDepth($candidateTypes, $server);
         $this->windows?->forget();
 
         $linkages = [];
@@ -259,6 +269,7 @@ final class RelatedIncludeBatcher
             $this->preloadLevel($server, $this->materialize($entities), $type, $request, '', null, null, false, $this->enabled, $linkages, $reach);
         } finally {
             $this->windowed = null;
+            $this->unionDepth = false;
         }
 
         return $linkages === [] ? null : new WindowedRelationshipLinkage($linkages);
@@ -306,7 +317,7 @@ final class RelatedIncludeBatcher
         // allowed-include-paths whitelist. Both ride the recursion unchanged — they are a
         // property of the root resource.
         if (!$rootResolved) {
-            $maxDepth = $this->effectiveMaxDepth($serializer, $server);
+            $maxDepth = $this->unionDepth === false ? $this->effectiveMaxDepth($serializer, $server) : $this->unionDepth;
             $allowedPaths = $serializer instanceof IncludeControlsInterface
                 ? $serializer->getAllowedIncludePaths()
                 : null;
@@ -1350,6 +1361,31 @@ final class RelatedIncludeBatcher
             ?? $server->maxIncludeDepth();
 
         return ($depth !== null && $depth <= 0) ? null : $depth;
+    }
+
+    /**
+     * The smallest include-depth cap of the registered `$types`, each its own override
+     * else the server default, or the server default when none is registered.
+     *
+     * @param list<string> $types
+     */
+    private function smallestMaxDepth(array $types, Server $server): ?int
+    {
+        $caps = [];
+        foreach ($types as $type) {
+            if ($server->hasSerializerFor($type)) {
+                $caps[] = $this->effectiveMaxDepth($server->serializerFor($type), $server);
+            }
+        }
+        if ($caps === []) {
+            $depth = $server->maxIncludeDepth();
+
+            return $depth !== null && $depth <= 0 ? null : $depth;
+        }
+
+        $capped = \array_filter($caps, static fn(?int $cap): bool => $cap !== null);
+
+        return $capped === [] ? null : \min($capped);
     }
 
     /**

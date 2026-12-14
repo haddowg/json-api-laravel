@@ -878,6 +878,21 @@ is listed as `pin`, but no path through it is, so `pin.owner` is not in the pare
 A request may still send those includes. While there is one type the server knows the
 vocabulary, so `?include=pin.owner` and `GET /posts/{id}/pin?include=owner` still work.
 
+Over several types, a path below the relation is recognised when any of its types declares
+the next segment, and an object whose type lacks it renders without that relationship. So
+`?include=feature.owner` on posts whose features are authors and tags includes the tags'
+owners and renders the authors without `owner`, whichever types a page holds. The include
+safeguards still apply in full, however the path is reached:
+
+- `GET /posts/{id}/feature` holds the target to its own type's excluded include paths and
+  maximum include depth, as `GET /authors/{id}` would, and to its allowed include paths for
+  the paths its type can serve, those whose first segment is a relation it declares.
+- A page that may mix types, such as `GET /posts/{id}/related`, applies every type's
+  safeguards: each type's allowed and excluded paths judge the paths it can serve, and the
+  smallest of the types' depth caps holds.
+- A segment any of the types declares `cannotBeIncluded()` is refused below the relation,
+  even on a page holding only types that allow it.
+
 ### A `MorphTo` stored as a type and id
 
 A parent that stores its target as two plain columns, rather than through an Eloquent

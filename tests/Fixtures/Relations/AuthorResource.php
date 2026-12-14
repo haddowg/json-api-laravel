@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\Relations;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\BelongsTo;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
@@ -26,6 +27,17 @@ final class AuthorResource extends AbstractResource
         return [
             Id::make(),
             Str::make('name'),
+            BelongsTo::make('mentor', 'authors')->extractUsing(static fn(): mixed => null),
+            BelongsTo::make('idol', 'authors')->extractUsing(static fn(): mixed => null),
+            BelongsTo::make('fan', 'authors')->extractUsing(static fn(): mixed => null),
         ];
+    }
+
+    /**
+     * Refused on an author's own endpoints, and on a post's `feature` when it is an author.
+     */
+    public function getExcludedIncludePaths(): array
+    {
+        return ['idol'];
     }
 }
