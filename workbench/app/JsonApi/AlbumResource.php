@@ -56,7 +56,7 @@ final class AlbumResource extends AbstractResource
     {
         return [
             Id::make(),
-            Str::make('title')->required()->maxLength(200)->sortable(),
+            Str::make('title')->required()->guaranteed()->maxLength(200)->sortable(),
             Decimal::make('averageRating')->storedAs('average_rating')->readOnly()->nullable(),
             Str::make('status')->sortable(),
             Boolean::make('explicit'),

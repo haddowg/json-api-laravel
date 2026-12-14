@@ -57,7 +57,7 @@ final class AlbumResource extends AbstractResource
     {
         return [
             Id::make()->example('1'),
-            Str::make('title')->example('Abbey Road')->required()->maxLength(200)->sortable(),
+            Str::make('title')->example('Abbey Road')->required()->guaranteed()->maxLength(200)->sortable(),
             Decimal::make('averageRating')->example(4.5)->storedAs('average_rating')->readOnly()->nullable(),
             Str::make('artwork')->example('/uploads/artwork/1.png')->readOnly()->nullable(),
             DateTime::make('releasedAt')->example('1969-09-26T00:00:00+00:00')

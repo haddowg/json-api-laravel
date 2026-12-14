@@ -82,7 +82,7 @@ class PlaylistResource extends AbstractResource implements ResourceLifecycleHook
     {
         return [
             Id::make()->example('0b9e3c34-2f4e-4c1a-9a57-6d3b2a1f8c10')->uuid()->generated()->build(),
-            Str::make('title')->example('Road trip')->required(),
+            Str::make('title')->example('Road trip')->required()->guaranteed(),
             Slug::make('slug')->readOnly()->guaranteed(),
             Boolean::make('public')->example(true)->guaranteed()->build(),
             Uuid::make('externalId')->example('5f1d7c2e-8a4b-4e6f-9c3d-2b1a0e9f8d7c')->storedAs('external_id')->nullable(),
@@ -112,7 +112,7 @@ class PlaylistResource extends AbstractResource implements ResourceLifecycleHook
             // witness (its related endpoint paginates two-per-page, a ?withCount is a 400).
             BelongsToMany::make('orderedTracks', 'tracks')
                 ->fields(
-                    Integer::make('position')->example(1)->required()->min(1)->build(),
+                    Integer::make('position')->example(1)->required()->guaranteed()->min(1)->build(),
                     Integer::make('weight')->example(2)->compareWith('position', Comparison::GreaterThanOrEqual)->build(),
                     DateTime::make('addedAt')->example('2024-06-01T09:30:00+00:00')->storedAs('added_at')->readOnly()->guaranteed()->build(),
                 )

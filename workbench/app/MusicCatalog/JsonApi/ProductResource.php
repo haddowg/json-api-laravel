@@ -28,7 +28,7 @@ final class ProductResource extends AbstractResource
             Id::make()->example('prod-7b')
                 ->encodeUsing(new ProductIdCodec())
                 ->matchAs('prod-[0-9a-f]+'),
-            Str::make('name')->example('Turntable')->required(),
+            Str::make('name')->example('Turntable')->required()->guaranteed(),
             BelongsTo::make('parent', 'products')->nullable(),
         ];
     }
