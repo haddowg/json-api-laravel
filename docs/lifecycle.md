@@ -20,7 +20,7 @@ upload `getParsedBody()` now matches them.
 
 ## The events
 
-Eighteen event classes are dispatched via Laravel's dispatcher, before and after each
+Nineteen event classes are dispatched via Laravel's dispatcher, before and after each
 operation:
 
 | Phase | Events |
@@ -31,6 +31,7 @@ operation:
 | update | `BeforeUpdateEvent`, `AfterUpdateEvent` |
 | delete | `BeforeDeleteEvent`, `AfterDeleteEvent` |
 | relationship mutation | `BeforeRelationshipMutateEvent`, `AfterRelationshipMutateEvent` |
+| member move | [`BeforeMemberMoveEvent`](#moving-a-member-between-parents), once per related row a write gives a new parent |
 | reads | `AfterFetchOneEvent`, `AfterFetchCollectionEvent`, `BeforeFetchRelatedEvent`, `BeforeFetchRelationshipEvent` |
 | action | `BeforeActionEvent`, `AfterActionEvent` |
 
@@ -102,10 +103,10 @@ persister has written:
 
 | Write | Inside the transaction |
 | --- | --- |
-| create | the body's relationships, hydration, entity validation, `BeforeSaveEvent`, `BeforeCreateEvent`, the persister's `create()` and the to-many relationships applied after it |
-| update | the body's relationships, hydration, entity validation, the policy check on the changed resource, `BeforeSaveEvent`, `BeforeUpdateEvent`, the persister's `update()` |
+| create | `BeforeMemberMoveEvent`, the body's relationships, hydration, entity validation, `BeforeSaveEvent`, `BeforeCreateEvent`, the persister's `create()` and the to-many relationships applied after it |
+| update | the body's relationships and their `BeforeMemberMoveEvent`, hydration, entity validation, the policy check on the changed resource, `BeforeSaveEvent`, `BeforeUpdateEvent`, the persister's `update()` |
 | delete | `BeforeDeleteEvent`, the persister's `delete()` |
-| relationship endpoints | `BeforeRelationshipMutateEvent`, the apply, entity validation, the policy check on the changed parent |
+| relationship endpoints | `BeforeMemberMoveEvent`, `BeforeRelationshipMutateEvent`, the apply, entity validation, the policy check on the changed parent |
 
 A before listener that writes joins the transaction. A row it saves is undone if a later
 listener, a validation, a policy or the persister's own write throws, so a listener that has to
@@ -192,6 +193,104 @@ database connection's transaction commits and drops it on a rollback. That follo
 connection, so it covers Eloquent writes, while `AfterCommit` follows the package's write on
 any persister and takes any callable. Work that only needs the commit to have happened can
 also go in an After* listener.
+
+## Moving a member between parents
+
+On a relation where a related row has one parent, such as a `HasMany` or `HasOne`, adding a
+row to a parent takes it from the parent that holds it. `BeforeMemberMoveEvent` is the place
+for your own rule about such a move: a locked row that must stay where it is, a parent that
+is closed to new members, an audit entry for every transfer.
+
+### When it fires
+
+The event fires once for each row an add or replace would give a new parent: a row another
+parent holds, and a row no parent holds. It fires on every write path that names members:
+
+- `POST` and `PATCH` on a relationship endpoint;
+- a create or update whose `data.relationships` names the relation;
+- each of those as an operation in an [Atomic Operations](atomic-operations.md) batch.
+
+A remove moves nothing, and neither does a row the parent already holds, so neither fires
+it. On a relation the persister writes, the type's persister has to report owners
+(`ReportsCurrentOwners`), as the Eloquent and in-memory ones do. A relation
+[declared with a foreign key](relationships.md#relations-read-through-a-foreign-key) fires it
+whatever the persister. A relation written by a `fillUsing()` hook fires it from the linkage
+the request sends, before the hook runs. A relation declared with both a foreign key and a
+hook is exempt, since nothing moves through its key, and so is an identified `MorphToMany`,
+whose members are link rows no other parent holds.
+
+The event comes after the [policy check](authorization.md#policies-run-before-hooks-and-events)
+on the move and before every other Before* event of the write, inside the
+[write's transaction](#the-writes-transaction) and before anything is stored. On a create the
+parent in the event is the new model, not saved yet.
+
+### What it carries
+
+| Property | Value |
+| --- | --- |
+| `type` | The JSON:API type of the parent being written. |
+| `request` | The `JsonApiRequestInterface` of the write. |
+| `parent` | The parent the member would join. |
+| `relation` | The relation being written, a core `RelationInterface`. |
+| `member` | The related row that would move. |
+| `from` | The parent that holds the member now, or `null` when none does. |
+| `serverName` | The name of the server handling the request. |
+
+### Refusing a move
+
+A listener refuses a move by throwing. Nothing has been written, and inside a batch the whole
+batch rolls back. Throw a JSON:API exception to choose the error the client gets:
+
+```php
+use haddowg\JsonApi\Exception\AbstractJsonApiException;
+use haddowg\JsonApi\Exception\DescribedErrorInterface;
+use haddowg\JsonApi\Exception\ErrorDescriptor;
+use haddowg\JsonApi\Exception\ErrorScope;
+
+final class ChapterLocked extends AbstractJsonApiException implements DescribedErrorInterface
+{
+    public function __construct()
+    {
+        parent::__construct('A locked chapter cannot move to another book.', self::describe()->status);
+    }
+
+    public static function describe(): ErrorDescriptor
+    {
+        return new ErrorDescriptor(
+            code: 'CHAPTER_LOCKED',
+            status: 409,
+            title: 'Chapter locked',
+            scope: ErrorScope::on('books', 'create', 'update', 'updateRelationship.chapters', 'addRelationship.chapters'),
+        );
+    }
+
+    public function getErrors(): array
+    {
+        return [self::describe()->toError(detail: $this->getMessage())];
+    }
+}
+```
+
+```php
+use App\Models\Chapter;
+use haddowg\JsonApiLaravel\Event\BeforeMemberMoveEvent;
+use Illuminate\Support\Facades\Event;
+
+Event::listen(function (BeforeMemberMoveEvent $event): void {
+    if ($event->member instanceof Chapter && $event->member->locked) {
+        throw new ChapterLocked();
+    }
+});
+```
+
+Moving a locked chapter into `books/2` is now a `409` `CHAPTER_LOCKED`, whichever write path
+asked for it, and the chapter stays in the book that holds it.
+
+The descriptor's `scope` puts the code in the OpenAPI document on the operations that can
+move a chapter, and on `POST /operations` when the batch can run them. Put the class under a
+[discovery path](errors.md#documenting-your-own-error-codes) or register it, and see
+[scoping a code](errors.md#scoping-a-code-to-the-operations-that-raise-it) for the operation
+names.
 
 ## Two event systems, one write
 

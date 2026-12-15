@@ -763,6 +763,8 @@ On a `HasMany`/`HasOne` (the foreign key is on the related row, so a row has one
 adding a row that another parent holds moves it. That needs the `update` ability on the parent
 that holds it now, or on the row itself, or the write is a `403`.
 Adding a row that no parent holds needs the `update` ability on the row.
+Once the check passes, a [`BeforeMemberMoveEvent`](lifecycle.md#moving-a-member-between-parents)
+fires for the row, so a listener of yours can refuse the move for its own reason.
 The same check runs for a relation written by a `fillUsing()` hook, before the hook. It judges
 the linkage the request sends, not what the hook writes, so a hook that never actually moves the
 row is still refused when the caller lacks the ability. A relation declared with a foreign key
