@@ -70,6 +70,28 @@ Whether linkage `data` is rendered depends on load state: a lazy to-many emits l
 without forcing a fetch (`dataOnlyWhenLoaded()`), driven by a storage-aware load-state seam —
 on Eloquent, `relationLoaded()`. An empty to-one renders `data: null`.
 
+The seam is `RelationshipLoadStateInterface`, and the package uses one only when the
+container has it bound. Bind the Eloquent one in a service provider:
+
+```php
+use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
+
+$this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
+```
+
+Without that binding every relation counts as loaded, so every to-many renders its linkage
+`data` on every read, loaded in one batch per relation.
+
+With it bound, a to-many renders links only until it is included, declared `withData()` or
+loaded on the model. That covers a pivot `BelongsToMany`, whose `meta.pivot` comes with its
+`data` and is not read otherwise, and a computed to-many declared with `extractUsing()`.
+
+An identified polymorphic relation renders its linkage either way. A `MorphTo` or
+`MorphToMany` declared with `identifiedBy()`, `identifiedByColumns()` or `identifiedByRows()`
+takes the stored type and id pair as its value, so there is nothing to load later.
+`identifiedByRows()` reads the link rows of the whole page of parents in one query.
+
 A to-many whose members are read through a provider renders only the linkage the include
 batcher loads before the document renders: one whose related type has its own provider, one
 with a read order, and one whose related endpoint folds in a filter default. If the batcher
