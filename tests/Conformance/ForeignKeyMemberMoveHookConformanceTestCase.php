@@ -12,7 +12,6 @@ use haddowg\JsonApiLaravel\Event\BeforeSaveEvent;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\OpenApi\DocumentFactory;
 use haddowg\JsonApiLaravel\Testing\InteractsWithJsonApi;
-use haddowg\JsonApiLaravel\Tests\Fixtures\MemberMove\MemberLocked;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Testing\TestResponse;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -21,8 +20,9 @@ use PHPUnit\Framework\Attributes\Test;
 /**
  * `BeforeMemberMoveEvent` on a relation written through a foreign key: `fk-teams` takes
  * `fk-members` through their `team`, and the creatable `fk-squads` takes `fk-items` through
- * their `owner` field. Team 1 holds members 1 to 3 and team 2 member 4. A listener refuses
- * moving member 1, "Ann", and item 1, "One".
+ * their `owner` field. Team 1 holds members 1 to 3 and team 2 member 4. The
+ * {@see \haddowg\JsonApiLaravel\Tests\Fixtures\MemberMove\KeepLockedMembers} listener the
+ * suite's provider registers refuses moving member 1, "Ann", and item 1, "One".
  */
 abstract class ForeignKeyMemberMoveHookConformanceTestCase extends Orchestra
 {
@@ -74,9 +74,6 @@ abstract class ForeignKeyMemberMoveHookConformanceTestCase extends Orchestra
         });
         Event::listen(function (BeforeMemberMoveEvent $event): void {
             $this->events[] = $event;
-            if (Accessor::get($event->member, 'name') === 'Ann' || Accessor::get($event->member, 'title') === 'One') {
-                throw new MemberLocked();
-            }
         });
     }
 
@@ -93,6 +90,7 @@ abstract class ForeignKeyMemberMoveHookConformanceTestCase extends Orchestra
         self::assertSame('2', $this->idOf($moves[0]->member));
         self::assertNotNull($moves[0]->from);
         self::assertSame('1', $this->idOf($moves[0]->from));
+        self::assertSame('fk-teams', $moves[0]->fromType);
         // The move is gated ahead of the before hook.
         self::assertInstanceOf(BeforeMemberMoveEvent::class, $this->events[0]);
         self::assertInstanceOf(BeforeRelationshipMutateEvent::class, $this->events[1]);
@@ -149,6 +147,7 @@ abstract class ForeignKeyMemberMoveHookConformanceTestCase extends Orchestra
         self::assertCount(1, $moves);
         self::assertSame('fk-squads', $moves[0]->type);
         self::assertSame('2', $this->idOf($moves[0]->member));
+        self::assertNull($moves[0]->fromType);
         self::assertInstanceOf(BeforeMemberMoveEvent::class, $this->events[0]);
         $this->jsonApi()->get('/api/fk-items/2')->assertOk()->assertJsonPath('data.attributes.owner', $created->json('data.id'));
     }

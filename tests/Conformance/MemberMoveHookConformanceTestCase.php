@@ -93,6 +93,7 @@ abstract class MemberMoveHookConformanceTestCase extends Orchestra
         self::assertSame('4', $this->idOf($moves[0]->member));
         self::assertNotNull($moves[0]->from);
         self::assertSame('2', $this->idOf($moves[0]->from));
+        self::assertSame('gateWidgets', $moves[0]->fromType);
         self::assertSame('POST', $moves[0]->request->getMethod());
         // The move is gated ahead of the before hook.
         self::assertInstanceOf(BeforeMemberMoveEvent::class, $this->events[0]);
@@ -110,6 +111,7 @@ abstract class MemberMoveHookConformanceTestCase extends Orchestra
         self::assertCount(1, $moves);
         self::assertSame('3', $this->idOf($moves[0]->member));
         self::assertNull($moves[0]->from);
+        self::assertNull($moves[0]->fromType);
     }
 
     #[Test]

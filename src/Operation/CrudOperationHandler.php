@@ -3016,7 +3016,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
         foreach ($moves as $held) {
             $this->authorizeMove($held, $serverName);
-            $this->dispatch(new BeforeMemberMoveEvent($type, $request, $parent, $relation, $held['member'], $held['owner'], $serverName));
+            $this->dispatch(new BeforeMemberMoveEvent($type, $request, $parent, $relation, $held['member'], $held['owner'], $serverName, $held['owner'] !== null ? $held['ownerType'] : null));
         }
 
         return $plan;

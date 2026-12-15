@@ -234,6 +234,7 @@ parent in the event is the new model, not saved yet.
 | `relation` | The relation being written, a core `RelationInterface`. |
 | `member` | The related row that would move. |
 | `from` | The parent that holds the member now, or `null` when none does. |
+| `fromType` | The JSON:API type of `from`, or `null` when there is none. A polymorphic relation can make it another type than `type`. |
 | `serverName` | The name of the server handling the request. |
 
 ### Refusing a move

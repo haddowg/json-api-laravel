@@ -16,6 +16,9 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
  * ({@see \haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners}) or the relation is
  * written through a foreign key. The policy check on the move has passed by then. A listener
  * that throws aborts the write before the move is stored.
+ *
+ * {@see $fromType} is the JSON:API type of {@see $from}, which a polymorphic relation can
+ * make another type than {@see $type}. It is `null` when no parent holds the member.
  */
 final class BeforeMemberMoveEvent
 {
@@ -29,5 +32,6 @@ final class BeforeMemberMoveEvent
         public readonly object $member,
         public readonly ?object $from,
         public readonly string $serverName,
+        public readonly ?string $fromType = null,
     ) {}
 }
