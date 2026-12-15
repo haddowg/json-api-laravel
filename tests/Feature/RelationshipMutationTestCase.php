@@ -395,17 +395,25 @@ abstract class RelationshipMutationTestCase extends Orchestra
         $paths = $factory->forServer('default')->toArray()['paths'] ?? null;
         self::assertIsArray($paths);
 
-        $locked = $paths['/posts/{id}/relationships/lockedAuthor']['patch'] ?? null;
-        $open = $paths['/posts/{id}/relationships/author']['patch'] ?? null;
-        self::assertIsArray($locked);
-        self::assertIsArray($open);
+        $operations = [];
+        foreach (['lockedAuthor', 'author'] as $relation) {
+            $path = $paths['/posts/{id}/relationships/' . $relation] ?? null;
+            self::assertIsArray($path);
+            $operation = $path['patch'] ?? null;
+            self::assertIsArray($operation);
+            $responses = $operation['responses'] ?? null;
+            self::assertIsArray($responses);
+            $operations[$relation] = [$operation, $responses];
+        }
+        [$locked, $lockedResponses] = $operations['lockedAuthor'];
+        [$open, $openResponses] = $operations['author'];
 
         self::assertSame('Clear the lockedAuthor relationship of a post', $locked['summary'] ?? null);
         self::assertStringContainsString('"data":{"type":"null"}', (string) \json_encode($locked['requestBody'] ?? null));
         // It answers and is secured as the replaceable relation's PATCH is.
-        self::assertSame(\array_keys($open['responses'] ?? []), \array_keys($locked['responses'] ?? []));
+        self::assertSame(\array_keys($openResponses), \array_keys($lockedResponses));
         self::assertSame($open['security'] ?? null, $locked['security'] ?? null);
-        self::assertStringContainsString('FULL_REPLACEMENT_PROHIBITED', (string) \json_encode($locked['responses'][403] ?? null));
+        self::assertStringContainsString('FULL_REPLACEMENT_PROHIBITED', (string) \json_encode($lockedResponses[403] ?? null));
     }
 
     public function test_cannot_replace_a_prohibited_to_many_is_forbidden(): void
