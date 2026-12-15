@@ -2978,8 +2978,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
 
     /**
      * The member-move gate. For each row an add or replace through `$relation` would give
-     * `$parent` that it does not hold now, the client must be able to update the parent
-     * holding the row, or the row itself when it can't or none holds it (ADR 0017). Then
+     * `$parent` that it does not hold now, the client must pass the relation's mutate
+     * ability (or `update`) on the parent holding the row, or `update` on the row itself
+     * when it can't or none holds it (ADR 0017). Then
      * {@see BeforeMemberMoveEvent} is dispatched for the row, so a listener can refuse the
      * move too. Only relations where a row has one parent report moves: one written through
      * a foreign key, or one whose persister reports owners. A Remove never moves a row.
@@ -3015,7 +3016,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         }
 
         foreach ($moves as $held) {
-            $this->authorizeMove($held, $serverName);
+            $this->authorizeMove($held, $type, $relation, $serverName);
             $this->dispatch(new BeforeMemberMoveEvent($type, $request, $parent, $relation, $held['member'], $held['owner'], $serverName, $held['owner'] !== null ? $held['ownerType'] : null));
         }
 
@@ -3023,16 +3024,24 @@ final class CrudOperationHandler implements OperationHandlerInterface
     }
 
     /**
-     * Authorizes moving a member away from the parent holding it: the client must be able
-     * to update that parent, or the member itself when it can't or none holds it.
+     * Authorizes moving a member away from the parent holding it. The client must pass, for
+     * that parent, what removing the member at its own relationship endpoint needs: the
+     * relation's `securityMutate` ability, or the `update` policy when it declares none. A
+     * parent of another type, which a polymorphic relation can name, answers to its own
+     * type's `update`. When that fails, or no parent holds the member, `update` on the
+     * member itself decides.
      *
      * @param array{memberType: string, member: object, ownerType: ?string, owner: ?object} $held
      */
-    private function authorizeMove(array $held, string $serverName): void
+    private function authorizeMove(array $held, string $type, RelationInterface $relation, string $serverName): void
     {
         if ($held['owner'] !== null && $held['ownerType'] !== null) {
             try {
-                $this->authorizer->authorize($held['ownerType'], Operation::Update, $held['owner'], $serverName);
+                if ($held['ownerType'] === $type) {
+                    $this->gateMutate($type, $held['owner'], $relation, $serverName);
+                } else {
+                    $this->authorizer->authorize($held['ownerType'], Operation::Update, $held['owner'], $serverName);
+                }
 
                 return;
             } catch (AuthorizationException) {

@@ -219,6 +219,71 @@ abstract class MemberMoveHookConformanceTestCase extends Orchestra
         self::assertSame([], $this->moves());
     }
 
+    #[Test]
+    public function theRelationsMutateAbilityOnTheParentARowLeavesAllowsTheMove(): void
+    {
+        // `curator` may curate widget 2, which holds the child, but update neither it nor the child.
+        $this->actingAs($this->user('curator'));
+
+        $this->jsonApi()->withData([$this->widget('4')])->post('/api/gateWidgets/1/relationships/curatedChildren')->assertSuccessful();
+        self::assertSame([$this->widget('4')], $this->childrenOf('1'));
+        self::assertCount(1, $this->moves());
+    }
+
+    #[Test]
+    public function theMutateAbilityAllowsTheMoveOnAnUpdate(): void
+    {
+        $this->actingAs($this->user('curator'));
+
+        $this->jsonApi()
+            ->withResource('gateWidgets', '1', [], ['curatedChildren' => ['data' => [$this->widget('4')]]])
+            ->patch('/api/gateWidgets/1')
+            ->assertOk();
+        self::assertSame([$this->widget('4')], $this->childrenOf('1'));
+    }
+
+    #[Test]
+    public function theMutateAbilityAllowsTheMoveInABatch(): void
+    {
+        $this->actingAs($this->user('curator'));
+
+        $batch = $this->atomic([
+            ['op' => 'add', 'ref' => ['type' => 'gateWidgets', 'id' => '1', 'relationship' => 'curatedChildren'], 'data' => [$this->widget('4')]],
+        ]);
+        self::assertContains($batch->getStatusCode(), [200, 204], (string) $batch->getContent());
+        self::assertSame([$this->widget('4')], $this->childrenOf('1'));
+    }
+
+    #[Test]
+    public function updateOnTheParentARowLeavesIsNotEnoughWhenTheRelationDeclaresAnAbility(): void
+    {
+        // Widget 1, which `user` owns, takes the child and a widget `user` owns.
+        $this->actingAs($this->user('admin'));
+        $own = $this->jsonApi()->withResource('gateWidgets', null, ['name' => 'own', 'owner' => 'user'])->post('/api/gateWidgets')->assertCreated()->json('data.id');
+        self::assertIsString($own);
+        $this->jsonApi()->withData([$this->widget('4'), $this->widget($own)])->post('/api/gateWidgets/1/relationships/children')->assertSuccessful();
+
+        // `user` may curate widget 3 and update widget 1, but not curate widget 1.
+        $this->actingAs($this->user('user'));
+        $this->jsonApi()->withData([$this->widget('4')])->post('/api/gateWidgets/3/relationships/curatedChildren')->assertStatus(403);
+        // A row the caller may update still moves.
+        $this->jsonApi()->withData([$this->widget($own)])->post('/api/gateWidgets/3/relationships/curatedChildren')->assertSuccessful();
+
+        // Widget 3 is "secret", which only an admin may read.
+        $this->actingAs($this->user('admin'));
+        self::assertSame([$this->widget($own)], $this->childrenOf('3'));
+    }
+
+    #[Test]
+    public function aRowNoParentHoldsStillNeedsUpdateOnTheRow(): void
+    {
+        // Widget 3 has no parent, and `curator` may not update it.
+        $this->actingAs($this->user('curator'));
+
+        $this->jsonApi()->withData([$this->widget('3')])->post('/api/gateWidgets/1/relationships/curatedChildren')->assertStatus(403);
+        self::assertSame([], $this->moves());
+    }
+
     private function refuseMovingTheChild(): void
     {
         $this->actingAs($this->user('admin'));
