@@ -26,6 +26,7 @@ use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
  *  - `tags` — a plain join-table to-many (PATCH replace / POST add / DELETE remove);
  *  - `pinnedTags` — a join to-many whose replace / add / remove are all prohibited (the three
  *    to-many 403s);
+ *  - `lockedAuthor` — `author` again, which may be cleared but not replaced;
  *  - `editor` / `frozenTags` — read-only views of `author` / `tags`, whose relationship
  *    endpoints refuse every mutation.
  */
@@ -41,6 +42,7 @@ final class PostResource extends AbstractResource
             Str::make('title')->required(),
             BelongsTo::make('author', 'authors'),
             BelongsTo::make('sponsor', 'authors')->cannotReplace()->cannotRemove(),
+            BelongsTo::make('lockedAuthor', 'authors')->storedAs('author')->cannotReplace(),
             BelongsTo::make('moderator', 'authors')->security(mutate: 'curate'),
             MorphTo::make('feature', ['authors', 'tags']),
             BelongsToMany::make('tags', 'tags'),
