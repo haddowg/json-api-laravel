@@ -82,6 +82,15 @@ final class TestingKitSchemaConformanceTest extends TestCase
     }
 
     #[Test]
+    public function validatingAgainstASchemaTheDocumentDroppedSaysSo(): void
+    {
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage('The generated document has no "ReissuesDocument" schema, because no operation answers with it.');
+
+        $this->assertBodyMatchesGeneratedComponent('{"data":null}', 'ReissuesDocument');
+    }
+
+    #[Test]
     public function theConformanceCheckHasTeeth(): void
     {
         // A collection body (primary `data` is a list) must NOT validate against the
