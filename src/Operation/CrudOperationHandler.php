@@ -400,9 +400,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $operation instanceof CreateResourceOperation => $this->create($operation),
             $operation instanceof UpdateResourceOperation => $this->update($operation),
             $operation instanceof DeleteResourceOperation => $this->delete($operation),
-            $operation instanceof UpdateRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Replace),
-            $operation instanceof AddToRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Add),
-            $operation instanceof RemoveFromRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Remove),
+            $operation instanceof UpdateRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Replace)),
+            $operation instanceof AddToRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Add)),
+            $operation instanceof RemoveFromRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Remove)),
             // The custom-action arm delegates to the (optional) invoker; a pre-surface
             // wiring with no invoker 404s exactly like the default arm.
             $operation instanceof CustomActionOperation => $this->actions?->invoke($operation) ?? ErrorResponse::fromException(new ResourceNotFound()),
