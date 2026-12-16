@@ -163,6 +163,7 @@ use haddowg\JsonApiLaravel\Server\ServerRegistry;
 use haddowg\JsonApiLaravel\Server\TypeMetadataResolver;
 use haddowg\JsonApiLaravel\Validation\FilterValueValidator;
 use haddowg\JsonApiLaravel\Validation\ReadOnlyAttributes;
+use haddowg\JsonApiLaravel\Validation\ReadOnlyRelationships;
 use haddowg\JsonApiLaravel\Validation\ResourceValidator;
 use haddowg\JsonApiLaravel\Validation\ValidationFailed;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -2216,6 +2217,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // parity: 422 before 403).
         if ($resource !== null) {
             ReadOnlyAttributes::reject($server, $resource, $request, true);
+            ReadOnlyRelationships::reject($server, $resource, $request, true);
             $this->validator->validate($resource, $request, true, subject: $entity);
         }
 
@@ -2411,6 +2413,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // model supplies the UniqueEntity `Rule::unique` table + self-ignore id.
         if ($resource !== null) {
             ReadOnlyAttributes::reject($server, $resource, $request, false);
+            ReadOnlyRelationships::reject($server, $resource, $request, false);
             $this->validator->validate($resource, $request, false, existingObject: $entity, subject: $entity);
         }
 

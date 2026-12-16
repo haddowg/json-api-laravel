@@ -741,10 +741,14 @@ BelongsToMany::make('playlists', 'playlists')->cannotReplace()->countable()->wit
 ```
 
 `cannotReplace()` makes a `PATCH …/relationships/playlists` (full replacement) a `403`
-(FullReplacementProhibited); `cannotRemove()` makes a `DELETE` a `403`. A `readOnly()`
+(FullReplacementProhibited); `cannotRemove()` makes a `DELETE` a `403`. A to-one cleared
+with `null`, at its relationship endpoint or embedded in an update, is a removal as well, so
+`cannotRemove()` refuses it with `REMOVAL_PROHIBITED`. A `readOnly()`
 relation refuses all three the same way, since a relationship mutation is an update of the
 parent, and the OpenAPI document lists no mutation operations for it. `readOnly(fn …)` is
-judged per request, so the document keeps them. Embedded
+judged per request, so the document keeps them. A read-only relation named in a create or
+update body is skipped, unless the server
+[rejects read-only relationships](configuration.md#reject_read_only_relationships). Embedded
 belongs-to-many writes in a whole-resource `POST` are applied after the parent is created, since the join row needs the parent's key.
 
 Every relationship write checks its linkage before anything is stored: a create, an update,

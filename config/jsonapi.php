@@ -67,6 +67,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Read-only relationships in write bodies
+    |--------------------------------------------------------------------------
+    |
+    | By default a create or update ignores a relationship the client cannot
+    | write, such as a read-only one. True refuses the whole body with a `403`
+    | (RELATIONSHIP_WRITE_PROHIBITED) naming each such relationship, before
+    | validation runs and before the relationship is applied. A server's own
+    | `reject_read_only_relationships` (below) overrides it.
+    |
+    */
+    'reject_read_only_relationships' => false,
+
+    /*
+    |--------------------------------------------------------------------------
     | JSON:API version
     |--------------------------------------------------------------------------
     |
@@ -229,7 +243,8 @@ return [
     | prefix in it), `output_timezone` overrides the global `output_timezone` (an
     | empty string turns conversion off for that server), `link_objects`
     | overrides the global `link_objects` (null inherits it),
-    | `reject_read_only_attributes` overrides the global one (null inherits it),
+    | `reject_read_only_attributes` and `reject_read_only_relationships` override
+    | the global ones (null inherits them),
     | `openapi_examples` overrides `openapi.examples` (null inherits it), `defaults`
     | takes the same keys as the global response-header `defaults` and replaces only
     | the values it sets for that server's responses, and `route_defaults`

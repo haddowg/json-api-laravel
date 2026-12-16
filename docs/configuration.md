@@ -104,6 +104,40 @@ A server's own `reject_read_only_attributes` overrides the global value:
 
 Anything other than `true`, `false` or `null` fails the boot, as `link_objects` does.
 
+## `reject_read_only_relationships`
+
+```php
+'reject_read_only_relationships' => false,
+```
+
+By default a create or update ignores any relationship the client cannot write in that
+request: a `readOnly()` relation, one read-only on that verb, or one whose `readOnly(fn …)`
+predicate holds. The rest of the body is applied and the relationship stays as it was. `true`
+refuses the whole body instead, with one `403` `RELATIONSHIP_WRITE_PROHIBITED` error per such
+relationship, pointing at `/data/relationships/<name>`. A hidden or undeclared relationship
+is ignored either way.
+
+The check runs before validation and before the relationship is applied. A body that also
+breaks a validation rule still gets the `403`, and a relation that is both read-only on
+update and `cannotReplace()` answers `RELATIONSHIP_WRITE_PROHIBITED`, so only a relation the
+request may write goes on to `FULL_REPLACEMENT_PROHIBITED`. It covers creates, updates, atomic
+operations, where the pointer gains the operation's prefix, and the input document of a
+custom action. The relationship endpoints keep answering a read-only relation with the code
+for the verb. The OpenAPI error catalogue lists the code only for a server that refuses.
+
+The switch is separate from [`reject_read_only_attributes`](#reject_read_only_attributes),
+and a server can turn on either or both. A body that offends both ways answers with its
+attribute errors. A server's own `reject_read_only_relationships` overrides the global value:
+
+```php
+'servers' => [
+    'default' => ['prefix' => 'api'],
+    'strict' => ['prefix' => 'strict', 'reject_read_only_relationships' => true],
+],
+```
+
+Anything other than `true`, `false` or `null` fails the boot, as `link_objects` does.
+
 ## `version`
 
 ```php
@@ -263,6 +297,7 @@ Seven optional keys per server:
 | `output_timezone` | The zone this server's `DateTime` attributes render in, overriding the global [`output_timezone`](#output_timezone). Omit it or set `null` to inherit; `''` turns conversion off for this server. |
 | `link_objects` | Whether this server renders its built links as link objects, overriding the global [`link_objects`](#link_objects). Omit it or set `null` to inherit. |
 | `reject_read_only_attributes` | Whether this server refuses a write body that sends a read-only attribute, overriding the global [`reject_read_only_attributes`](#reject_read_only_attributes). Omit it or set `null` to inherit. |
+| `reject_read_only_relationships` | Whether this server refuses a create or update body that sends a read-only relationship, overriding the global [`reject_read_only_relationships`](#reject_read_only_relationships). Omit it or set `null` to inherit. |
 | `openapi_examples` | Whether this server's OpenAPI document carries generated [operation examples](openapi.md#operation-examples), overriding `openapi.examples`. Omit it or set `null` to inherit. |
 | `route_defaults` | Route defaults set on every route of the server, such as `['tenant' => 'acme']` for a `{tenant}/api` prefix. The OpenAPI `servers` entry uses it as the variable's default. |
 | `defaults` | This server's own [response-header defaults](#per-server-response-header-defaults), the same keys as the global `defaults`. Each value it sets replaces the global one on this server's responses. |
