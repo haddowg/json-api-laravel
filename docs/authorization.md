@@ -463,6 +463,10 @@ dispatches the event, so this holds for every listener; Laravel's events have no
 could put one ahead of the check. Every operation in an
 [Atomic Operations](atomic-operations.md) batch follows the same order.
 
+The check on [moving a row out of another parent](relationships.md#relationship-mutations-and-prohibitions)
+follows the same order. It runs before the write's first Before* event, on a create as well,
+and `BeforeMemberMoveEvent` fires only for a move it allows.
+
 One check has to come after a hook. On a relationship endpoint the changed parent is checked
 again once the change is applied, which is after `BeforeRelationshipMutateEvent`. By then the
 caller has passed the check on the parent as stored. A refusal there rolls back the change and
