@@ -14,8 +14,13 @@ use haddowg\JsonApi\OpenApi\Metadata\TypeMetadataInterface;
 use haddowg\JsonApi\OpenApi\Tag;
 use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Pagination\PaginatorInterface;
+use haddowg\JsonApi\Resource\Field\BelongsToMany;
+use haddowg\JsonApi\Resource\Field\ConditionalRelationInterface;
 use haddowg\JsonApi\Resource\Field\ForeignKey;
+use haddowg\JsonApi\Resource\Field\HasMany;
+use haddowg\JsonApi\Resource\Field\HasOne;
 use haddowg\JsonApi\Resource\Field\Id;
+use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\RelationHop;
 use haddowg\JsonApi\Serializer\DeclaresDocumentMetaInterface;
@@ -28,8 +33,12 @@ use haddowg\JsonApiLaravel\Authorization\OperationSecurityFacts;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\DeclaresWriteRefusalsInterface;
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
+use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
+use haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners;
 use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
+use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphMembers;
 use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
 use haddowg\JsonApiLaravel\DataProvider\Polymorphism;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
@@ -38,6 +47,7 @@ use haddowg\JsonApiLaravel\Discovery\ResourceDescriptor;
 use haddowg\JsonApiLaravel\Discovery\SerializerDescriptor;
 use haddowg\JsonApiLaravel\Http\SunsetDate;
 use haddowg\JsonApiLaravel\OpenApi\DocumentUrlProvider;
+use haddowg\JsonApiLaravel\Operation\MemberMoveRule;
 use haddowg\JsonApiLaravel\Operation\Operation;
 use haddowg\JsonApiLaravel\Operation\RelationFillHook;
 use haddowg\JsonApiLaravel\Scope\ScopeTables;
@@ -730,7 +740,34 @@ final class MetadataSource
             $ownerServesEndpoints,
             fn(): bool => $this->refusesForeignKeyDetachment($server, $relation) ?? self::canRefuseDetachment($persister, $type, $relation),
             fn(): bool => $this->canMissLinkage($persister, $type, $relation),
+            fn(): bool => self::canRefuseMemberMove($server, $persister, $type, $relation),
         );
+    }
+
+    /**
+     * Whether a write through `$relation` can meet a member that may not change parent: each
+     * member has one parent, because the relation is written through a foreign key or the
+     * persister reports its owners, and the related type's to-one back to the parent refuses
+     * replacement outright or by a predicate.
+     */
+    private static function canRefuseMemberMove(Server $server, ?DataPersisterInterface $persister, string $type, RelationInterface $relation): bool
+    {
+        $singleParent = match (true) {
+            ForeignKey::nameOf($relation) !== null => !RelationFillHook::declaredBy($relation),
+            !$persister instanceof ReportsCurrentOwners, IdentifiedMorphMembers::identifies($relation) => false,
+            $persister instanceof EloquentDataPersister => $persister->canMoveMembers($type, $relation),
+            $persister instanceof InMemoryDataPersister => $relation instanceof HasOne || ($relation instanceof HasMany && !$relation instanceof BelongsToMany),
+            default => true,
+        };
+        if (!$singleParent) {
+            return false;
+        }
+
+        $inverse = MemberMoveRule::inverseOf($server, $type, $relation, $persister);
+
+        // A to-one that can't say whether it has a predicate may have one.
+        return $inverse !== null
+            && (!$inverse->allowsReplace() || !$inverse instanceof ConditionalRelationInterface || $inverse->hasMutationPredicate(Mode::Replace));
     }
 
     /**

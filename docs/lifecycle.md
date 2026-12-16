@@ -224,6 +224,53 @@ on the move and before every other Before* event of the write, inside the
 [write's transaction](#the-writes-transaction) and before anything is stored. On a create the
 parent in the event is the new model, not saved yet.
 
+### A member that may not change parent
+
+The related type can say a row never changes parent by declaring its own to-one back to the
+parent `cannotReplace()`. That holds on this side too. A write that would move such a row is
+refused with `403` `MEMBER_MOVE_PROHIBITED` before the authorization check on the move and
+before `BeforeMemberMoveEvent`, so no listener sees it:
+
+```php
+// ChapterResource::fields()
+BelongsTo::make('book', 'books')->cannotReplace(),
+
+// BookResource::fields()
+HasMany::make('chapters', 'chapters', 'book'),
+```
+
+`POST /books/2/relationships/chapters` naming a chapter of book `1` is now a `403`, as a
+`PATCH` of that chapter's own `book` would be. A `cannotReplace(fn …)` predicate is asked
+about the request and the row, and a to-one that is read-only for the request refuses too. A
+row no parent holds is refused as well, because its own endpoint also refuses to set that
+to-one. The row's own create still sets its parent.
+
+The response carries one error per row that may not move, each pointing at the row's
+identifier as the client sent it: `/data/<index>` on a relationship endpoint,
+`/data/relationships/<name>/data/<index>` in a create or update, and with the operation's
+prefix inside an Atomic Operations batch. A to-one's linkage has no index. A row created
+earlier in the same batch has no parent yet, so adding it to a parent's to-many later in the
+batch is refused. Set the parent in the row's own `add` operation instead.
+
+The rule applies wherever the event fires, which is on a relation where a row has one parent.
+The to-one it reads is the one the relation's foreign key names, or for a relation the
+persister writes, an Eloquent `hasMany` or `hasOne`, the one the persister names.
+
+The rule doesn't apply in three cases. The move is then left to the authorization check and to
+your `BeforeMemberMoveEvent` listener:
+
+- the relation has more than one related type;
+- the row's to-one back to the parent is hidden;
+- the row's type has several to-ones to the parent type and the persister can't name the one
+  that holds the parent. The Eloquent persister names it by matching the related model's `belongsTo` to the foreign key.
+The in-memory persister can't. A persister of your own names it by
+  implementing `IdentifiesInverseRelationInterface`. When the row's type has exactly one
+  to-one to the parent type, no persister needs to.
+
+The OpenAPI document lists the code on the relationship's `POST` and `PATCH`, on the parent
+type's create and update, and on `POST /operations`, for each relation whose to-one refuses
+replacement outright or by a predicate.
+
 ### What it carries
 
 | Property | Value |

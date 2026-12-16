@@ -276,6 +276,12 @@ a null owner when none does. The handler then checks `update` on that parent (or
 on the row alone when it has no parent, before the write moves it. Without it, rows move
 unchecked.
 
+A row whose own to-one to its parent is `cannotReplace()` may not move at all (see
+[a member that may not change parent](lifecycle.md#a-member-that-may-not-change-parent)). The
+handler has to know which to-one of the related type that is. Implement
+`IdentifiesInverseRelationInterface` to name it; without it the rule applies only when the
+related type declares exactly one to-one to the parent type.
+
 ## Priority and shadowing
 
 Providers and persisters register with a priority; the first that `supports()` a type wins.

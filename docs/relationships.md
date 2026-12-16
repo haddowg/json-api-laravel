@@ -771,6 +771,9 @@ Anything else is a `403`, and nothing is written. A parent of another type, whic
 relation can name, answers to its own type's `update` policy.
 Once the check passes, a [`BeforeMemberMoveEvent`](lifecycle.md#moving-a-member-between-parents)
 fires for the row, so a listener of yours can refuse the move for its own reason.
+A row whose own to-one to its parent is declared `cannotReplace()` can't be moved at all. The
+write is a `403` `MEMBER_MOVE_PROHIBITED` before any of those checks: see
+[a member that may not change parent](lifecycle.md#a-member-that-may-not-change-parent).
 The same check runs for a relation written by a `fillUsing()` hook, before the hook. It judges
 the linkage the request sends, not what the hook writes, so a hook that never actually moves the
 row is still refused when the caller lacks the ability. A relation declared with a foreign key

@@ -31,6 +31,7 @@ use haddowg\JsonApi\Schema\ResourceIdentifier;
 use haddowg\JsonApiLaravel\DataPersister\AbstractDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\DeclaresWriteRefusalsInterface;
 use haddowg\JsonApiLaravel\DataPersister\DefersRelationshipWritesInterface;
+use haddowg\JsonApiLaravel\DataPersister\IdentifiesInverseRelationInterface;
 use haddowg\JsonApiLaravel\DataPersister\PositionColumn;
 use haddowg\JsonApiLaravel\DataPersister\ReportsCurrentOwners;
 use haddowg\JsonApiLaravel\DataPersister\SoftDeleteCapable;
@@ -90,7 +91,7 @@ use Illuminate\Support\Facades\DB;
  * An application may extend it to override {@see instantiate()} or {@see delete()} for the
  * types it registers the subclass for, keeping every other write and capability.
  */
-class EloquentDataPersister extends AbstractDataPersister implements DeclaresWriteRefusalsInterface, DefersRelationshipWritesInterface, WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, WritesForeignKeysInterface
+class EloquentDataPersister extends AbstractDataPersister implements DeclaresWriteRefusalsInterface, DefersRelationshipWritesInterface, WritesLinkRowsInterface, TransactionalDataPersisterInterface, SoftDeleteCapable, ReportsCurrentOwners, IdentifiesInverseRelationInterface, WritesForeignKeysInterface
 {
     /**
      * @var array<string, class-string<Model>>
@@ -443,6 +444,37 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         } catch (\Throwable) {
             return true;
         }
+    }
+
+    /**
+     * The candidate whose `belongsTo` on the related model uses the foreign key the
+     * parent's `hasMany` or `hasOne` reads its rows by.
+     */
+    public function inverseOf(string $type, RelationInterface $relation, string $relatedType, array $candidates): ?RelationInterface
+    {
+        $relatedClass = $this->modelByType[$relatedType] ?? null;
+        try {
+            $foreignKey = $this->inverseForeignKey($type, $relation)?->getForeignKeyName();
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($foreignKey === null || $relatedClass === null) {
+            return null;
+        }
+
+        $related = new $relatedClass();
+        foreach ($candidates as $candidate) {
+            $method = $candidate->column() ?? $candidate->name();
+            if (!\method_exists($related, $method)) {
+                continue;
+            }
+            $owner = $related->{$method}();
+            if ($owner instanceof BelongsTo && $owner->getForeignKeyName() === $foreignKey) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**
