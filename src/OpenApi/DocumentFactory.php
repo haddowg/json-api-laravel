@@ -10,6 +10,7 @@ use haddowg\JsonApi\OpenApi\OpenApiProjector;
 use haddowg\JsonApi\OpenApi\OperationProjector;
 use haddowg\JsonApi\OpenApi\Projection;
 use haddowg\JsonApi\OpenApi\SchemaProjector;
+use haddowg\JsonApi\OpenApi\UnprunedProjection;
 use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Server\ServerRegistry;
 
@@ -92,7 +93,7 @@ final class DocumentFactory
         $serverName ??= ServerRegistry::DEFAULT_SERVER;
 
         return $this->decorated(
-            $this->projector->projectWithDiagnostics($this->metadata->forServer($serverName)),
+            $this->projector->projectUnpruned($this->metadata->forServer($serverName)),
             $serverName,
         );
     }
@@ -117,19 +118,18 @@ final class DocumentFactory
     public function combinedProjection(): Projection
     {
         return $this->decorated(
-            $this->projector->projectWithDiagnostics($this->metadata->combined()),
+            $this->projector->projectUnpruned($this->metadata->combined()),
             self::COMBINED_KEY,
         );
     }
 
-    private function decorated(Projection $projection, string $server): Projection
+    /**
+     * Unreferenced schemas go after the decorators have run, so a schema only a decorator's
+     * path references stays.
+     */
+    private function decorated(UnprunedProjection $projection, string $server): Projection
     {
-        return new Projection(
-            $this->decorate($projection->document, $server),
-            $projection->missingExamples,
-            $projection->undeclaredScopes,
-            $projection->scopeScheme,
-        );
+        return $projection->prune($this->decorate($projection->document, $server));
     }
 
     /**
