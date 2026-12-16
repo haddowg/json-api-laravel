@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\WriteOnlyRelations;
 
 use haddowg\JsonApi\Resource\Field\Accessor;
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
@@ -35,7 +33,6 @@ final class WriteOnlyRelationsServiceProvider extends ServiceProvider
         $models = ['boxes' => Box::class, 'keepers' => Keeper::class, 'stickers' => Sticker::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
         JsonApi::persister(new EloquentDataPersister($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 
     private function registerInMemory(): void

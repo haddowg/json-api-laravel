@@ -190,4 +190,18 @@ final class EloquentComputedRelationsTest extends ComputedRelationsTestCase
     {
         return \count(\array_filter($this->queries, static fn(string $sql): bool => \str_contains($sql, 'from "' . $table . '"')));
     }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function aComputedToManyRendersItsLinkageWithoutAnInclude(): void
+    {
+        $imports = $this->fetch('/api/imports')->assertOk()->json('data');
+        self::assertIsArray($imports);
+        self::assertNotSame([], $imports);
+
+        foreach ($imports as $import) {
+            // The closure's result is the relation's value, so there is nothing to load later.
+            self::assertIsArray(\data_get($import, 'relationships.entries.data'));
+            self::assertIsArray(\data_get($import, 'relationships.entries.links'));
+        }
+    }
 }

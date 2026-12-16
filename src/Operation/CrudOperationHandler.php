@@ -14,6 +14,7 @@ use haddowg\JsonApi\Exception\AdditionProhibited;
 use haddowg\JsonApi\Exception\AttributeValueInvalid;
 use haddowg\JsonApi\Exception\FilterParamUnrecognized;
 use haddowg\JsonApi\Exception\FullReplacementProhibited;
+use haddowg\JsonApi\Exception\MemberMoveProhibited;
 use haddowg\JsonApi\Exception\QueryParamUnrecognized;
 use haddowg\JsonApi\Exception\RelationshipCountNotAllowed;
 use haddowg\JsonApi\Exception\RelationshipNotExists;
@@ -141,6 +142,7 @@ use haddowg\JsonApiLaravel\Event\BeforeDeleteEvent;
 use haddowg\JsonApiLaravel\Event\BeforeFetchCollectionEvent;
 use haddowg\JsonApiLaravel\Event\BeforeFetchRelatedEvent;
 use haddowg\JsonApiLaravel\Event\BeforeFetchRelationshipEvent;
+use haddowg\JsonApiLaravel\Event\BeforeMemberMoveEvent;
 use haddowg\JsonApiLaravel\Event\BeforeRelationshipMutateEvent;
 use haddowg\JsonApiLaravel\Event\BeforeSaveEvent;
 use haddowg\JsonApiLaravel\Event\BeforeUpdateEvent;
@@ -162,6 +164,7 @@ use haddowg\JsonApiLaravel\Server\ServerRegistry;
 use haddowg\JsonApiLaravel\Server\TypeMetadataResolver;
 use haddowg\JsonApiLaravel\Validation\FilterValueValidator;
 use haddowg\JsonApiLaravel\Validation\ReadOnlyAttributes;
+use haddowg\JsonApiLaravel\Validation\ReadOnlyRelationships;
 use haddowg\JsonApiLaravel\Validation\ResourceValidator;
 use haddowg\JsonApiLaravel\Validation\ValidationFailed;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -397,9 +400,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
             $operation instanceof CreateResourceOperation => $this->create($operation),
             $operation instanceof UpdateResourceOperation => $this->update($operation),
             $operation instanceof DeleteResourceOperation => $this->delete($operation),
-            $operation instanceof UpdateRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Replace),
-            $operation instanceof AddToRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Add),
-            $operation instanceof RemoveFromRelationshipOperation => $this->mutateRelationship($operation, $operation->body(), Mode::Remove),
+            $operation instanceof UpdateRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Replace)),
+            $operation instanceof AddToRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Add)),
+            $operation instanceof RemoveFromRelationshipOperation => RelationshipRefusals::atRelationship(fn() => $this->mutateRelationship($operation, $operation->body(), Mode::Remove)),
             // The custom-action arm delegates to the (optional) invoker; a pre-surface
             // wiring with no invoker 404s exactly like the default arm.
             $operation instanceof CustomActionOperation => $this->actions?->invoke($operation) ?? ErrorResponse::fromException(new ResourceNotFound()),
@@ -2215,6 +2218,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // parity: 422 before 403).
         if ($resource !== null) {
             ReadOnlyAttributes::reject($server, $resource, $request, true);
+            ReadOnlyRelationships::reject($server, $resource, $request, true);
             $this->validator->validate($resource, $request, true, subject: $entity);
         }
 
@@ -2271,6 +2275,12 @@ final class CrudOperationHandler implements OperationHandlerInterface
         $this->guardBeforeCommit($server, $type, $persister);
         $entity = $this->transact($persister, function () use ($persister, $type, $entity, $beforeCreate, $deferred, $body, $server, $request, $resource, $relationships): object {
             [$membersBefore, $members] = $this->membersBefore($server, $entity, $relationships, $request, true);
+            // A deferred relationship is applied once the parent has its key. The rows it
+            // takes from another parent are gated here, before anything is written.
+            foreach ($deferred as $relationship) {
+                $moving = $this->scopeWrittenLinkage($entity, $relationship['relation'], $relationship['linkage'], Mode::Replace, $server, $request, true);
+                $this->gateMemberMoves($server, $type, $entity, $relationship['relation'], $moving, Mode::Replace, $request, $this->serverNameFor($request, $server), $relationship['linkage'], atEndpoint: false, newParent: true);
+            }
             $entity = $this->applyRelationships($persister, $type, $entity, $beforeCreate, $body, true, $server, $request, flush: false);
 
             // Core's hydrator applies the id policy (client vs server-generated; a wrong
@@ -2311,7 +2321,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
                 return $created;
             }
 
-            $this->applyRelationships($persister, $type, $created, $deferred, $body, true, $server, $request, flush: true);
+            $this->applyRelationships($persister, $type, $created, $deferred, $body, true, $server, $request, flush: true, movesGated: true);
             $this->writeLinkRows($server, $created, $request);
             $this->writeDeferred($persister);
             $this->recordWrite($server, $type, $created, $request, $this->depth === 1 && !$this->inBatch, created: true, before: $membersBefore, members: $members);
@@ -2404,6 +2414,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // model supplies the UniqueEntity `Rule::unique` table + self-ignore id.
         if ($resource !== null) {
             ReadOnlyAttributes::reject($server, $resource, $request, false);
+            ReadOnlyRelationships::reject($server, $resource, $request, false);
             $this->validator->validate($resource, $request, false, existingObject: $entity, subject: $entity);
         }
 
@@ -2714,7 +2725,6 @@ final class CrudOperationHandler implements OperationHandlerInterface
         // the members it hides. The echo then lists the members the relationship endpoint
         // would, so a scoped to-many that cannot be read that way is refused before the write.
         $applied = $this->scopeWrittenLinkage($parent, $relation, $linkage, $mode, $server, $request);
-        $this->guardReparenting($type, $parent, $relation, $applied, $mode, $serverName);
         // A write-only relation echoes nothing (core answers 204), so there is no linkage to
         // read back and no pivot map to fetch.
         $writeOnly = $relation->isWriteOnlyFor($request);
@@ -2733,6 +2743,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
         $resource = $server->hasResourceFor($type) ? $server->resourceFor($type) : null;
         $this->guardBeforeCommit($server, $type, $persister);
         $parent = $this->transact($persister, function () use ($persister, $type, $parent, $relation, $linkage, $applied, $mode, $serverName, $resource, $server, $request): object {
+            // Each member the write would take from another parent is gated ahead of the
+            // before hook, so a refused caller never reaches it.
+            $this->gateMemberMoves($server, $type, $parent, $relation, $applied, $mode, $request, $serverName, $linkage, atEndpoint: true);
             $this->dispatch(new BeforeRelationshipMutateEvent($type, $request, $parent, $relation, $linkage, $mode, $this->serverName($request)));
             $parentsBefore = $this->parentsBefore($server, $type, $parent, $request);
             [$membersBefore, $members] = $this->membersBefore($server, $parent, [['relation' => $relation, 'linkage' => $applied, 'mode' => $mode]], $request, false);
@@ -2742,7 +2755,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
             // checks pass.
             $holder = $persister instanceof DefersRelationshipWritesInterface ? $persister : null;
             $changed = match (true) {
-                $this->foreignKeyWrites()->writes($relation) => $this->writeForeignKey($server, $type, $parent, $relation, $applied, $mode, $request, $serverName, $holder),
+                $this->foreignKeyWrites()->writes($relation) => $this->writeForeignKey($server, $type, $parent, $relation, $applied, $mode, $request, $holder),
                 $this->declaresLinkRows($relation) => $this->writeDeclaredLinkRows($server, $persister, $type, $parent, $relation, $applied, $mode, $request, flush: $holder === null),
                 RelationFillHook::declaredBy($relation) => RelationFillHook::apply($relation, $parent, $applied, $mode),
                 default => $persister->mutateRelationship($type, $parent, $relation, $applied, $mode, flush: $holder === null),
@@ -2968,46 +2981,119 @@ final class CrudOperationHandler implements OperationHandlerInterface
     }
 
     /**
-     * Refuses to move a related row away from another parent unless the client may update
-     * that parent, or the row itself (ADR 0017), and refuses to move a row no parent holds
-     * unless the client may update the row. Only relations where a row has one
-     * parent (an inverse foreign key) report owners; a Remove never moves a row.
+     * The member-move gate. For each row an add or replace through `$relation` would give
+     * `$parent` that it does not hold now, the client must pass the relation's mutate
+     * ability (or `update`) on the parent holding the row, or `update` on the row itself
+     * when it can't or none holds it (ADR 0017). A row whose own to-one to its parent
+     * refuses replacement refuses the write before that ({@see guardMemberMoveRule()}). Then
+     * {@see BeforeMemberMoveEvent} is dispatched for the row, so a listener can refuse the
+     * move too. Only relations where a row has one parent report moves: one written through
+     * a foreign key, or one whose persister reports owners. A Remove never moves a row.
+     *
+     * `$newParent` says the parent is not stored yet, so it holds no row and every row the
+     * linkage names is a move.
+     *
+     * Returns the foreign key plan the moves were read from, for the write to apply, or
+     * null when the relation is not written through a foreign key.
+     *
+     * @return array{writer: \haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface, foreignKey: \haddowg\JsonApi\Resource\Field\ForeignKey, parentType: string, parentKey: mixed, attach: list<object>, detach: list<object>}|null
      */
-    private function guardReparenting(string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, string $serverName): void
+    private function gateMemberMoves(Server $server, string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, JsonApiRequestInterface $request, string $serverName, ToOneRelationship|ToManyRelationship $sent, bool $atEndpoint, bool $newParent = false): ?array
     {
-        $persister = $this->persisters->forType($type);
-        // A foreign key's moves are gated as its write plans them, and a hooked one moves
-        // nothing. An identified MorphToMany's members are link rows, which no other parent
-        // holds. A fill hook's moves are judged from the request, before the hook runs.
-        if ($mode === Mode::Remove || !$persister instanceof ReportsCurrentOwners || IdentifiedMorphMembers::identifies($relation)
-            || $this->foreignKeys()->reads($relation)) {
-            return;
+        $plan = null;
+        if ($this->foreignKeyWrites()->writes($relation)) {
+            if ($newParent) {
+                $moves = $this->foreignKeyWrites()->movesToNewParent($server, $type, $relation, $linkage);
+            } else {
+                $plan = $this->foreignKeyWrites()->plan($server, $type, $parent, $relation, $linkage, $mode, $request);
+                $moves = $this->foreignKeyWrites()->moves($server, $type, $relation, $plan);
+            }
+        } else {
+            $persister = $this->persisters->forType($type);
+            // A foreign key with a fill hook moves nothing through its key. An identified
+            // MorphToMany's members are link rows, which no other parent holds. Any other
+            // fill hook's moves are judged from the request, before the hook runs.
+            if ($mode === Mode::Remove || !$persister instanceof ReportsCurrentOwners || IdentifiedMorphMembers::identifies($relation)
+                || $this->foreignKeys()->reads($relation)) {
+                return null;
+            }
+            $moves = $persister->currentOwners($type, $parent, $relation, $linkage);
         }
 
-        $this->authorizeMoves($persister->currentOwners($type, $parent, $relation, $linkage), $serverName);
+        $this->guardMemberMoveRule($server, $type, $request, $relation, $moves, $sent, $atEndpoint);
+
+        foreach ($moves as $held) {
+            $this->authorizeMove($held, $type, $relation, $serverName);
+            $this->dispatch(new BeforeMemberMoveEvent($type, $request, $parent, $relation, $held['member'], $held['owner'], $serverName, $held['owner'] !== null ? $held['ownerType'] : null));
+        }
+
+        return $plan;
     }
 
     /**
-     * Authorizes moving each member in `$moves` away from the parent holding it: the client
-     * must be able to update that parent, or the member itself when it can't or none holds it.
+     * Refuses the write when a member it would move may not change parent: the related
+     * type's to-one back to the parent refuses replacement for the request and the member.
+     * Each such member is named at its place in `$sent`, the linkage as the client sent it.
      *
      * @param list<array{memberType: string, member: object, ownerType: ?string, owner: ?object}> $moves
+     *
+     * @throws MemberMoveProhibited naming every such member
      */
-    private function authorizeMoves(array $moves, string $serverName): void
+    private function guardMemberMoveRule(Server $server, string $type, JsonApiRequestInterface $request, RelationInterface $relation, array $moves, ToOneRelationship|ToManyRelationship $sent, bool $atEndpoint): void
     {
-        foreach ($moves as $held) {
-            if ($held['owner'] !== null && $held['ownerType'] !== null) {
-                try {
-                    $this->authorizer->authorize($held['ownerType'], Operation::Update, $held['owner'], $serverName);
-
-                    continue;
-                } catch (AuthorizationException) {
-                    // fall through to the row's own update ability
-                }
-            }
-
-            $this->authorizer->authorize($held['memberType'], Operation::Update, $held['member'], $serverName);
+        if ($moves === []) {
+            return;
         }
+        $inverse = MemberMoveRule::inverseOf($server, $type, $relation, $this->persisters->supportsType($type) ? $this->persisters->forType($type) : null);
+        if ($inverse === null) {
+            return;
+        }
+
+        $prohibited = [];
+        foreach ($moves as $held) {
+            if (!$inverse->allowsReplaceFor($request, $held['member'])) {
+                $prohibited += MemberMoveRule::positionsOf($sent, $server->serializerFor($held['memberType'])->getId($held['member']));
+            }
+        }
+        if ($prohibited === []) {
+            return;
+        }
+
+        \ksort($prohibited);
+        $toMany = $sent instanceof ToManyRelationship;
+
+        throw $atEndpoint
+            ? MemberMoveProhibited::atRelationship($relation->name(), $prohibited, $toMany)
+            : MemberMoveProhibited::inResource($relation->name(), $prohibited, $toMany);
+    }
+
+    /**
+     * Authorizes moving a member away from the parent holding it. The client must pass, for
+     * that parent, what removing the member at its own relationship endpoint needs: the
+     * relation's `securityMutate` ability, or the `update` policy when it declares none. A
+     * parent of another type, which a polymorphic relation can name, answers to its own
+     * type's `update`. When that fails, or no parent holds the member, `update` on the
+     * member itself decides.
+     *
+     * @param array{memberType: string, member: object, ownerType: ?string, owner: ?object} $held
+     */
+    private function authorizeMove(array $held, string $type, RelationInterface $relation, string $serverName): void
+    {
+        if ($held['owner'] !== null && $held['ownerType'] !== null) {
+            try {
+                if ($held['ownerType'] === $type) {
+                    $this->gateMutate($type, $held['owner'], $relation, $serverName);
+                } else {
+                    $this->authorizer->authorize($held['ownerType'], Operation::Update, $held['owner'], $serverName);
+                }
+
+                return;
+            } catch (AuthorizationException) {
+                // fall through to the row's own update ability
+            }
+        }
+
+        $this->authorizer->authorize($held['memberType'], Operation::Update, $held['member'], $serverName);
     }
 
     /**
@@ -3067,6 +3153,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         Server $server,
         JsonApiRequestInterface $request,
         bool $flush,
+        bool $movesGated = false,
     ): object {
         foreach ($relationships as $relationship) {
             $relation = $relationship['relation'];
@@ -3076,13 +3163,13 @@ final class CrudOperationHandler implements OperationHandlerInterface
             }
 
             $linkage = $this->scopeWrittenLinkage($entity, $relation, $relationship['linkage'], Mode::Replace, $server, $request, $creating);
+            $plan = $movesGated ? null : $this->gateMemberMoves($server, $type, $entity, $relation, $linkage, Mode::Replace, $request, $this->serverNameFor($request, $server), $relationship['linkage'], atEndpoint: false);
             if ($this->foreignKeyWrites()->writes($relation)) {
-                $entity = $this->writeForeignKey($server, $type, $entity, $relation, $linkage, Mode::Replace, $request, $this->serverNameFor($request, $server), !$flush && $persister instanceof DefersRelationshipWritesInterface ? $persister : null);
+                $entity = $this->writeForeignKey($server, $type, $entity, $relation, $linkage, Mode::Replace, $request, !$flush && $persister instanceof DefersRelationshipWritesInterface ? $persister : null, $plan);
 
                 continue;
             }
 
-            $this->guardReparenting($type, $entity, $relation, $linkage, Mode::Replace, $this->serverNameFor($request, $server));
             if ($this->declaresLinkRows($relation)) {
                 $entity = $this->writeDeclaredLinkRows($server, $persister, $type, $entity, $relation, $linkage, Mode::Replace, $request, $flush);
 
@@ -3130,14 +3217,16 @@ final class CrudOperationHandler implements OperationHandlerInterface
     }
 
     /**
-     * Writes `$linkage` through `$relation`'s foreign key on its related rows, after gating
-     * each row it takes from another parent ({@see authorizeMoves()}), and returns the parent
-     * unchanged: it holds nothing of the relation.
+     * Writes `$linkage` through `$relation`'s foreign key on its related rows and returns the
+     * parent unchanged: it holds nothing of the relation. The rows it takes from another
+     * parent are gated before it runs ({@see gateMemberMoves()}), whose `$plan` it applies
+     * when given one.
+     *
+     * @param array{writer: \haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface, foreignKey: \haddowg\JsonApi\Resource\Field\ForeignKey, parentType: string, parentKey: mixed, attach: list<object>, detach: list<object>}|null $plan
      */
-    private function writeForeignKey(Server $server, string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, JsonApiRequestInterface $request, string $serverName, ?DefersRelationshipWritesInterface $holder = null): object
+    private function writeForeignKey(Server $server, string $type, object $parent, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage, Mode $mode, JsonApiRequestInterface $request, ?DefersRelationshipWritesInterface $holder = null, ?array $plan = null): object
     {
-        $plan = $this->foreignKeyWrites()->plan($server, $type, $parent, $relation, $linkage, $mode, $request);
-        $this->authorizeMoves($this->foreignKeyWrites()->moves($server, $type, $relation, $plan), $serverName);
+        $plan ??= $this->foreignKeyWrites()->plan($server, $type, $parent, $relation, $linkage, $mode, $request);
         // The related type's persister writes the keys; the parent's persister holds the write
         // with its own, so it reaches storage after the before hooks too.
         $apply = fn() => $this->foreignKeyWrites()->apply($relation, $parent, $plan);

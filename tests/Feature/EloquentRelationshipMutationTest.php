@@ -147,8 +147,10 @@ final class EloquentRelationshipMutationTest extends RelationshipMutationTestCas
         $remove = $this->writeManyRel('DELETE', '/api/authors/1/relationships/posts', [['type' => 'posts', 'id' => '1']]);
         $body = $this->writeJsonApi('PATCH', '/api/authors/1', ['data' => ['type' => 'authors', 'id' => '1', 'relationships' => ['posts' => ['data' => [['type' => 'posts', 'id' => '2']]]]]]);
 
-        self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $replace->getContent());
-        self::assertSame(self::REMOVAL_PROHIBITED, $remove->getContent());
+        // A relationship endpoint's body is the linkage, so the refusal points at `/data` there.
+        $atEndpoint = static fn(string $document): string => \str_replace('\/data\/relationships\/posts', '\/data', $document);
+        self::assertSame($atEndpoint(self::FULL_REPLACEMENT_PROHIBITED), $replace->getContent());
+        self::assertSame($atEndpoint(self::REMOVAL_PROHIBITED), $remove->getContent());
         self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $body->getContent());
         // The update's refusal comes from storing the write, after its before hooks.
         self::assertSame(1, $updates);
@@ -206,5 +208,18 @@ final class EloquentRelationshipMutationTest extends RelationshipMutationTestCas
 
         // Post 3 Empty: no relations.
         Post::query()->create(['id' => 3, 'title' => 'Empty']);
+    }
+
+    public function test_a_write_renders_the_to_many_it_set_and_a_later_read_renders_links_only(): void
+    {
+        $response = $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['tags' => ['data' => [['type' => 'tags', 'id' => '3']]]]]])->assertOk();
+        self::assertSame([['type' => 'tags', 'id' => '3']], $response->json('data.relationships.tags.data'));
+
+        $read = $this->readRel('/api/posts/1')->assertOk()->json('data.relationships.tags');
+        self::assertIsArray($read);
+        self::assertArrayHasKey('links', $read);
+        self::assertArrayNotHasKey('data', $read);
+
+        self::assertSame([['type' => 'tags', 'id' => '3']], $this->readRel('/api/posts/1?include=tags')->assertOk()->json('data.relationships.tags.data'));
     }
 }

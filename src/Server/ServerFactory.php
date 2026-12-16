@@ -161,6 +161,9 @@ final class ServerFactory
         // table builds this server's metadata, which reads the server back.
         private readonly ?\Closure $scopeEnforcer = null,
         private readonly array $relatedOnlyTypes = [],
+        // Whether a create or update body that sends a read-only relationship is refused
+        // with a `403` (`reject_read_only_relationships`); false ignores such relationships.
+        private readonly bool $rejectReadOnlyRelationships = false,
     ) {}
 
     /**
@@ -182,6 +185,7 @@ final class ServerFactory
             ->withOutputTimezone($this->outputTimezone)
             ->withLinkObjects($this->linkObjects)
             ->withReadOnlyAttributesRejected($this->rejectReadOnlyAttributes)
+            ->withReadOnlyRelationshipsRejected($this->rejectReadOnlyRelationships)
             ->withRelationshipCount($this->relationshipCount)
             ->withRelationshipLoadState($this->relationshipLoadState)
             ->withRelationshipPagination($this->relationshipPagination)

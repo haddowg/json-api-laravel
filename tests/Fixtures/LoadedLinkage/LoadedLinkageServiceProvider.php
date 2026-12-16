@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\LoadedLinkage;
 
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use haddowg\JsonApiLaravel\Tests\Fixtures\ScopedIncludes\HidesHiddenRows;
@@ -53,6 +51,5 @@ final class LoadedLinkageServiceProvider extends ServiceProvider
         JsonApi::provider($eloquent, priority: -128);
         JsonApi::provider(new HidesHiddenRows('bindings', $eloquent));
 
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 }

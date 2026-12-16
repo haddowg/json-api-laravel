@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\TypedRequestMeta;
 
 use haddowg\JsonApi\Resource\Field\Accessor;
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\InMemorySnapshotCoordinator;
 use haddowg\JsonApiLaravel\Event\AfterCreateEvent;
@@ -65,7 +63,6 @@ final class TypedRequestMetaServiceProvider extends ServiceProvider
         $models = ['tr-notes' => Note::class, 'tr-items' => Item::class, 'tr-plains' => Plain::class, 'tr-stamps' => Plain::class, 'tr-shelves' => Shelf::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
         JsonApi::persister(new EloquentDataPersister($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 
     public function boot(): void

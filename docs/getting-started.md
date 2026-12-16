@@ -181,6 +181,10 @@ GET /api/albums/1/tracks           # the related endpoint
 GET /api/albums/1/relationships/tracks
 ```
 
+`GET /api/albums/1` renders `artist` with its identifier and `tracks` with links only. A
+to-many renders its linkage `data` when it is included or declared `withData()`
+([relationships](relationships.md#linkage-links-and-load-state)).
+
 Relationships — reads, mutations, pivots, `?withCount`, and the Relationship Queries profile
 — are covered in full on [relationships](relationships.md).
 

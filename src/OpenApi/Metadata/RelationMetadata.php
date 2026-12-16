@@ -12,6 +12,7 @@ use haddowg\JsonApi\OpenApi\Metadata\DeclaresFixedMembership;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresIdentifiedMembers;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresIdentifierMeta;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresLinkageResolution;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresMemberMoveRefusal;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresOpenRelationMeta;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresPolymorphicRelation;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresQueriedMembers;
@@ -44,13 +45,14 @@ use haddowg\JsonApiLaravel\OpenApi\PivotFields;
  * {@see \haddowg\JsonApi\Server\Server} fallback chain + the relation graph) and
  * passed in.
  */
-final readonly class RelationMetadata implements DeclaresWriteOnlyRelation, DeclaresRelationUriFieldName, DeclaresRelationExampleId, DeclaresAlwaysCounted, DeclaresPolymorphicRelation, DeclaresIdentifiedMembers, DeclaresQueriedMembers, DeclaresDeprecatedRelation, DeclaresIdentifierMeta, DeclaresRelationDefaultSort, DeclaresFixedMembership, DeclaresDroppedFilterDefaults, DeclaresDetachmentRefusal, DeclaresLinkageResolution, DeclaresOpenRelationMeta
+final readonly class RelationMetadata implements DeclaresWriteOnlyRelation, DeclaresRelationUriFieldName, DeclaresRelationExampleId, DeclaresAlwaysCounted, DeclaresPolymorphicRelation, DeclaresIdentifiedMembers, DeclaresQueriedMembers, DeclaresDeprecatedRelation, DeclaresIdentifierMeta, DeclaresRelationDefaultSort, DeclaresFixedMembership, DeclaresDroppedFilterDefaults, DeclaresDetachmentRefusal, DeclaresMemberMoveRefusal, DeclaresLinkageResolution, DeclaresOpenRelationMeta
 {
     /**
      * @param list<string> $relatedIncludablePaths the related type's includable paths (resolved by the source)
      * @param bool         $ownerServesEndpoints   false when the owning type is related-only, so neither endpoint exists
      * @param \Closure(): bool|null $canRefuseDetachment whether the persister can refuse to leave a member without its required parent, read only when the projection asks; null answers yes
      * @param \Closure(): bool|null $canMissLinkage      whether linkage can name a related resource the data layer answers `404` for, read only when the projection asks; null answers yes
+     * @param \Closure(): bool|null $canRefuseMemberMove whether a write can be refused for moving a member that may not change parent, read only when the projection asks; null answers no
      */
     public function __construct(
         private RelationInterface $relation,
@@ -60,6 +62,7 @@ final readonly class RelationMetadata implements DeclaresWriteOnlyRelation, Decl
         private bool $ownerServesEndpoints = true,
         private ?\Closure $canRefuseDetachment = null,
         private ?\Closure $canMissLinkage = null,
+        private ?\Closure $canRefuseMemberMove = null,
     ) {}
 
     /**
@@ -78,6 +81,11 @@ final readonly class RelationMetadata implements DeclaresWriteOnlyRelation, Decl
     public function canMissLinkage(): bool
     {
         return $this->canMissLinkage === null || ($this->canMissLinkage)();
+    }
+
+    public function canRefuseMemberMove(): bool
+    {
+        return $this->canRefuseMemberMove !== null && ($this->canRefuseMemberMove)();
     }
 
     public function exampleId(): ?string

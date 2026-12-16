@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.32.0](https://github.com/haddowg/json-api-laravel/compare/v2.31.0...v2.32.0) (2026-12-16)
+
+
+### Features
+
+* dispatch BeforeMemberMoveEvent when a write gives a row a new parent ([#388](https://github.com/haddowg/json-api-laravel/issues/388)) ([b53a960](https://github.com/haddowg/json-api-laravel/commit/b53a9604e3010fa597708d0bdc868ba76699e33b))
+* let a server reject a read-only relationship in a write body ([#387](https://github.com/haddowg/json-api-laravel/issues/387)) ([0c9085f](https://github.com/haddowg/json-api-laravel/commit/0c9085f312ef36a3e1f52981f981e72d513165bf))
+* refuse a write that would move a member that may not change parent ([#389](https://github.com/haddowg/json-api-laravel/issues/389)) ([8b4452b](https://github.com/haddowg/json-api-laravel/commit/8b4452b06378adca65e1da7ca602d106926c4b58))
+
+
+### Bug Fixes
+
+* bind the Eloquent load state by default ([1831a4f](https://github.com/haddowg/json-api-laravel/commit/1831a4f8a011dd24b1902dbd199a59bc04a7d532))
+* drop unreferenced schemas after the build-time decorators ([#394](https://github.com/haddowg/json-api-laravel/issues/394)) ([973d13e](https://github.com/haddowg/json-api-laravel/commit/973d13e5a00ee8f0c40d69d7de63e6fd268b7157))
+* point a relationship refusal at the linkage in a relationship endpoint's body ([#393](https://github.com/haddowg/json-api-laravel/issues/393)) ([4bed729](https://github.com/haddowg/json-api-laravel/commit/4bed72996f6c8b3def31f856a5826b5d1d207394))
+
 ## [2.31.0](https://github.com/haddowg/json-api-laravel/compare/v2.30.0...v2.31.0) (2026-12-14)
 
 

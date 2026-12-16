@@ -131,8 +131,8 @@ abstract class PivotMembershipTestCase extends Orchestra
         ]]);
 
         $revise('4', '2', '3')->assertOk();
-        $this->assertMembershipChangeProhibited($revise('2', '3'));
-        $this->assertMembershipChangeProhibited($revise('2', '3', '4', '5'));
+        $this->assertMembershipChangeProhibited($revise('2', '3'), '/data/relationships/records');
+        $this->assertMembershipChangeProhibited($revise('2', '3', '4', '5'), '/data/relationships/records');
         self::assertSame(['2', '3', '4', '6'], $this->storedRecords(1));
     }
 
@@ -151,7 +151,7 @@ abstract class PivotMembershipTestCase extends Orchestra
     {
         $response = $this->patchCrate('2', $this->records('4'));
 
-        $this->assertMembershipChangeProhibited($response);
+        $this->assertMembershipChangeProhibited($response, '/data/relationships/records');
         self::assertSame(['5'], $this->storedRecords(2));
         self::assertSame('Single', $this->get('/api/crates/2', ['Accept' => self::MEDIA_TYPE])->json('data.attributes.name'));
     }
@@ -171,7 +171,7 @@ abstract class PivotMembershipTestCase extends Orchestra
         ]);
         $change->assertStatus(403);
         self::assertSame('MEMBERSHIP_CHANGE_PROHIBITED', $change->json('errors.0.code'));
-        self::assertSame('/atomic:operations/1/data/relationships/records', $change->json('errors.0.source.pointer'));
+        self::assertSame('/atomic:operations/1/data', $change->json('errors.0.source.pointer'));
 
         self::assertSame(['2', '3', '4', '6'], $this->storedRecords(1));
         self::assertSame(['5'], $this->storedRecords(2));
@@ -181,11 +181,11 @@ abstract class PivotMembershipTestCase extends Orchestra
     /**
      * @param TestResponse<Response> $response
      */
-    protected function assertMembershipChangeProhibited(TestResponse $response): void
+    protected function assertMembershipChangeProhibited(TestResponse $response, string $pointer = '/data'): void
     {
         $response->assertStatus(403);
         self::assertSame('MEMBERSHIP_CHANGE_PROHIBITED', $response->json('errors.0.code'));
-        self::assertSame('/data/relationships/records', $response->json('errors.0.source.pointer'));
+        self::assertSame($pointer, $response->json('errors.0.source.pointer'));
     }
 
     /**

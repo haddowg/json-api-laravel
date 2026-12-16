@@ -63,6 +63,7 @@ use haddowg\JsonApiLaravel\Server\ServerNames;
 use haddowg\JsonApiLaravel\Server\TypeMetadataResolver;
 use haddowg\JsonApiLaravel\Validation\FilterValueValidator;
 use haddowg\JsonApiLaravel\Validation\ReadOnlyAttributes;
+use haddowg\JsonApiLaravel\Validation\ReadOnlyRelationships;
 use haddowg\JsonApiLaravel\Validation\ResourceValidator;
 use haddowg\JsonApiLaravel\Validation\ValidationFailed;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -671,6 +672,7 @@ final readonly class ActionInvoker
 
         $creating = $body->getMethod() !== 'PATCH';
         ReadOnlyAttributes::reject($server, $resource, $body, $creating);
+        ReadOnlyRelationships::reject($server, $resource, $body, $creating);
         $this->validator->validate($resource, $body, $creating, subject: $instance);
 
         // Each relationship the input carries is checked as a resource write checks it: its

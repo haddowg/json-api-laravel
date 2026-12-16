@@ -132,7 +132,12 @@ final class ForeignKeyWrites
             }
         }
 
-        $plan['writer']->writeForeignKey($relation->relatedTypes()[0] ?? '', $plan['foreignKey'], $parent, $plan['parentKey'], $plan['attach'], $plan['detach']);
+        try {
+            $plan['writer']->writeForeignKey($relation->relatedTypes()[0] ?? '', $plan['foreignKey'], $parent, $plan['parentKey'], $plan['attach'], $plan['detach']);
+        } catch (FullReplacementProhibited) {
+            // The writer knows the foreign key, not the relation the client wrote through.
+            throw new FullReplacementProhibited($relation->name());
+        }
     }
 
     /**
@@ -145,10 +150,47 @@ final class ForeignKeyWrites
      */
     public function moves(Server $server, string $type, RelationInterface $relation, array $plan): array
     {
+        return $this->movesOf($server, $type, $relation, $plan['foreignKey'], $plan['attach']);
+    }
+
+    /**
+     * Each row `$linkage` names, with the parent it leaves, or none, for a parent that is
+     * not stored yet and so holds no row.
+     *
+     * @return list<array{memberType: string, member: object, ownerType: ?string, owner: ?object}>
+     *
+     * @throws ResourceNotFound when a linked row isn't served by the related type's provider
+     */
+    public function movesToNewParent(Server $server, string $type, RelationInterface $relation, ToOneRelationship|ToManyRelationship $linkage): array
+    {
         $relatedType = $relation->relatedTypes()[0] ?? '';
-        $morph = $plan['foreignKey']->morphColumns();
+        $foreignKey = ForeignKey::of($relation, $server);
+        if ($foreignKey === null) {
+            return [];
+        }
+
+        $ids = [];
+        $identifiers = $linkage instanceof ToManyRelationship ? $linkage->resourceIdentifiers : \array_filter([$linkage->resourceIdentifier]);
+        foreach ($identifiers as $identifier) {
+            if ($identifier->id !== null && $identifier->id !== '') {
+                $ids[StoredIdForms::comparable($identifier->id)] = (string) $identifier->id;
+            }
+        }
+
+        return $this->movesOf($server, $type, $relation, $foreignKey, $this->rowsById($server, $relatedType, \array_values($ids)));
+    }
+
+    /**
+     * @param list<object> $rows
+     *
+     * @return list<array{memberType: string, member: object, ownerType: ?string, owner: ?object}>
+     */
+    private function movesOf(Server $server, string $type, RelationInterface $relation, ForeignKey $foreignKey, array $rows): array
+    {
+        $relatedType = $relation->relatedTypes()[0] ?? '';
+        $morph = $foreignKey->morphColumns();
         $moves = [];
-        foreach ($plan['attach'] as $row) {
+        foreach ($rows as $row) {
             // A polymorphic foreign key names its owner's type and id, either form of the id.
             if ($morph !== null) {
                 try {
@@ -164,11 +206,11 @@ final class ForeignKeyWrites
                 continue;
             }
 
-            $from = Accessor::get($row, $plan['foreignKey']->column);
+            $from = Accessor::get($row, $foreignKey->column);
             $ownerType = $type;
-            if (\is_object($from) && $plan['foreignKey']->toOne !== null) {
+            if (\is_object($from) && $foreignKey->toOne !== null) {
                 // A to-one such as a morphTo may hold a row of another type: authorize as that.
-                $ownerType = $this->typeOf($server, $plan['foreignKey']->toOne, $from);
+                $ownerType = $this->typeOf($server, $foreignKey->toOne, $from);
             } elseif ($from !== null) {
                 // A field holds a key, a value object included.
                 $from = $this->parentByKey($server, $type, $from);

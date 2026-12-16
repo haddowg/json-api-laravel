@@ -22,7 +22,7 @@ final class ArticleResource extends AbstractResource
         return [
             Id::make()->build(),
             Str::make('title'),
-            HasMany::make('remarks', 'comments')->withUriFieldName('article-remarks'),
+            HasMany::make('remarks', 'comments')->withUriFieldName('article-remarks')->withData(),
             BelongsTo::make('writer', 'authors')->withUriFieldName('written-by'),
         ];
     }

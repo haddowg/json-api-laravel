@@ -143,7 +143,8 @@ final class EloquentFirstPageTest extends FirstPageTestCase
     #[Test]
     public function aPivotRelationsFirstCursorPagesAreOneBoundedQuery(): void
     {
-        $labels = $this->selectsFrom($this->statements('/fp-boards?include=cursorLabels'), 'fp_labels');
+        // The fieldset keeps the board's other relations, which also read labels, out of it.
+        $labels = $this->selectsFrom($this->statements('/fp-boards?include=cursorLabels&fields[fp-boards]=cursorLabels'), 'fp_labels');
 
         self::assertCount(2, $labels, \implode("\n", $labels));
         self::assertCount(1, $this->windowed($labels));

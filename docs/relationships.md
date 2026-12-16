@@ -70,6 +70,49 @@ Whether linkage `data` is rendered depends on load state: a lazy to-many emits l
 without forcing a fetch (`dataOnlyWhenLoaded()`), driven by a storage-aware load-state seam —
 on Eloquent, `relationLoaded()`. An empty to-one renders `data: null`.
 
+The seam is `RelationshipLoadStateInterface`. The service provider binds
+`EloquentRelationshipLoadState` for it unless the application has bound one of its own, so a
+to-many of an Eloquent model renders links only until one of these holds:
+
+- it is included, or declared `withData()`;
+- the relation is loaded on the model, by `$with`, an eager load or a hook;
+- the same request wrote it, so the response to a write renders the linkage it set.
+
+A `HasOne` follows the same rule: it renders links only until it is included, declared
+`withData()`, loaded on the model or written by the request. The Symfony bundle applies
+the rule to what Doctrine holds, and Doctrine loads the inverse side of a one-to-one with
+its parent, so a `HasOne` over that side renders there and renders links only here.
+
+That covers a pivot `BelongsToMany` as well. Its `meta.pivot` comes with its `data`, and
+nothing reads the pivot rows otherwise. A relation read through a foreign key is lazy in the
+same way whatever serves its parent.
+
+Three kinds of relation render their linkage with no include and no `withData()`:
+
+- An owner-side to-one, `BelongsTo` or `MorphTo`. The key is already on the model.
+- A computed to-many, one declared with `extractUsing()` and no Eloquent relation method
+  behind it. The closure's result is the relation's value, and it runs once per parent.
+- An identified polymorphic relation, a `MorphTo` or `MorphToMany` declared with
+  `identifiedBy()`, `identifiedByColumns()` or `identifiedByRows()`. The stored type and id
+  pair is its value, so there is nothing to load later. `identifiedByRows()` reads the link
+  rows of the whole page of parents in one query.
+
+A parent that is not an Eloquent model, such as a plain object an in-memory or custom
+provider serves, holds its relations in memory, so each of them counts as loaded and renders
+its linkage.
+
+To render every to-many's linkage on every read, as the package did before it bound a load
+state by default, bind the one that reports everything loaded:
+
+```php
+use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
+use haddowg\JsonApiLaravel\Serializer\EveryRelationLoaded;
+
+$this->app->singleton(RelationshipLoadStateInterface::class, EveryRelationLoaded::class);
+```
+
+Each rendered to-many then loads in one batch per relation for the page.
+
 A to-many whose members are read through a provider renders only the linkage the include
 batcher loads before the document renders: one whose related type has its own provider, one
 with a read order, and one whose related endpoint folds in a filter default. If the batcher
@@ -741,10 +784,14 @@ BelongsToMany::make('playlists', 'playlists')->cannotReplace()->countable()->wit
 ```
 
 `cannotReplace()` makes a `PATCH …/relationships/playlists` (full replacement) a `403`
-(FullReplacementProhibited); `cannotRemove()` makes a `DELETE` a `403`. A `readOnly()`
+(FullReplacementProhibited); `cannotRemove()` makes a `DELETE` a `403`. A to-one cleared
+with `null`, at its relationship endpoint or embedded in an update, is a removal as well, so
+`cannotRemove()` refuses it with `REMOVAL_PROHIBITED`. A `readOnly()`
 relation refuses all three the same way, since a relationship mutation is an update of the
 parent, and the OpenAPI document lists no mutation operations for it. `readOnly(fn …)` is
-judged per request, so the document keeps them. Embedded
+judged per request, so the document keeps them. A read-only relation named in a create or
+update body is skipped, unless the server
+[rejects read-only relationships](configuration.md#reject_read_only_relationships). Embedded
 belongs-to-many writes in a whole-resource `POST` are applied after the parent is created, since the join row needs the parent's key.
 
 Every relationship write checks its linkage before anything is stored: a create, an update,
@@ -760,9 +807,16 @@ either, and through `fetchOne()` when it implements neither or for an id the bat
 A type no provider serves has nothing to check against.
 
 On a `HasMany`/`HasOne` (the foreign key is on the related row, so a row has one parent),
-adding a row that another parent holds moves it. That needs the `update` ability on the parent
-that holds it now, or on the row itself, or the write is a `403`.
-Adding a row that no parent holds needs the `update` ability on the row.
+adding a row that another parent holds moves it. The move is allowed when the caller passes the
+relation's mutate ability (or the type's `update` policy) for the parent the row leaves, or the
+related type's `update` policy for the row itself. A row with no parent needs the latter.
+Anything else is a `403`, and nothing is written. A parent of another type, which a polymorphic
+relation can name, answers to its own type's `update` policy.
+Once the check passes, a [`BeforeMemberMoveEvent`](lifecycle.md#moving-a-member-between-parents)
+fires for the row, so a listener of yours can refuse the move for its own reason.
+A row whose own to-one to its parent is declared `cannotReplace()` can't be moved at all. The
+write is a `403` `MEMBER_MOVE_PROHIBITED` before any of those checks: see
+[a member that may not change parent](lifecycle.md#a-member-that-may-not-change-parent).
 The same check runs for a relation written by a `fillUsing()` hook, before the hook. It judges
 the linkage the request sends, not what the hook writes, so a hook that never actually moves the
 row is still refused when the caller lacks the ability. A relation declared with a foreign key
@@ -786,8 +840,8 @@ BelongsToMany::make('tracks', 'tracks')->cannotChangeMembership(),
 
 A replacement, by `PATCH …/relationships/tracks` or as the relation's linkage in a
 whole-resource `PATCH`, must list exactly the members the parent holds now. Order and repeats
-don't matter. Adding or leaving out a member is a `403` `MEMBERSHIP_CHANGE_PROHIBITED` at
-`/data/relationships/tracks`. A `POST` or `DELETE` to the relationship endpoint gets
+don't matter. Adding or leaving out a member is a `403` `MEMBERSHIP_CHANGE_PROHIBITED`,
+pointing at [the linkage](#where-a-refusal-points). A `POST` or `DELETE` to the relationship endpoint gets
 `ADDITION_PROHIBITED` or `REMOVAL_PROHIBITED`, and the OpenAPI document drops those two verbs
 and keeps `PATCH`. A create sets the members freely. Pass a closure,
 `cannotChangeMembership(fn (Playlist $playlist, $request): bool => $playlist->public)`, to fix
@@ -824,6 +878,25 @@ The hook gets wire ids, so a type with an id encoder decodes them itself. Valida
 `cannot*` prohibitions, the policy gates and the related-id check above still run first, so an
 id no row holds is a `404` before the hook runs. A hooked relation in a `POST` applies
 before the insert, like an attribute.
+
+### Where a refusal points
+
+`FULL_REPLACEMENT_PROHIBITED`, `ADDITION_PROHIBITED`, `REMOVAL_PROHIBITED`,
+`MEMBERSHIP_CHANGE_PROHIBITED` and `RELATIONSHIP_TYPE_INAPPROPRIATE` point at the linkage they
+refuse, and where that is depends on the body:
+
+| Raised for | `source.pointer` |
+| --- | --- |
+| linkage in a create or update body, or an action's document | `/data/relationships/<name>` |
+| the body of the relationship's own endpoint | `/data` |
+| a relationship operation in an Atomic Operations batch | `/atomic:operations/<n>/data` |
+| linkage in a resource operation in a batch | `/atomic:operations/<n>/data/relationships/<name>` |
+
+A relationship endpoint's body is `{"data": <linkage>}` with no `relationships` member, so
+the resource form would point at nothing there. The handler rethrows any of the five raised
+while it handles a relationship endpoint or a relationship operation in its endpoint form,
+whoever raised it: its own guards, a persister or a listener. A persister or listener of your
+own can keep throwing `new FullReplacementProhibited($name)` on either path.
 
 ## Hidden relations
 

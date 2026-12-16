@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\Flatten;
 
 use haddowg\JsonApi\Resource\Field\Accessor;
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\InMemorySnapshotCoordinator;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
@@ -37,7 +35,6 @@ final class FlattenServiceProvider extends ServiceProvider
         $models = ['books' => Book::class, 'authors' => Author::class, 'countries' => Country::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
         JsonApi::persister(new EloquentDataPersister($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 
     private function registerInMemory(): void
