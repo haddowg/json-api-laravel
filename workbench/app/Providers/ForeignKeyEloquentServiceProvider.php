@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Workbench\App\Providers;
 
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 use Workbench\App\ForeignKey\FkGrantPersister;
@@ -93,6 +91,5 @@ final class ForeignKeyEloquentServiceProvider extends ServiceProvider
         JsonApi::provider($grants);
         JsonApi::persister(new FkGrantPersister($grants));
 
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 }

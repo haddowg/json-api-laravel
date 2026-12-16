@@ -70,6 +70,49 @@ Whether linkage `data` is rendered depends on load state: a lazy to-many emits l
 without forcing a fetch (`dataOnlyWhenLoaded()`), driven by a storage-aware load-state seam —
 on Eloquent, `relationLoaded()`. An empty to-one renders `data: null`.
 
+The seam is `RelationshipLoadStateInterface`. The service provider binds
+`EloquentRelationshipLoadState` for it unless the application has bound one of its own, so a
+to-many of an Eloquent model renders links only until one of these holds:
+
+- it is included, or declared `withData()`;
+- the relation is loaded on the model, by `$with`, an eager load or a hook;
+- the same request wrote it, so the response to a write renders the linkage it set.
+
+A `HasOne` follows the same rule: it renders links only until it is included, declared
+`withData()`, loaded on the model or written by the request. The Symfony bundle applies
+the rule to what Doctrine holds, and Doctrine loads the inverse side of a one-to-one with
+its parent, so a `HasOne` over that side renders there and renders links only here.
+
+That covers a pivot `BelongsToMany` as well. Its `meta.pivot` comes with its `data`, and
+nothing reads the pivot rows otherwise. A relation read through a foreign key is lazy in the
+same way whatever serves its parent.
+
+Three kinds of relation render their linkage with no include and no `withData()`:
+
+- An owner-side to-one, `BelongsTo` or `MorphTo`. The key is already on the model.
+- A computed to-many, one declared with `extractUsing()` and no Eloquent relation method
+  behind it. The closure's result is the relation's value, and it runs once per parent.
+- An identified polymorphic relation, a `MorphTo` or `MorphToMany` declared with
+  `identifiedBy()`, `identifiedByColumns()` or `identifiedByRows()`. The stored type and id
+  pair is its value, so there is nothing to load later. `identifiedByRows()` reads the link
+  rows of the whole page of parents in one query.
+
+A parent that is not an Eloquent model, such as a plain object an in-memory or custom
+provider serves, holds its relations in memory, so each of them counts as loaded and renders
+its linkage.
+
+To render every to-many's linkage on every read, as the package did before it bound a load
+state by default, bind the one that reports everything loaded:
+
+```php
+use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
+use haddowg\JsonApiLaravel\Serializer\EveryRelationLoaded;
+
+$this->app->singleton(RelationshipLoadStateInterface::class, EveryRelationLoaded::class);
+```
+
+Each rendered to-many then loads in one batch per relation for the page.
+
 A to-many whose members are read through a provider renders only the linkage the include
 batcher loads before the document renders: one whose related type has its own provider, one
 with a read order, and one whose related endpoint folds in a filter default. If the batcher

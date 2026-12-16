@@ -601,8 +601,10 @@ still runs inside the Laravel HTTP stack; there is no Symfony/Doctrine counterpa
 
 ### N+1 avoidance for relationship linkage, counts & compound includes
 
-**This suite**: linkage is lazy by default — serializing a relationship's ids never
-forces a load the query didn't already do (`RelationshipLoadStateInterface`); relationship
+**This suite**: linkage is lazy by default. The package binds an Eloquent load state
+(`RelationshipLoadStateInterface`), so a to-many renders links only until it is included,
+declared `withData()` or loaded on the model, and serializing a relationship's ids never
+forces a load the query didn't already do; relationship
 counts are batched across a fetched page of parents (`RelationCountBatcher`); compound
 includes batch through the SPI described above.
 

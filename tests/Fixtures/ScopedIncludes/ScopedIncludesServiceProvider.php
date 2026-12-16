@@ -5,11 +5,9 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\ScopedIncludes;
 
 use haddowg\JsonApi\Resource\Field\Accessor;
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataPersister\InMemoryDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\InMemorySnapshotCoordinator;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
@@ -63,7 +61,6 @@ final class ScopedIncludesServiceProvider extends ServiceProvider
             JsonApi::provider(new HidesHiddenRows('marks', $eloquent));
         }
 
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 
     private function registerInMemory(): void

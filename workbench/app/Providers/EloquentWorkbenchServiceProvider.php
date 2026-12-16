@@ -7,7 +7,6 @@ namespace Workbench\App\Providers;
 use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
 use Workbench\App\Models\Album;
@@ -66,6 +65,5 @@ final class EloquentWorkbenchServiceProvider extends ServiceProvider
         // lazy relation so a preloaded (setRelation) relation renders without a re-fetch and
         // an unloaded one renders links-only without a query. The package's ServerFactory
         // wires whatever is bound to RelationshipLoadStateInterface into every Server.
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 }

@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\IdentifierMeta;
 
 use haddowg\JsonApi\Resource\Field\Accessor;
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\EloquentDataPersister;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
@@ -34,7 +32,6 @@ final class IdentifierMetaServiceProvider extends ServiceProvider
         $models = ['shelves' => Shelf::class, 'books' => Book::class, 'curators' => Curator::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
         JsonApi::persister(new EloquentDataPersister($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 
     private function registerInMemory(): void

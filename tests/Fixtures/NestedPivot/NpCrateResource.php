@@ -31,7 +31,7 @@ final class NpCrateResource extends AbstractResource
                 Integer::make('position'),
                 DateTime::make('addedAt')->storedAs('added_at'),
                 Str::make('label')->computedUsing(self::label(...)),
-            ),
+            )->withData(),
             BelongsToMany::make('labelledRecords', 'npRecords')
                 ->storedAs('records')
                 ->fields(Str::make('label')->computedUsing(self::label(...))),
