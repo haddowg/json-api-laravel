@@ -360,6 +360,62 @@ abstract class RelationshipMutationTestCase extends Orchestra
         self::assertSame('REMOVAL_PROHIBITED', $response->json('errors.0.code'));
     }
 
+    public function test_a_to_one_that_forbids_replacement_can_still_be_cleared(): void
+    {
+        $refused = $this->writeRel('PATCH', '/api/posts/1/relationships/lockedAuthor', ['type' => 'authors', 'id' => '2']);
+        $refused->assertStatus(403);
+        self::assertSame('FULL_REPLACEMENT_PROHIBITED', $refused->json('errors.0.code'));
+        self::assertSame('/data/relationships/lockedAuthor', $refused->json('errors.0.source.pointer'));
+
+        $this->patchNull('/api/posts/1/relationships/lockedAuthor')->assertOk();
+        self::assertNull($this->readRel('/api/posts/1/relationships/author')->json('data'));
+    }
+
+    #[DefineEnvironment('enableAtomicOperations')]
+    public function test_a_batch_clears_but_does_not_replace_a_to_one_that_forbids_replacement(): void
+    {
+        $refused = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1', 'relationship' => 'lockedAuthor'], 'data' => ['type' => 'authors', 'id' => '2']],
+        ]);
+        $refused->assertStatus(403);
+        self::assertSame('FULL_REPLACEMENT_PROHIBITED', $refused->json('errors.0.code'));
+        self::assertSame('/atomic:operations/0/data/relationships/lockedAuthor', $refused->json('errors.0.source.pointer'));
+
+        $cleared = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1', 'relationship' => 'lockedAuthor'], 'data' => null],
+        ]);
+        self::assertContains($cleared->getStatusCode(), [200, 204], (string) $cleared->getContent());
+        self::assertNull($this->readRel('/api/posts/1/relationships/author')->json('data'));
+    }
+
+    public function test_the_document_offers_a_clear_only_patch_for_a_to_one_that_forbids_replacement(): void
+    {
+        $factory = $this->app?->make(DocumentFactory::class);
+        self::assertInstanceOf(DocumentFactory::class, $factory);
+        $paths = $factory->forServer('default')->toArray()['paths'] ?? null;
+        self::assertIsArray($paths);
+
+        $operations = [];
+        foreach (['lockedAuthor', 'author'] as $relation) {
+            $path = $paths['/posts/{id}/relationships/' . $relation] ?? null;
+            self::assertIsArray($path);
+            $operation = $path['patch'] ?? null;
+            self::assertIsArray($operation);
+            $responses = $operation['responses'] ?? null;
+            self::assertIsArray($responses);
+            $operations[$relation] = [$operation, $responses];
+        }
+        [$locked, $lockedResponses] = $operations['lockedAuthor'];
+        [$open, $openResponses] = $operations['author'];
+
+        self::assertSame('Clear the lockedAuthor relationship of a post', $locked['summary'] ?? null);
+        self::assertStringContainsString('"data":{"type":"null"}', (string) \json_encode($locked['requestBody'] ?? null));
+        // It answers and is secured as the replaceable relation's PATCH is.
+        self::assertSame(\array_keys($openResponses), \array_keys($lockedResponses));
+        self::assertSame($open['security'] ?? null, $locked['security'] ?? null);
+        self::assertStringContainsString('FULL_REPLACEMENT_PROHIBITED', (string) \json_encode($lockedResponses[403] ?? null));
+    }
+
     public function test_cannot_replace_a_prohibited_to_many_is_forbidden(): void
     {
         $this->writeManyRel('PATCH', '/api/posts/1/relationships/pinnedTags', [['type' => 'tags', 'id' => '1']])
