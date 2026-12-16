@@ -1,0 +1,3 @@
+# The member-move check stays inline and its event follows it
+
+`BeforeMemberMoveEvent` gives an application a place to refuse moving a row to a new parent, as the Symfony bundle's event of the same name does. The bundle's own check is a listener of that event at a fixed priority; here the policy check stays in the handler and the event is dispatched after it passes, because Laravel's dispatcher has no priorities and every other policy check already runs ahead of the events it guards. The gate runs before the write's first Before* event on every path, which moved it ahead of the before hooks on a create and on a relationship endpoint of a relation declared with a foreign key.

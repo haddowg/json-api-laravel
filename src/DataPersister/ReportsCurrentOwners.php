@@ -13,8 +13,9 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
  * at most one parent (an inverse foreign key, such as a has-many). Before a write adds such a
  * row to a parent, the handler asks which incoming rows the parent doesn't hold yet, and checks
  * the client may update the parent holding each one (or the row itself), or the row itself
- * when no parent holds it, before moving it. A persister that does not implement this moves
- * rows unchecked.
+ * when no parent holds it, before moving it, and then dispatches
+ * {@see \haddowg\JsonApiLaravel\Event\BeforeMemberMoveEvent} for it. A persister that does
+ * not implement this moves rows unchecked, with no event.
  */
 interface ReportsCurrentOwners
 {

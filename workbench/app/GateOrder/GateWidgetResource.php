@@ -35,6 +35,7 @@ final class GateWidgetResource extends AbstractResource implements ResourceLifec
             BelongsTo::make('lockedPartner', 'gateWidgets')->storedAs('partner')->nullable()->security(mutate: 'changeLockedPartner'),
             BelongsTo::make('adminPartner', 'gateWidgets')->storedAs('partner')->nullable()->security(read: 'readAdminPartner'),
             HasMany::make('children', 'gateWidgets'),
+            HasMany::make('curatedChildren', 'gateWidgets')->storedAs('children')->security(mutate: 'curate'),
         ];
     }
 
