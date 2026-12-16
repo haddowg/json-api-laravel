@@ -135,7 +135,8 @@ final class ResourceValidator
      * present in stored state no longer spuriously fails. A stored value resolving to
      * `null` is dropped before the merge (folding it would flip an absent optional into a
      * present-null); an incoming explicit `null` still overrides (the partial merges
-     * last). On create there is no existing object.
+     * last). A rule declared for updates only skips a stored value the partial left out
+     * ({@see sparesUnsent()}). On create there is no existing object.
      *
      * @param object|null $existingObject the already-loaded domain object on update (null on create),
      *                                    whose stored attribute values are folded under the incoming partial
@@ -271,13 +272,13 @@ final class ResourceValidator
 
             $name = $field->name();
             $value = $attributes[$name] ?? null;
-            $rules[$name] = $this->fieldRules($field, $creating, $request, $value);
             // A stored list is not re-validated element by element: it was valid when
             // written, and its rendered elements omit what a write would carry.
             $sent = \array_key_exists($name, $incoming);
+            $rules[$name] = $this->fieldRules($field, $creating, $request, $value, sent: $creating || $sent);
 
             if (($field instanceof Map || $field instanceof Obj) && \is_array($value)) {
-                foreach ($this->childRules($field->children(), $name, $value, $creating, $request, false, $sent, $elementErrors) as $childKey => $childRules) {
+                foreach ($this->childRules($field->children(), $name, $value, $creating, $request, false, $sent, $elementErrors, $creating || $sent) as $childKey => $childRules) {
                     $rules[$childKey] = $childRules;
                 }
             }
@@ -288,7 +289,9 @@ final class ResourceValidator
             }
 
             foreach ($this->compareConstraints($field, $creating) as $compare) {
-                $compares[] = [$name, $compare];
+                if ($creating || $sent || \array_key_exists($compare->field, $incoming) || !self::sparesUnsent($compare)) {
+                    $compares[] = [$name, $compare];
+                }
             }
 
             if ($extraRules !== null) {
@@ -873,9 +876,12 @@ final class ResourceValidator
         foreach ($writable as $field) {
             /** @var mixed $value */
             $value = $meta[$field->name()] ?? null;
-            $rules[$field->name()] = $this->fieldRules($field, $creating, $request, $value);
+            $sent = $creating || \array_key_exists($field->name(), $incoming);
+            $rules[$field->name()] = $this->fieldRules($field, $creating, $request, $value, sent: $sent);
             foreach ($this->compareConstraints($field, $creating) as $compare) {
-                $compares[] = [$field->name(), $compare];
+                if ($sent || \array_key_exists($compare->field, $incoming) || !self::sparesUnsent($compare)) {
+                    $compares[] = [$field->name(), $compare];
+                }
             }
         }
 
@@ -1223,15 +1229,16 @@ final class ResourceValidator
      * The rule-set for one attribute field: its translated value rules wrapped by the
      * create/update presence + nullability resolution. `$whole` marks a child of a value
      * the write builds from nothing, a structured list element, so a required child must
-     * be present on an update too.
+     * be present on an update too. `$sent` is false for a stored value folded in on an
+     * update, which the rules declared for updates only leave alone ({@see sparesUnsent()}).
      *
      * @return list<string|\Stringable|\Illuminate\Contracts\Validation\ValidationRule|\Illuminate\Contracts\Validation\Rule>
      */
-    private function fieldRules(FieldInterface $field, bool $creating, JsonApiRequestInterface $request, mixed $value, bool $whole = false): array
+    private function fieldRules(FieldInterface $field, bool $creating, JsonApiRequestInterface $request, mixed $value, bool $whole = false, bool $sent = true): array
     {
-        $valueRules = $this->valueConstraints($field, $creating, $request);
+        $valueRules = $this->valueConstraints($field, $creating, $request, $sent);
 
-        $isRequired = $this->hasPresenceRule($field, Required::class, $creating, $request, $value);
+        $isRequired = $this->hasPresenceRule($field, Required::class, $creating, $request, $value, $sent);
         $isNullable = $this->hasPresenceRule($field, Nullable::class, $creating, $request, $value);
 
         // A number, boolean, OneOf or Union only has to be present and not null to meet
@@ -1287,7 +1294,7 @@ final class ResourceValidator
      *
      * @return list<string|\Stringable|\Illuminate\Contracts\Validation\ValidationRule|\Illuminate\Contracts\Validation\Rule>
      */
-    private function valueConstraints(FieldInterface $field, bool $creating, JsonApiRequestInterface $request): array
+    private function valueConstraints(FieldInterface $field, bool $creating, JsonApiRequestInterface $request, bool $sent = true): array
     {
         $rules = [];
         if ($field instanceof Map || $field instanceof Obj || $field instanceof OneOf) {
@@ -1306,6 +1313,9 @@ final class ResourceValidator
 
         foreach ($field->constraints() as $constraint) {
             if (!$constraint->context()->appliesTo($creating)) {
+                continue;
+            }
+            if (!$sent && self::sparesUnsent($constraint)) {
                 continue;
             }
             if ($constraint instanceof Required || $constraint instanceof Nullable) {
@@ -1350,7 +1360,7 @@ final class ResourceValidator
      *
      * @return array<string, list<string|\Stringable|\Illuminate\Contracts\Validation\ValidationRule|\Illuminate\Contracts\Validation\Rule>>
      */
-    private function childRules(iterable $children, string $key, array $value, bool $creating, JsonApiRequestInterface $request, bool $whole, bool $descend, array &$errors): array
+    private function childRules(iterable $children, string $key, array $value, bool $creating, JsonApiRequestInterface $request, bool $whole, bool $descend, array &$errors, bool $sent = true): array
     {
         $rules = [];
         foreach ($children as $child) {
@@ -1364,7 +1374,7 @@ final class ResourceValidator
             /** @var mixed $childValue */
             $childValue = $value[$child->name()] ?? null;
             $childKey = $key . '.' . $child->name();
-            $rules[$childKey] = $this->fieldRules($child, $creating, $request, $childValue, $whole);
+            $rules[$childKey] = $this->fieldRules($child, $creating, $request, $childValue, $whole, $sent);
 
             $nested = match (true) {
                 $child instanceof ArrayList => $descend ? $this->listElementRules($child, $childKey, $childValue, $creating, $request, $errors) : [],
@@ -1614,7 +1624,8 @@ final class ResourceValidator
 
             // An undiscriminated union is written whole, so an update must carry
             // everything the variant requires.
-            $rules = $this->childRules($variant->children(), $field->name(), $value, $creating, $request, $field->writesWhole(), \array_key_exists($field->name(), $incoming), $errors);
+            $sent = \array_key_exists($field->name(), $incoming);
+            $rules = $this->childRules($variant->children(), $field->name(), $value, $creating, $request, $field->writesWhole(), $sent, $errors, $creating || $sent);
             if ($rules === []) {
                 continue;
             }
@@ -1722,6 +1733,9 @@ final class ResourceValidator
 
             foreach ($field->constraints() as $constraint) {
                 if (!$constraint instanceof Shape || !$constraint->context()->appliesTo($creating)) {
+                    continue;
+                }
+                if (!$creating && !\array_key_exists($field->name(), $incoming) && self::sparesUnsent($constraint)) {
                     continue;
                 }
                 if (!$viewDecoded) {
@@ -2017,10 +2031,13 @@ final class ResourceValidator
      *
      * @param class-string<ConstraintInterface> $ruleClass
      */
-    private function hasPresenceRule(FieldInterface $field, string $ruleClass, bool $creating, JsonApiRequestInterface $request, mixed $value): bool
+    private function hasPresenceRule(FieldInterface $field, string $ruleClass, bool $creating, JsonApiRequestInterface $request, mixed $value, bool $sent = true): bool
     {
         foreach ($field->constraints() as $constraint) {
             if (!$constraint->context()->appliesTo($creating)) {
+                continue;
+            }
+            if (!$sent && self::sparesUnsent($constraint)) {
                 continue;
             }
             if ($constraint instanceof $ruleClass) {
@@ -2036,5 +2053,16 @@ final class ResourceValidator
         }
 
         return false;
+    }
+
+    /**
+     * Whether a rule leaves alone the stored value of a member an update didn't send. A
+     * rule declared for updates only narrows what an update may send, and a create or the
+     * server may have stored a value outside it. A `When` still runs: its condition can
+     * read the rest of the request.
+     */
+    private static function sparesUnsent(ConstraintInterface $constraint): bool
+    {
+        return !$constraint->context()->onCreate && !$constraint instanceof When;
     }
 }
