@@ -80,6 +80,33 @@ it gets that error rather than `required`. A required union's string or list mem
 refuses an empty value. A field that is both required and nullable also accepts an explicit
 `null`, on create and on update, and still rejects a blank value.
 
+### Stored values on an update
+
+A `PATCH` sends only the attributes it changes, so the validator merges the stored
+attributes under the request's and validates the result. A `compareWith()` then compares
+against a sibling the request left out, and a stored `null` is dropped before the merge.
+
+A rule declared for updates only, inside `onUpdate()` or with `requiredOnUpdate()`, is the
+exception. It narrows what an update may send, and the stored value may sit outside it: a
+create, a hook or the server wrote it. So it judges a member only when the request sends
+that member:
+
+```php
+Str::make('state')->enum(TaskState::class)
+    ->onUpdate(fn (StrBuilder $field) => $field->in([TaskState::Cancelled, TaskState::Queued]))
+
+// stored state: completed
+// PATCH /tasks/1 with only `label`           → 200, state stays completed
+// PATCH /tasks/1 with state: "completed"     → 422 at /data/attributes/state
+```
+
+The same holds for a member of a nested object, a union variant's member, a `Shape` and a
+pivot field of a member already in the relationship. Two kinds of update-only rule still
+read stored values. A `compareWith()` runs when the request sends either of its two
+fields, and compares against the stored value of the other. A `when()` always runs,
+because its condition receives the request and can depend on any part of it. Rules that
+apply to creates and updates alike see the stored value of an omitted member.
+
 ### A value of the wrong JSON type
 
 Laravel's `boolean`, `integer` and `numeric` rules accept strings such as `"1"`, so they
