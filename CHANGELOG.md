@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.32.1](https://github.com/haddowg/json-api-laravel/compare/v2.32.0...v2.32.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* judge an update-only rule only on a value the update sends ([381a488](https://github.com/haddowg/json-api-laravel/commit/381a4889cbe89e3a6092c1902c74d59d48a85d08))
+
 ## [2.32.0](https://github.com/haddowg/json-api-laravel/compare/v2.31.0...v2.32.0) (2026-12-16)
 
 
