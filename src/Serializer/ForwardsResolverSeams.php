@@ -11,6 +11,7 @@ use haddowg\JsonApi\Resource\ProvidesOutputTimezoneInterface;
 use haddowg\JsonApi\Resource\ProvidesRelationAuthorizerInterface;
 use haddowg\JsonApi\Resource\ProvidesResourcesInterface;
 use haddowg\JsonApi\Resource\RejectsReadOnlyAttributesInterface;
+use haddowg\JsonApi\Resource\RejectsReadOnlyRelationshipsInterface;
 use haddowg\JsonApi\Resource\RelationAuthorizerInterface;
 use haddowg\JsonApi\Resource\SerializerResolverInterface;
 use haddowg\JsonApi\Resource\SingletonContext;
@@ -77,6 +78,13 @@ trait ForwardsResolverSeams
         $inner = $this->decorated();
 
         return $inner instanceof RejectsReadOnlyAttributesInterface && $inner->rejectsReadOnlyAttributes();
+    }
+
+    public function rejectsReadOnlyRelationships(): bool
+    {
+        $inner = $this->decorated();
+
+        return $inner instanceof RejectsReadOnlyRelationshipsInterface && $inner->rejectsReadOnlyRelationships();
     }
 
     public function isRelatedOnly(string $type): bool

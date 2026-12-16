@@ -192,6 +192,7 @@ final class MetadataSource
             rendersLinkObjects: $server->rendersLinkObjects(),
             documentUrl: $this->documentUrls?->forServer($serverName),
             rejectsReadOnlyAttributes: $server->rejectsReadOnlyAttributes(),
+            rejectsReadOnlyRelationships: $server->rejectsReadOnlyRelationships(),
             generatesExamples: $config->generatesExamples,
             scopes: $this->scopes,
             scopeServer: $serverName,
@@ -336,6 +337,7 @@ final class MetadataSource
             documentUrl: $this->documentUrls?->forServer(ServerRegistry::DEFAULT_SERVER),
             // The catalogue lists the refusal when any server can answer it.
             rejectsReadOnlyAttributes: \array_filter($this->serverNames, fn(string $name): bool => $this->servers->get($name)->rejectsReadOnlyAttributes()) !== [],
+            rejectsReadOnlyRelationships: \array_filter($this->serverNames, fn(string $name): bool => $this->servers->get($name)->rejectsReadOnlyRelationships()) !== [],
             // The examples switch follows the default server, as the info block does.
             generatesExamples: $defaultConfig->generatesExamples,
             // The servers' tables, merged: the types do not collide, so neither do their entries.

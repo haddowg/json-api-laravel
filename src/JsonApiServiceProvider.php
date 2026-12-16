@@ -104,6 +104,7 @@ use haddowg\JsonApiLaravel\Server\LinkObjectsConfig;
 use haddowg\JsonApiLaravel\Server\OutputTimezoneConfig;
 use haddowg\JsonApiLaravel\Server\PerServerInstances;
 use haddowg\JsonApiLaravel\Server\ReadOnlyAttributesConfig;
+use haddowg\JsonApiLaravel\Server\ReadOnlyRelationshipsConfig;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
 use haddowg\JsonApiLaravel\Server\ServerFactory;
 use haddowg\JsonApiLaravel\Server\ServerNames;
@@ -554,8 +555,8 @@ final class JsonApiServiceProvider extends ServiceProvider
     }
 
     /**
-     * Fails the boot on a `link_objects`, `reject_read_only_attributes` or `openapi.examples`
-     * that is not a boolean or null, and on a bad value in the global or any server's
+     * Fails the boot on a `link_objects`, `reject_read_only_attributes`,
+     * `reject_read_only_relationships` or `openapi.examples` that is not a boolean or null, and on a bad value in the global or any server's
      * response-header `defaults`.
      */
     private function assertLinkObjects(): void
@@ -564,6 +565,7 @@ final class JsonApiServiceProvider extends ServiceProvider
 
         LinkObjectsConfig::assertValid(config('jsonapi.link_objects'), \is_array($servers) ? $servers : []);
         ReadOnlyAttributesConfig::assertValid(config('jsonapi.reject_read_only_attributes'), \is_array($servers) ? $servers : []);
+        ReadOnlyRelationshipsConfig::assertValid(config('jsonapi.reject_read_only_relationships'), \is_array($servers) ? $servers : []);
         ExamplesConfig::assertValid(config('jsonapi.openapi.examples'), \is_array($servers) ? $servers : []);
         ResponseHeaderDefaultsConfig::assertValid(config('jsonapi.defaults'), \is_array($servers) ? $servers : []);
     }
@@ -1126,6 +1128,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                         ? static fn(): ScopeEnforcer => self::scopeEnforcer($app, $server)
                         : null,
                     $relatedOnlyTypes,
+                    ReadOnlyRelationshipsConfig::forServer(config('jsonapi.reject_read_only_relationships'), $serversConfig, $server),
                 );
             }
 

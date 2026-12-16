@@ -41,7 +41,8 @@ php artisan vendor:publish --tag=jsonapi-config
 ```
 
 This writes `config/jsonapi.php`. The full tree — `base_uri`, `output_timezone`,
-`link_objects`, `reject_read_only_attributes`, `version`, `strict_query_parameters`,
+`link_objects`, `reject_read_only_attributes`, `reject_read_only_relationships`,
+`version`, `strict_query_parameters`,
 `max_include_depth`, `pagination`, `profiles`, `defaults` (response headers), `discovery`,
 `eloquent`, `servers`, `atomic_operations`, `scopes`, and `openapi` — is documented on
 [configuration](configuration.md).

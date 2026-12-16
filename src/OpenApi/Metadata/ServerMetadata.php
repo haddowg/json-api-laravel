@@ -18,6 +18,7 @@ use haddowg\JsonApi\OpenApi\Metadata\DeclaresMethodNotAllowed;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresOperationScopeTable;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresOperationSecurity;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresReadOnlyAttributeRejection;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresReadOnlyRelationshipRejection;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresRelationDataWithholding;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresStrictQueryParameters;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresThroughReadSecurity;
@@ -53,8 +54,9 @@ use haddowg\JsonApiLaravel\Scope\ScopeTables;
  * It also implements core's {@see DeclaresLinkObjects}, so the links components describe
  * the form the server renders its built links in, and each example `describedby` points
  * into the same document URL the server's links do, and
- * {@see DeclaresReadOnlyAttributeRejection}, so the error catalogue lists the `403` a server
- * that refuses read-only attributes can answer. Through {@see DeclaresExampleGeneration} it
+ * {@see DeclaresReadOnlyAttributeRejection} and {@see DeclaresReadOnlyRelationshipRejection},
+ * so the error catalogue lists the `403` a server that refuses read-only attributes or
+ * relationships can answer. Through {@see DeclaresExampleGeneration} it
  * carries the `openapi.examples` switch, so a server can turn generated examples off.
  *
  * Through {@see DeclaresOperationScopeTable} it hands the projector the scope table the
@@ -70,7 +72,7 @@ use haddowg\JsonApiLaravel\Scope\ScopeTables;
  * middleware and the Gate can refuse ({@see DeclaresOperationSecurity}), whether query
  * parameters are strict, which documents are checked, and the default include depth.
  */
-final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLinkObjects, DeclaresReadOnlyAttributeRejection, DeclaresExampleGeneration, DeclaresOperationScopeTable, DeclaresMethodNotAllowed, DeclaresOperationSecurity, DeclaresThroughReadSecurity, DeclaresRelationDataWithholding, DeclaresStrictQueryParameters, DeclaresDocumentValidation, DeclaresMaxIncludeDepth, PivotRowRelations
+final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLinkObjects, DeclaresReadOnlyAttributeRejection, DeclaresReadOnlyRelationshipRejection, DeclaresExampleGeneration, DeclaresOperationScopeTable, DeclaresMethodNotAllowed, DeclaresOperationSecurity, DeclaresThroughReadSecurity, DeclaresRelationDataWithholding, DeclaresStrictQueryParameters, DeclaresDocumentValidation, DeclaresMaxIncludeDepth, PivotRowRelations
 {
     /**
      * @param list<Server>                  $servers
@@ -113,6 +115,7 @@ final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLi
         private ?\Closure $through = null,
         private ?PivotRowRelations $pivotRows = null,
         private ?\Closure $withholdsData = null,
+        private bool $rejectsReadOnlyRelationships = false,
     ) {}
 
     public function canWithholdRelationData(TypeMetadataInterface $type, RelationMetadataInterface $relation): bool
@@ -205,6 +208,11 @@ final readonly class ServerMetadata implements ContributesErrorCodes, DeclaresLi
     public function rejectsReadOnlyAttributes(): bool
     {
         return $this->rejectsReadOnlyAttributes;
+    }
+
+    public function rejectsReadOnlyRelationships(): bool
+    {
+        return $this->rejectsReadOnlyRelationships;
     }
 
     public function rendersMethodNotAllowed(): bool
