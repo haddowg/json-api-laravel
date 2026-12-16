@@ -415,6 +415,10 @@ A hop is readable unless one of these refuses the caller:
   can't answer for every row, so the type's scope decides which rows match, as it does on the
   type's own collection.
 
+Whether a check takes the user alone comes from the parameters of the policy method or Gate
+ability that answers it. For an ability defined as `[AbilityClass::class, 'method']` or
+`'AbilityClass@method'`, that's the named method.
+
 A path segment names the relation stored under it. When several relations share a storage
 member, the one named after the segment applies.
 

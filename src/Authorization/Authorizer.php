@@ -194,7 +194,8 @@ final class Authorizer
      * `policy:`, then the model's Gate policy for `$subject`, then a defined ability are
      * consulted in the order {@see authorize()} uses. An ability nothing defines decides
      * without a row, since the answer can't depend on one. A callable that takes a second
-     * parameter, or one that can't be inspected, reads the row.
+     * parameter, or one that can't be inspected, reads the row. A `[Class::class, 'method']` or
+     * `'Class@method'` ability is read from that method, not the closure the Gate wraps it in.
      */
     public function decidesWithoutRow(string $type, string $ability, ?object $subject, ?string $server = null): bool
     {
@@ -211,9 +212,35 @@ final class Authorizer
             return true;
         }
 
-        $callback = $this->gate instanceof \Illuminate\Auth\Access\Gate ? ($this->gate->abilities()[$ability] ?? null) : null;
+        $parameters = $this->abilityParameterCount($ability);
 
-        return $callback instanceof \Closure && (new \ReflectionFunction($callback))->getNumberOfParameters() <= 1;
+        return $parameters !== null && $parameters <= 1;
+    }
+
+    /**
+     * How many parameters the callable behind the Gate ability `$ability` takes, or null when
+     * it can't be inspected. The Gate stores a class-method ability as its `Class@method`
+     * string and registers a parameterless closure that resolves the class, so that string
+     * names the method to read.
+     */
+    private function abilityParameterCount(string $ability): ?int
+    {
+        if (!$this->gate instanceof \Illuminate\Auth\Access\Gate) {
+            return null;
+        }
+
+        $gate = new \ReflectionClass(\Illuminate\Auth\Access\Gate::class);
+        $strings = $gate->hasProperty('stringCallbacks') ? $gate->getProperty('stringCallbacks')->getValue($this->gate) : [];
+        $string = \is_array($strings) ? ($strings[$ability] ?? null) : null;
+        if (\is_string($string)) {
+            [$class, $method] = \Illuminate\Support\Str::parseCallback($string, '__invoke');
+
+            return \is_string($class) && \is_string($method) && \method_exists($class, $method) ? (new \ReflectionMethod($class, $method))->getNumberOfParameters() : null;
+        }
+
+        $callback = $this->gate->abilities()[$ability] ?? null;
+
+        return \is_callable($callback) ? (new \ReflectionFunction(\Closure::fromCallable($callback)))->getNumberOfParameters() : null;
     }
 
     /**
