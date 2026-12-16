@@ -155,4 +155,16 @@ class EloquentIdentifiedMorphToManyTest extends IdentifiedMorphToManyTestCase
     {
         return \array_values(\array_filter($queries, static fn(string $query): bool => \str_contains($query, 'from "' . $table . '"')));
     }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function anIdentifiedRelationRendersItsStoredPairsWithoutAnInclude(): void
+    {
+        $users = $this->read('/users')->json('data');
+        self::assertIsArray($users);
+        self::assertNotSame([], $users);
+
+        foreach ($users as $user) {
+            self::assertIsArray(\data_get($user, 'relationships.companies.data'));
+        }
+    }
 }

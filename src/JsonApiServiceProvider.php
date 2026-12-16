@@ -46,6 +46,7 @@ use haddowg\JsonApiLaravel\DataProvider\ComputedRelationValues;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphMembers;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphTargets;
@@ -95,6 +96,7 @@ use haddowg\JsonApiLaravel\Routing\JsonApiRoute;
 use haddowg\JsonApiLaravel\Routing\OpenApiRouteRegistrar;
 use haddowg\JsonApiLaravel\Routing\RouteRegistrar;
 use haddowg\JsonApiLaravel\Scope\ScopeTables;
+use haddowg\JsonApiLaravel\Serializer\EveryRelationLoaded;
 use haddowg\JsonApiLaravel\Serializer\ProviderReadLoadState;
 use haddowg\JsonApiLaravel\Serializer\RequestScopedRelationshipCount;
 use haddowg\JsonApiLaravel\Serializer\RequestScopedRelationshipLinkage;
@@ -206,6 +208,7 @@ final class JsonApiServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__ . '/../config/jsonapi.php', 'jsonapi');
 
         $this->app->singleton(JsonApiManager::class);
+        $this->app->singletonIf(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
 
         $this->registerPsrBridge();
         $this->registerDiscovery();
@@ -1029,13 +1032,15 @@ final class JsonApiServiceProvider extends ServiceProvider
             $relationshipPagination = $app->make(RequestScopedRelationshipPagination::class);
             $relationshipLinkage = $app->make(RequestScopedRelationshipLinkage::class);
 
-            // The storage-aware load-state predicate is optional: the Eloquent reference
-            // binds one (so a lazy relation renders links-only), the in-memory witness leaves
-            // it unbound (every relation treated as loaded — the standalone default).
-            $loadState = $app->bound(RelationshipLoadStateInterface::class)
-                ? $app->make(RelationshipLoadStateInterface::class)
-                : null;
-            \assert($loadState === null || $loadState instanceof RelationshipLoadStateInterface);
+            // The Eloquent load state is bound by default, so a lazy relation of an Eloquent
+            // model renders links only until something loads it. It reports every relation of
+            // any other model loaded. An application's own binding wins, and one that reports
+            // everything loaded needs no wrapper: core then reads every relation off the model.
+            $loadState = $app->make(RelationshipLoadStateInterface::class);
+            \assert($loadState instanceof RelationshipLoadStateInterface);
+            if ($loadState instanceof EveryRelationLoaded) {
+                $loadState = null;
+            }
 
             $factories = [];
             foreach (\array_keys($serversConfig) as $server) {

@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\IdentifiedMorph;
 
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
@@ -76,6 +74,5 @@ final class IdentifiedMorphServiceProvider extends ServiceProvider
 
         $models = ['campaigns' => Campaign::class, 'advertisers' => Advertiser::class, 'agencies' => Agency::class, 'people' => Person::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 }

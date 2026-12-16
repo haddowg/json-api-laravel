@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\UnbatchedProvider;
 
-use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
-use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use Illuminate\Support\ServiceProvider;
@@ -49,6 +47,5 @@ final class UnbatchedProviderServiceProvider extends ServiceProvider
         $models = ['advertisers' => Advertiser::class, 'owners' => Owner::class, 'campaigns' => Campaign::class];
         JsonApi::provider(new UnbatchedProvider('advertisers', new EloquentDataProvider($models)));
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
-        $this->app->singleton(RelationshipLoadStateInterface::class, EloquentRelationshipLoadState::class);
     }
 }

@@ -49,7 +49,7 @@ final class EloquentThroughFilterConformanceTest extends ThroughFilterConformanc
     {
         DB::flushQueryLog();
         DB::enableQueryLog();
-        $this->leadTotals('withCount=leads&relatedQuery[leads][filter][usesTemplate]=tpl-1,tpl-2');
+        $this->leadTotals('include=leads&withCount=leads&relatedQuery[leads][filter][usesTemplate]=tpl-1,tpl-2');
         DB::disableQueryLog();
 
         $counts = [];

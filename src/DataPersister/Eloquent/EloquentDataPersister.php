@@ -574,6 +574,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         if (!$eloquentRelation instanceof BelongsTo) {
             $writes[] = static function () use ($entity, $method): void {
                 $entity->unsetRelation($method);
+                WrittenRelations::mark($entity, $method);
             };
         }
 

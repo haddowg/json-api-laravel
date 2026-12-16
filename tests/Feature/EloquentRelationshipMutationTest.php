@@ -209,4 +209,17 @@ final class EloquentRelationshipMutationTest extends RelationshipMutationTestCas
         // Post 3 Empty: no relations.
         Post::query()->create(['id' => 3, 'title' => 'Empty']);
     }
+
+    public function test_a_write_renders_the_to_many_it_set_and_a_later_read_renders_links_only(): void
+    {
+        $response = $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['tags' => ['data' => [['type' => 'tags', 'id' => '3']]]]]])->assertOk();
+        self::assertSame([['type' => 'tags', 'id' => '3']], $response->json('data.relationships.tags.data'));
+
+        $read = $this->readRel('/api/posts/1')->assertOk()->json('data.relationships.tags');
+        self::assertIsArray($read);
+        self::assertArrayHasKey('links', $read);
+        self::assertArrayNotHasKey('data', $read);
+
+        self::assertSame([['type' => 'tags', 'id' => '3']], $this->readRel('/api/posts/1?include=tags')->assertOk()->json('data.relationships.tags.data'));
+    }
 }

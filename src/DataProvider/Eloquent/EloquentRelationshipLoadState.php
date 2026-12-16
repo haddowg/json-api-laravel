@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 
+use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\WrittenRelations;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -33,10 +35,12 @@ use Illuminate\Database\Eloquent\Model;
  * cannot reason about — exactly as the standalone default (no predicate) treats every
  * relation as loaded.
  *
- * Wired through core's {@see \haddowg\JsonApi\Server\Server::withRelationshipLoadState()}
- * only on an Eloquent-backed server (the workbench binds it as
- * {@see RelationshipLoadStateInterface}); the in-memory witness leaves it unbound, so
- * every relation renders its linkage eagerly (the standalone default).
+ * A relation computed by an `extractUsing()` closure, with no Eloquent relation method
+ * behind it, is reported loaded too: the closure's result is all there is.
+ *
+ * The service provider binds it as {@see RelationshipLoadStateInterface} unless the
+ * application bound one, and it reaches each server through core's
+ * {@see \haddowg\JsonApi\Server\Server::withRelationshipLoadState()}.
  */
 final class EloquentRelationshipLoadState implements RelationshipLoadStateInterface
 {
@@ -46,6 +50,15 @@ final class EloquentRelationshipLoadState implements RelationshipLoadStateInterf
             return true;
         }
 
-        return $model->relationLoaded($relation->column() ?? $relation->name());
+        $method = $relation->column() ?? $relation->name();
+
+        // A closure's result with no Eloquent relation behind it is the relation's whole
+        // value. Nothing loads it later, so it is as loaded as it gets.
+        if ($relation instanceof HookedRelationInterface && $relation->extractsValue() && !$model->isRelation($method)) {
+            return true;
+        }
+
+        // A write unsets the relation it stored, so its response reads the members back.
+        return $model->relationLoaded($method) || WrittenRelations::has($model, $method);
     }
 }
