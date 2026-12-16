@@ -268,7 +268,7 @@ abstract class IdentifiedMorphToManyTestCase extends Orchestra
         $changed = $this->patchJson('/users/1/relationships/companies', ['data' => \array_slice($reordered, 1)], $headers);
         $changed->assertStatus(403);
         self::assertSame('MEMBERSHIP_CHANGE_PROHIBITED', $changed->json('errors.0.code'));
-        self::assertSame('/data/relationships/companies', $changed->json('errors.0.source.pointer'));
+        self::assertSame('/data', $changed->json('errors.0.source.pointer'));
     }
 
     #[Test]

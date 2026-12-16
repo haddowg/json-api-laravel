@@ -147,8 +147,10 @@ final class EloquentRelationshipMutationTest extends RelationshipMutationTestCas
         $remove = $this->writeManyRel('DELETE', '/api/authors/1/relationships/posts', [['type' => 'posts', 'id' => '1']]);
         $body = $this->writeJsonApi('PATCH', '/api/authors/1', ['data' => ['type' => 'authors', 'id' => '1', 'relationships' => ['posts' => ['data' => [['type' => 'posts', 'id' => '2']]]]]]);
 
-        self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $replace->getContent());
-        self::assertSame(self::REMOVAL_PROHIBITED, $remove->getContent());
+        // A relationship endpoint's body is the linkage, so the refusal points at `/data` there.
+        $atEndpoint = static fn(string $document): string => \str_replace('\/data\/relationships\/posts', '\/data', $document);
+        self::assertSame($atEndpoint(self::FULL_REPLACEMENT_PROHIBITED), $replace->getContent());
+        self::assertSame($atEndpoint(self::REMOVAL_PROHIBITED), $remove->getContent());
         self::assertSame(self::FULL_REPLACEMENT_PROHIBITED, $body->getContent());
         // The update's refusal comes from storing the write, after its before hooks.
         self::assertSame(1, $updates);

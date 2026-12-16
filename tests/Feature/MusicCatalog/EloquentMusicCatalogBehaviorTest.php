@@ -304,7 +304,7 @@ final class EloquentMusicCatalogBehaviorTest extends Orchestra
         $this->writeJsonApi('PATCH', '/api/playlists/' . Fixtures::PLAYLIST_ONE . '/relationships/owner', ['data' => ['type' => 'users', 'id' => '2']])
             ->assertStatus(403)
             ->assertJsonPath('errors.0.code', 'FULL_REPLACEMENT_PROHIBITED')
-            ->assertJsonPath('errors.0.source.pointer', '/data/relationships/owner');
+            ->assertJsonPath('errors.0.source.pointer', '/data');
 
         $this->writeJsonApi('PATCH', '/api/playlists/' . Fixtures::PLAYLIST_ONE, ['data' => [
             'type' => 'playlists',

@@ -797,8 +797,8 @@ BelongsToMany::make('tracks', 'tracks')->cannotChangeMembership(),
 
 A replacement, by `PATCH …/relationships/tracks` or as the relation's linkage in a
 whole-resource `PATCH`, must list exactly the members the parent holds now. Order and repeats
-don't matter. Adding or leaving out a member is a `403` `MEMBERSHIP_CHANGE_PROHIBITED` at
-`/data/relationships/tracks`. A `POST` or `DELETE` to the relationship endpoint gets
+don't matter. Adding or leaving out a member is a `403` `MEMBERSHIP_CHANGE_PROHIBITED`,
+pointing at [the linkage](#where-a-refusal-points). A `POST` or `DELETE` to the relationship endpoint gets
 `ADDITION_PROHIBITED` or `REMOVAL_PROHIBITED`, and the OpenAPI document drops those two verbs
 and keeps `PATCH`. A create sets the members freely. Pass a closure,
 `cannotChangeMembership(fn (Playlist $playlist, $request): bool => $playlist->public)`, to fix
@@ -835,6 +835,25 @@ The hook gets wire ids, so a type with an id encoder decodes them itself. Valida
 `cannot*` prohibitions, the policy gates and the related-id check above still run first, so an
 id no row holds is a `404` before the hook runs. A hooked relation in a `POST` applies
 before the insert, like an attribute.
+
+### Where a refusal points
+
+`FULL_REPLACEMENT_PROHIBITED`, `ADDITION_PROHIBITED`, `REMOVAL_PROHIBITED`,
+`MEMBERSHIP_CHANGE_PROHIBITED` and `RELATIONSHIP_TYPE_INAPPROPRIATE` point at the linkage they
+refuse, and where that is depends on the body:
+
+| Raised for | `source.pointer` |
+| --- | --- |
+| linkage in a create or update body, or an action's document | `/data/relationships/<name>` |
+| the body of the relationship's own endpoint | `/data` |
+| a relationship operation in an Atomic Operations batch | `/atomic:operations/<n>/data` |
+| linkage in a resource operation in a batch | `/atomic:operations/<n>/data/relationships/<name>` |
+
+A relationship endpoint's body is `{"data": <linkage>}` with no `relationships` member, so
+the resource form would point at nothing there. The handler rethrows any of the five raised
+while it handles a relationship endpoint or a relationship operation in its endpoint form,
+whoever raised it: its own guards, a persister or a listener. A persister or listener of your
+own can keep throwing `new FullReplacementProhibited($name)` on either path.
 
 ## Hidden relations
 

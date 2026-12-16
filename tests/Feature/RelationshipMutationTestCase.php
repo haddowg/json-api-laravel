@@ -365,7 +365,7 @@ abstract class RelationshipMutationTestCase extends Orchestra
         $refused = $this->writeRel('PATCH', '/api/posts/1/relationships/lockedAuthor', ['type' => 'authors', 'id' => '2']);
         $refused->assertStatus(403);
         self::assertSame('FULL_REPLACEMENT_PROHIBITED', $refused->json('errors.0.code'));
-        self::assertSame('/data/relationships/lockedAuthor', $refused->json('errors.0.source.pointer'));
+        self::assertSame('/data', $refused->json('errors.0.source.pointer'));
 
         $this->patchNull('/api/posts/1/relationships/lockedAuthor')->assertOk();
         self::assertNull($this->readRel('/api/posts/1/relationships/author')->json('data'));
@@ -379,7 +379,7 @@ abstract class RelationshipMutationTestCase extends Orchestra
         ]);
         $refused->assertStatus(403);
         self::assertSame('FULL_REPLACEMENT_PROHIBITED', $refused->json('errors.0.code'));
-        self::assertSame('/atomic:operations/0/data/relationships/lockedAuthor', $refused->json('errors.0.source.pointer'));
+        self::assertSame('/atomic:operations/0/data', $refused->json('errors.0.source.pointer'));
 
         $cleared = $this->atomic([
             ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1', 'relationship' => 'lockedAuthor'], 'data' => null],
@@ -414,6 +414,78 @@ abstract class RelationshipMutationTestCase extends Orchestra
         self::assertSame(\array_keys($openResponses), \array_keys($lockedResponses));
         self::assertSame($open['security'] ?? null, $locked['security'] ?? null);
         self::assertStringContainsString('FULL_REPLACEMENT_PROHIBITED', (string) \json_encode($lockedResponses[403] ?? null));
+    }
+
+    public function test_a_refusal_points_at_the_linkage_in_the_body_it_arrived_in(): void
+    {
+        // The same bytes the other adapter answers, at the endpoint and in a resource body.
+        $endpoint = $this->writeRel('PATCH', '/api/posts/1/relationships/lockedAuthor', ['type' => 'authors', 'id' => '2']);
+        self::assertSame(
+            '{"errors":[{"status":"403","code":"FULL_REPLACEMENT_PROHIBITED","title":"Full replacement is prohibited","detail":"Full replacement of relationship \'lockedAuthor\' is prohibited!","source":{"pointer":"\\/data"}}],"jsonapi":{"version":"1.1"}}',
+            $endpoint->getContent(),
+        );
+        $embedded = $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['lockedAuthor' => ['data' => ['type' => 'authors', 'id' => '2']]]]]);
+        self::assertSame(
+            '{"errors":[{"status":"403","code":"FULL_REPLACEMENT_PROHIBITED","title":"Full replacement is prohibited","detail":"Full replacement of relationship \'lockedAuthor\' is prohibited!","source":{"pointer":"\\/data\\/relationships\\/lockedAuthor"}}],"jsonapi":{"version":"1.1"}}',
+            $embedded->getContent(),
+        );
+
+        $tag = [['type' => 'tags', 'id' => '1']];
+        self::assertSame(['REMOVAL_PROHIBITED', '/data'], $this->codeAndPointer($this->writeManyRel('DELETE', '/api/posts/1/relationships/pinnedTags', $tag)));
+        self::assertSame(['REMOVAL_PROHIBITED', '/data'], $this->codeAndPointer($this->patchNull('/api/posts/1/relationships/sponsor')));
+        self::assertSame(['ADDITION_PROHIBITED', '/data'], $this->codeAndPointer($this->writeManyRel('POST', '/api/posts/1/relationships/pinnedTags', $tag)));
+        self::assertSame(['FULL_REPLACEMENT_PROHIBITED', '/data'], $this->codeAndPointer($this->writeManyRel('PATCH', '/api/posts/1/relationships/pinnedTags', $tag)));
+        self::assertSame(['RELATIONSHIP_TYPE_INAPPROPRIATE', '/data'], $this->codeAndPointer($this->writeManyRel('POST', '/api/posts/1/relationships/author', [['type' => 'authors', 'id' => '2']])));
+        self::assertSame(['RELATIONSHIP_TYPE_INAPPROPRIATE', '/data'], $this->codeAndPointer($this->writeManyRel('DELETE', '/api/posts/1/relationships/author', [['type' => 'authors', 'id' => '2']])));
+
+        // Linkage in a resource body keeps the relationship's place in it.
+        $cleared = $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['sponsor' => ['data' => null]]]]);
+        self::assertSame(['REMOVAL_PROHIBITED', '/data/relationships/sponsor'], $this->codeAndPointer($cleared));
+        $replaced = $this->writeJsonApi('PATCH', '/api/posts/1', ['data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['pinnedTags' => ['data' => $tag]]]]);
+        self::assertSame(['FULL_REPLACEMENT_PROHIBITED', '/data/relationships/pinnedTags'], $this->codeAndPointer($replaced));
+    }
+
+    #[DefineEnvironment('enableAtomicOperations')]
+    public function test_a_refusal_points_at_the_linkage_in_the_operation_it_arrived_in(): void
+    {
+        // The same bytes the other adapter answers, for a relationship operation and for
+        // linkage in a resource operation.
+        $relationship = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1', 'relationship' => 'lockedAuthor'], 'data' => ['type' => 'authors', 'id' => '2']],
+        ]);
+        self::assertSame(
+            '{"errors":[{"status":"403","code":"FULL_REPLACEMENT_PROHIBITED","title":"Full replacement is prohibited","detail":"Full replacement of relationship \'lockedAuthor\' is prohibited!","source":{"pointer":"\\/atomic:operations\\/0\\/data"}}],"jsonapi":{"version":"1.1","ext":["https:\\/\\/jsonapi.org\\/ext\\/atomic"]}}',
+            $relationship->getContent(),
+        );
+        $resource = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1'], 'data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['lockedAuthor' => ['data' => ['type' => 'authors', 'id' => '2']]]]],
+        ]);
+        self::assertSame(
+            '{"errors":[{"status":"403","code":"FULL_REPLACEMENT_PROHIBITED","title":"Full replacement is prohibited","detail":"Full replacement of relationship \'lockedAuthor\' is prohibited!","source":{"pointer":"\\/atomic:operations\\/0\\/data\\/relationships\\/lockedAuthor"}}],"jsonapi":{"version":"1.1","ext":["https:\\/\\/jsonapi.org\\/ext\\/atomic"]}}',
+            $resource->getContent(),
+        );
+
+        $tag = [['type' => 'tags', 'id' => '1']];
+        $ref = static fn(string $relationship): array => ['type' => 'posts', 'id' => '1', 'relationship' => $relationship];
+        self::assertSame(['REMOVAL_PROHIBITED', '/atomic:operations/0/data'], $this->codeAndPointer($this->atomic([['op' => 'remove', 'ref' => $ref('pinnedTags'), 'data' => $tag]])));
+        self::assertSame(['REMOVAL_PROHIBITED', '/atomic:operations/0/data'], $this->codeAndPointer($this->atomic([['op' => 'update', 'ref' => $ref('sponsor'), 'data' => null]])));
+        self::assertSame(['ADDITION_PROHIBITED', '/atomic:operations/0/data'], $this->codeAndPointer($this->atomic([['op' => 'add', 'ref' => $ref('pinnedTags'), 'data' => $tag]])));
+        self::assertSame(['RELATIONSHIP_TYPE_INAPPROPRIATE', '/atomic:operations/0/data'], $this->codeAndPointer($this->atomic([['op' => 'add', 'ref' => $ref('author'), 'data' => [['type' => 'authors', 'id' => '2']]]])));
+
+        $cleared = $this->atomic([
+            ['op' => 'update', 'ref' => ['type' => 'posts', 'id' => '1'], 'data' => ['type' => 'posts', 'id' => '1', 'relationships' => ['sponsor' => ['data' => null]]]],
+        ]);
+        self::assertSame(['REMOVAL_PROHIBITED', '/atomic:operations/0/data/relationships/sponsor'], $this->codeAndPointer($cleared));
+    }
+
+    /**
+     * @param TestResponse<\Symfony\Component\HttpFoundation\Response> $response
+     *
+     * @return array{0: mixed, 1: mixed}
+     */
+    private function codeAndPointer(TestResponse $response): array
+    {
+        return [$response->json('errors.0.code'), $response->json('errors.0.source.pointer')];
     }
 
     public function test_cannot_replace_a_prohibited_to_many_is_forbidden(): void

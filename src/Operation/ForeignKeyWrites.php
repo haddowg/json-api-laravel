@@ -132,7 +132,12 @@ final class ForeignKeyWrites
             }
         }
 
-        $plan['writer']->writeForeignKey($relation->relatedTypes()[0] ?? '', $plan['foreignKey'], $parent, $plan['parentKey'], $plan['attach'], $plan['detach']);
+        try {
+            $plan['writer']->writeForeignKey($relation->relatedTypes()[0] ?? '', $plan['foreignKey'], $parent, $plan['parentKey'], $plan['attach'], $plan['detach']);
+        } catch (FullReplacementProhibited) {
+            // The writer knows the foreign key, not the relation the client wrote through.
+            throw new FullReplacementProhibited($relation->name());
+        }
     }
 
     /**

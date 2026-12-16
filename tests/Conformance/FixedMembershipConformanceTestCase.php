@@ -18,7 +18,7 @@ use PHPUnit\Framework\Attributes\Test;
  * and the reference Eloquent provider ({@see EloquentFixedMembershipConformanceTest}).
  *
  * A replace that reorders or repeats the current members is accepted, one that adds or drops a
- * member is a `403 MEMBERSHIP_CHANGE_PROHIBITED` at the relationship pointer, on the
+ * member is a `403 MEMBERSHIP_CHANGE_PROHIBITED` pointing at the linkage, on the
  * relationship endpoint and as embedded linkage in a whole-resource `PATCH`. A `POST` or
  * `DELETE` gets the addition or removal `403`, and a create sets the members freely.
  * `gatedTracks` fixes them only on a public playlist (1 and 2, not 3). Playlist 1 holds tracks
@@ -86,7 +86,7 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
             $this->track('1'), $this->track('5'),
         ]]);
 
-        $this->assertMembershipChangeProhibited($response, 'fixedTracks');
+        $this->assertMembershipChangeProhibited($response);
         self::assertSame(['1'], $this->memberIds(2));
     }
 
@@ -98,7 +98,7 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
             $this->track('1'), $this->track('2'), $this->track('3'),
         ]]);
 
-        $this->assertMembershipChangeProhibited($response, 'fixedTracks');
+        $this->assertMembershipChangeProhibited($response);
         self::assertSame(['1', '2', '3', '4'], $this->memberIds(1));
     }
 
@@ -142,7 +142,7 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
     {
         $response = $this->patchPlaylist('2', 'fixedTracks', [$this->track('2')]);
 
-        $this->assertMembershipChangeProhibited($response, 'fixedTracks');
+        $this->assertMembershipChangeProhibited($response, '/data/relationships/fixedTracks');
         self::assertSame(['1'], $this->memberIds(2));
         self::assertSame('Solo', $this->getJsonApi('/api/playlists/2')->json('data.attributes.title'));
     }
@@ -170,7 +170,7 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
     public function aGatedRelationIsFixedWhereItsClosureSaysSo(): void
     {
         $replace = $this->writeJsonApi('PATCH', '/api/playlists/2/relationships/gatedTracks', ['data' => [$this->track('5')]]);
-        $this->assertMembershipChangeProhibited($replace, 'gatedTracks');
+        $this->assertMembershipChangeProhibited($replace);
 
         $add = $this->writeJsonApi('POST', '/api/playlists/2/relationships/gatedTracks', ['data' => [$this->track('5')]]);
         $add->assertStatus(403);
@@ -206,7 +206,7 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
 
         $response->assertStatus(403);
         self::assertSame('MEMBERSHIP_CHANGE_PROHIBITED', $response->json('errors.0.code'));
-        self::assertSame('/atomic:operations/1/data/relationships/fixedTracks', $response->json('errors.0.source.pointer'));
+        self::assertSame('/atomic:operations/1/data', $response->json('errors.0.source.pointer'));
         self::assertSame(['1'], $this->memberIds(2));
     }
 
@@ -232,11 +232,11 @@ abstract class FixedMembershipConformanceTestCase extends Orchestra
     /**
      * @param TestResponse<\Symfony\Component\HttpFoundation\Response> $response
      */
-    protected function assertMembershipChangeProhibited(TestResponse $response, string $relationship): void
+    protected function assertMembershipChangeProhibited(TestResponse $response, string $pointer = '/data'): void
     {
         $response->assertStatus(403);
         self::assertSame('MEMBERSHIP_CHANGE_PROHIBITED', $response->json('errors.0.code'));
-        self::assertSame('/data/relationships/' . $relationship, $response->json('errors.0.source.pointer'));
+        self::assertSame($pointer, $response->json('errors.0.source.pointer'));
     }
 
     /**
