@@ -37,7 +37,8 @@ use Workbench\App\MusicCatalog\Support\CatalogConfig;
  * The `tracks` resource type (music-catalog domain). An `ArrayList` with per-item rules
  * (`genres`), a `storedAs` rename (`durationSeconds` ← `length_seconds`), a `Time`
  * (`previewOffset`), a computed `displayTitle`, the `album` to-one and the plain
- * `belongsToMany` `playlists` (eager linkage via `withData()`, prohibiting full replace).
+ * `belongsToMany` `playlists` (eager linkage via `withData()`, prohibiting full replace,
+ * described for readers with `describedAs()` and for writers with `describedAsOnWrite()`).
  *
  * It is registered on both servers because {@see AlbumResource} is, and an album's
  * `tracks` relation exposes `GET /albums/{id}/tracks` — that endpoint returns track
@@ -93,6 +94,8 @@ final class TrackResource extends AbstractResource
             BelongsTo::make('album', 'albums'),
             BelongsToMany::make('playlists', 'playlists')
                 ->cannotReplace()
+                ->describedAs('The playlists this track is on.')
+                ->describedAsOnWrite('A track is on a playlist at most once.')
                 ->countable()
                 ->withData(),
         ];
