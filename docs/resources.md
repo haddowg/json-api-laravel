@@ -163,7 +163,10 @@ caller's id, and sends it in the body. An id other than the caller's is a `409`.
 A singleton keeps its real id. Its resources carry it, and other types link to it and include
 it as usual: `GET /api/inbox-items?include=inbox` returns the items with their inbox, and
 `GET /api/inbox-items/1/inbox` renders it. Only the links into its own endpoints drop the id,
-so its `self` link is `/api/inbox` wherever it renders.
+so its `self` link is `/api/inbox` wherever it renders. Like any type, a singleton renders
+that `self` only when it [serves its fetch](#restricting-operations): one declared with
+`operations: [Operation::Update]` has no `GET /api/inbox`, so its resources carry no `self`
+link and the OpenAPI document describes them without one.
 
 Because every one of its links is `/api/inbox`, **a singleton's data layer must expose only
 the caller's row.** That is the author's job, usually a global scope on the model or a

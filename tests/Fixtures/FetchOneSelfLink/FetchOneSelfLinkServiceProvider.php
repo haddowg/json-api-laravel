@@ -17,24 +17,43 @@ use Illuminate\Support\ServiceProvider;
 
 /**
  * The fetch-one `self` link suite, on Eloquent or the in-memory witness by
- * `fetch_one_self_link.store`. Note 1 carries stamp 1.
+ * `fetch_one_self_link.store`. Note 1 carries stamp 1. On Eloquent the two singletons read
+ * the notes table and the badges the stamps table.
  */
 final class FetchOneSelfLinkServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        JsonApi::register([FoNoteResource::class, FoStampResource::class, FoReceiptResource::class]);
+        JsonApi::register([
+            FoNoteResource::class,
+            FoStampResource::class,
+            FoReceiptResource::class,
+            FoProfileResource::class,
+            FoSettingsResource::class,
+            FoBadgeResource::class,
+            FoBadgeArchiveResource::class,
+        ]);
 
         if (config('fetch_one_self_link.store') === 'memory') {
             $stamp = new FoRecord('1', label: 'paid');
             $this->inMemory('foStamps', ['1' => $stamp]);
             $this->inMemory('foNotes', ['1' => new FoRecord('1', 'first', stamp: $stamp)]);
             $this->inMemory('foReceipts', []);
+            $this->inMemory('foProfiles', ['1' => new FoRecord('1', 'mine')]);
+            $this->inMemory('foSettings', ['1' => new FoRecord('1', 'mine')]);
+            $this->inMemory('foBadges', ['1' => new FoRecord('1', label: 'gold')]);
 
             return;
         }
 
-        $models = ['foNotes' => FoNote::class, 'foStamps' => FoStamp::class, 'foReceipts' => FoReceipt::class];
+        $models = [
+            'foNotes' => FoNote::class,
+            'foStamps' => FoStamp::class,
+            'foReceipts' => FoReceipt::class,
+            'foProfiles' => FoNote::class,
+            'foSettings' => FoNote::class,
+            'foBadges' => FoStamp::class,
+        ];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
         JsonApi::persister(new EloquentDataPersister($models), priority: -128);
     }

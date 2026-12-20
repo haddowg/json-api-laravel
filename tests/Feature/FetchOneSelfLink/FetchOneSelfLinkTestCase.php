@@ -53,6 +53,10 @@ abstract class FetchOneSelfLinkTestCase extends Orchestra
         /** @var \Illuminate\Contracts\Config\Repository $config */
         $config = $app['config'];
         $config->set('jsonapi.atomic_operations.enabled', true);
+        $config->set('jsonapi.servers', [
+            'default' => ['prefix' => 'api', 'middleware' => [], 'domain' => null],
+            'archive' => ['prefix' => 'archive-api', 'middleware' => [], 'domain' => null],
+        ]);
         $config->set('database.default', 'testing');
         $config->set('database.connections.testing', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
     }
@@ -161,5 +165,79 @@ abstract class FetchOneSelfLinkTestCase extends Orchestra
         // A create's Location is documented where it is sent.
         self::assertArrayNotHasKey('headers', $this->arrayAt($document, 'paths', '/foReceipts', 'post', 'responses', '201'));
         self::assertIsArray($this->at($document, 'paths', '/foNotes', 'post', 'responses', '201', 'headers', 'Location'));
+    }
+
+    #[Test]
+    public function aSingletonServingItsFetchKeepsItsSelfLink(): void
+    {
+        $response = $this->jsonApi()->get('/api/fo-profile')->assertOk();
+
+        self::assertSame('http://localhost/api/fo-profile', $response->json('data.links.self.href'));
+
+        $document = $this->resolve(DocumentFactory::class)->forServer('default')->toArray();
+        self::assertSame(
+            ['$ref' => '#/components/schemas/ResourceLinks'],
+            $this->at($document, 'components', 'schemas', 'FoProfilesResource', 'properties', 'links'),
+        );
+    }
+
+    #[Test]
+    public function anUpdateOnlySingletonRendersNoSelfLink(): void
+    {
+        $this->jsonApi()->get('/api/fo-settings')->assertStatus(405);
+
+        $response = $this->jsonApi()
+            ->withResource('foSettings', '1', ['body' => 'changed'])
+            ->patch('/api/fo-settings')
+            ->assertOk();
+
+        self::assertSame('changed', $response->json('data.attributes.body'));
+        self::assertNull($response->json('data.links'));
+
+        $document = $this->resolve(DocumentFactory::class)->forServer('default')->toArray();
+        self::assertArrayNotHasKey('get', $this->arrayAt($document, 'paths', '/fo-settings'));
+        $links = $this->arrayAt($document, 'components', 'schemas', 'FoSettingsResourceLinks');
+        self::assertArrayNotHasKey('allOf', $links);
+        self::assertArrayNotHasKey('properties', $links);
+        self::assertSame(
+            ['$ref' => '#/components/schemas/FoSettingsResourceLinks'],
+            $this->at($document, 'components', 'schemas', 'FoSettingsResource', 'properties', 'links'),
+        );
+    }
+
+    #[Test]
+    public function eachServerRendersATypeByItsOwnOperations(): void
+    {
+        $served = $this->jsonApi()->get('/api/foBadges')->assertOk();
+        self::assertSame('http://localhost/api/foBadges/1', $served->json('data.0.links.self.href'));
+        $this->jsonApi()->get('/api/foBadges/1')->assertOk();
+
+        $listed = $this->jsonApi()->get('/archive-api/foBadges')->assertOk();
+        self::assertSame('1', $listed->json('data.0.id'));
+        self::assertNull($listed->json('data.0.links'));
+        $this->jsonApi()->get('/archive-api/foBadges/1')->assertNotFound();
+    }
+
+    #[Test]
+    public function eachServersDocumentDescribesATypeByItsOwnOperations(): void
+    {
+        $factory = $this->resolve(DocumentFactory::class);
+
+        $default = $factory->forServer('default')->toArray();
+        self::assertArrayHasKey('/foBadges/{id}', $this->arrayAt($default, 'paths'));
+        self::assertSame(
+            ['$ref' => '#/components/schemas/ResourceLinks'],
+            $this->at($default, 'components', 'schemas', 'FoBadgesResource', 'properties', 'links'),
+        );
+
+        $archive = $factory->forServer('archive')->toArray();
+        self::assertArrayNotHasKey('/foBadges/{id}', $this->arrayAt($archive, 'paths'));
+        $links = $this->arrayAt($archive, 'components', 'schemas', 'FoBadgesResourceLinks');
+        self::assertArrayNotHasKey('allOf', $links);
+        self::assertArrayNotHasKey('properties', $links);
+        self::assertSame(
+            ['$ref' => '#/components/schemas/FoBadgesResourceLinks'],
+            $this->at($archive, 'components', 'schemas', 'FoBadgesResource', 'properties', 'links'),
+        );
     }
 }
