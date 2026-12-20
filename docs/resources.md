@@ -468,6 +468,10 @@ public function emitsSelfLink(): bool
 }
 ```
 
+The [OpenAPI document](openapi.md#links-and-describedby) follows: the type gets a
+`<Type>ResourceLinks` component with no `self`, and its example resource objects show none.
+A standalone serializer opts out by implementing core's `SelfLinkAwareInterface`.
+
 ## Declared links
 
 A link that every resource of a type carries, and that clients should find in the

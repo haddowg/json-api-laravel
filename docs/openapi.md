@@ -283,10 +283,26 @@ final class ClientResource extends AbstractResource { /* ... */ }
 out, and an object with `name`, `title` or `description` overrides those parts of the tool.
 It applies to every operation that becomes a tool: the CRUD operations, custom actions, the
 related reads, and the relationship read of a relation with no related endpoint, which becomes
-a `<type>_<relation>_linkage` tool keyed `fetchRelationship.<relation>`. Relationship writes,
-and the relationship read of a relation that has a related endpoint, never become tools, so
-`x-mcp` on them is ignored. Here `GET /clients/{id}/agencies` gets no tool and every other
-operation of the type keeps its own.
+a `<type>_<relation>_linkage` tool keyed `fetchRelationship.<relation>`. The relationship read
+of a relation that has a related endpoint never becomes a tool, so `x-mcp` on it is ignored.
+Here `GET /clients/{id}/agencies` gets no tool and every other operation of the type keeps
+its own.
+
+A to-many's `addRelationship.<relation>` and `removeRelationship.<relation>` become
+`<type>_<relation>_add` and `<type>_<relation>_remove` tools when the type's update request
+leaves the relation out. For a relation the update writes, they become tools only when the
+operation declares an `x-mcp` of `true` or an object, and `x-mcp: false` leaves the tool out
+either way. `updateRelationship.<relation>` never becomes a tool:
+
+```php
+#[AsJsonApiResource(
+    operationExtensions: [
+        'addRelationship.tracks' => ['x-mcp' => true],
+        'removeRelationship.tracks' => ['x-mcp' => ['description' => 'Take tracks off the playlist.']],
+    ],
+)]
+final class PlaylistResource extends AbstractResource { /* ... */ }
+```
 
 The relationship read of a [`queriedBy()`](relationships.md#members-a-closure-queries-with-queriedby)
 relation, and its related read when it has one, carry `x-mcp: {"parentLinkage": false}`, which
@@ -459,6 +475,11 @@ Core's [sort example](https://github.com/haddowg/json-api/blob/main/docs/sorts.m
 and [filter documentation](https://github.com/haddowg/json-api/blob/main/docs/filters.md)
 guides cover the rest: described sorts and their `x-sort-descriptions` table, presence
 filters, and filter family examples.
+
+A relation takes `describedAs()` too, and
+[`describedAsOnWrite()`](relationships.md#describing-a-relation) for a text the document
+shows only where the relation is written: in create and update request bodies and after the
+generated sentence of its relationship write operations.
 
 ## Operation examples {#operation-examples}
 
@@ -834,6 +855,24 @@ listed there by its name. So is an action the resource links with an
 `describedAs()` when it sets one. A [declared link](resources.md#declared-links), such as
 the album's `store` above, is listed by its name too, with its description and its `meta`
 members, and shows up in the operation examples.
+
+A type that [opts out of its `self` link](resources.md#object-aware-gettype-and-the-self-link-opt-out)
+can't extend `ResourceLinks`, which lists `self`. Its `<Type>ResourceLinks` is an object of
+its own, holding its named links and no `self`, and it gets one even with no named link:
+
+```json
+"DevicesResourceLinks": {
+  "type": "object",
+  "description": "The `links` of a resource object of type `devices`. Its resource objects carry no `self` link.",
+  "additionalProperties": { "$ref": "#/components/schemas/LinkObject" }
+}
+```
+
+The examples that show one of its resource objects leave `self` out as well. The type keeps
+its paths and its relationship links. A document describing such a type declares the
+self-link opt-out tier in its `x-generator` contract stamp. A
+[related-only](resources.md#related-only-types) type is described the same way whatever its
+`emitsSelfLink()` says, and doesn't raise the stamp for it.
 
 `artisan optimize` writes a small map of each document's operations beside it, which is all
 a request reads to resolve a `describedby`. Without it, a request reads the operations from

@@ -25,6 +25,31 @@ need not equal the relationship method name — `BelongsTo::make('publicOwner', 
 reads the `owner` relation but renders the curated `public-profiles` type (one model, two
 types).
 
+## Describing a relation
+
+`describedAs()` describes a relation in the [OpenAPI document](openapi.md), as it does a
+field. `describedAsOnWrite()` adds a second text for a client writing the relation: what a
+write does, who may send it, what it sets off.
+
+```php
+BelongsToMany::make('tracks', 'tracks')
+    ->describedAs('The tracks on the playlist, in play order.')
+    ->describedAsOnWrite('Changing the tracks rebuilds the playlist\'s artwork.');
+```
+
+Neither changes a response. The document shows the write text, or the `describedAs()` text
+when there is none, wherever the relation is written:
+
+- beside the relation's property under `relationships` in a create or update request, and
+  in an atomic `add` or `update`
+- after the generated sentence of the relationship `PATCH`, `POST` and `DELETE`, which
+  always says whether the operation replaces, adds or removes
+
+The related and relationship `GET` operations, the resource schema and the relation's
+`<Type><Rel>Relationship` component keep the `describedAs()` text. Core's
+[describing a relation](https://github.com/haddowg/json-api/blob/main/docs/relations.md#describing-a-relation)
+has the full table.
+
 ## The endpoints
 
 For each relation you get, gated by exposure flags:

@@ -25,6 +25,7 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\RelationHop;
 use haddowg\JsonApi\Serializer\DeclaresDocumentMetaInterface;
 use haddowg\JsonApi\Serializer\IncludeControlsInterface;
+use haddowg\JsonApi\Serializer\SelfLinkAwareInterface;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Atomic\AtomicParticipation;
 use haddowg\JsonApiLaravel\Attribute\AsJsonApiResource;
@@ -503,6 +504,7 @@ final class MetadataSource
             documentMeta: self::documentMetaDeclarer($server->hasSerializerFor($type) ? $server->serializerFor($type) : null),
             requestMeta: $server->hasHydratorFor($type) ? $server->hydratorFor($type) : null,
             resourceMeta: $server->hasSerializerFor($type) ? $server->serializerFor($type) : null,
+            emitsSelfLink: self::emitsSelfLink($server, $type),
         );
     }
 
@@ -524,6 +526,17 @@ final class MetadataSource
         $serializer = $server->hasSerializerFor($type) ? $server->serializerFor($type) : null;
 
         return $serializer instanceof IncludeControlsInterface ? $serializer : null;
+    }
+
+    /**
+     * Whether the serializer the server renders a type with emits the convention `self`
+     * link. Only a serializer that declares the opt-out answers no.
+     */
+    private static function emitsSelfLink(Server $server, string $type): bool
+    {
+        $serializer = $server->hasSerializerFor($type) ? $server->serializerFor($type) : null;
+
+        return !$serializer instanceof SelfLinkAwareInterface || $serializer->emitsSelfLink();
     }
 
     /**
@@ -606,6 +619,7 @@ final class MetadataSource
             documentMeta: self::documentMetaDeclarer($resource ?? ($server->hasSerializerFor($type) ? $server->serializerFor($type) : null)),
             requestMeta: $resource ?? ($server->hasHydratorFor($type) ? $server->hydratorFor($type) : null),
             resourceMeta: $resource ?? ($server->hasSerializerFor($type) ? $server->serializerFor($type) : null),
+            emitsSelfLink: self::emitsSelfLink($server, $type),
         );
     }
 

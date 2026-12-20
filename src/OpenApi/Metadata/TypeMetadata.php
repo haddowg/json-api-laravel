@@ -24,6 +24,7 @@ use haddowg\JsonApi\OpenApi\Metadata\DeclaresRequestDocumentMeta;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresResourceClass;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresResourceLinks;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresResourceMeta;
+use haddowg\JsonApi\OpenApi\Metadata\DeclaresSelfLink;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresSingleton;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresSingularName;
 use haddowg\JsonApi\OpenApi\Metadata\DeclaresSortExample;
@@ -80,6 +81,8 @@ use haddowg\JsonApi\Serializer\DeclaresResourceMetaInterface;
  * Through {@see DeclaresRelatedOnly} it says whether `#[AsJsonApiResource(relatedOnly:)]`
  * declares the type serves no endpoint of its own, and through {@see DeclaresSingleton} whether
  * its resource or serializer declares it a singleton, served at `/{uriType}` with no `{id}`.
+ * Through {@see DeclaresSelfLink} it says whether its serializer renders the convention
+ * `self` link on its resource objects.
  *
  * Through {@see DeclaresDefaultSort} and {@see DeclaresSortExample} it carries the resource's
  * `defaultSort()` and `sortExample()`, which the projector shows as the `sort` example.
@@ -88,7 +91,7 @@ use haddowg\JsonApi\Serializer\DeclaresResourceMetaInterface;
  * serializer applies as a document's root, that no operation refuses `include`, that a
  * taken client id is a `409`, and that a hand-written hydrator never reads linkage.
  */
-final readonly class TypeMetadata implements DeclaresOperationExtensions, DeclaresNamedOperationExtensions, DeclaresSingularName, DeclaresOperationExamples, DeclaresAlwaysCounted, DeclaresResourceLinks, DeclaresActionLinks, DeclaresOperationScopes, DeclaresResourceClass, DeclaresDeprecation, DeclaresRelatedOnly, DeclaresDefaultSort, DeclaresSortExample, DeclaresIncludeSafeguards, DeclaresInclusionUnsupported, DeclaresClientIdCollisions, DeclaresHydratorCardinality, DeclaresSingleton, DeclaresDocumentMeta, DeclaresRequestDocumentMeta, DeclaresResourceMeta
+final readonly class TypeMetadata implements DeclaresOperationExtensions, DeclaresNamedOperationExtensions, DeclaresSingularName, DeclaresOperationExamples, DeclaresAlwaysCounted, DeclaresResourceLinks, DeclaresActionLinks, DeclaresOperationScopes, DeclaresResourceClass, DeclaresDeprecation, DeclaresRelatedOnly, DeclaresDefaultSort, DeclaresSortExample, DeclaresIncludeSafeguards, DeclaresInclusionUnsupported, DeclaresClientIdCollisions, DeclaresHydratorCardinality, DeclaresSingleton, DeclaresDocumentMeta, DeclaresRequestDocumentMeta, DeclaresResourceMeta, DeclaresSelfLink
 {
     /**
      * @param list<FieldInterface>            $fields
@@ -123,6 +126,7 @@ final readonly class TypeMetadata implements DeclaresOperationExtensions, Declar
      * @param ?int                            $maxIncludeDepth      the type's own maximum include depth, or null for the server's
      * @param bool                            $singleton            whether the type is a singleton, served at `/{uriType}` with no `{id}` segment
      * @param DeclaresDocumentMetaInterface|null $documentMeta       the resource or serializer declaring the type's top-level document meta, if any
+     * @param bool                            $emitsSelfLink        whether the type's resource objects carry the convention `self` link
      */
     public function __construct(
         private string $type,
@@ -171,7 +175,13 @@ final readonly class TypeMetadata implements DeclaresOperationExtensions, Declar
         // and 202 job documents.
         private ?object $requestMeta = null,
         private ?object $resourceMeta = null,
+        private bool $emitsSelfLink = true,
     ) {}
+
+    public function emitsSelfLink(): bool
+    {
+        return $this->emitsSelfLink;
+    }
 
     public function requestDocumentMeta(RequestMetaContext $context): iterable
     {
