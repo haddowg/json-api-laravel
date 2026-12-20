@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.33.0](https://github.com/haddowg/json-api-laravel/compare/v2.32.1...v2.33.0) (2026-12-20)
+
+
+### Features
+
+* describe relation writes and self links as the server serves them ([#398](https://github.com/haddowg/json-api-laravel/issues/398)) ([6bc03ba](https://github.com/haddowg/json-api-laravel/commit/6bc03ba3c26a9934fe959cfc613ffed8f293859f))
+
+
+### Bug Fixes
+
+* send a create's Location only when the type serves its fetch-one ([#399](https://github.com/haddowg/json-api-laravel/issues/399)) ([2b646b4](https://github.com/haddowg/json-api-laravel/commit/2b646b4532ce83e6c939f26514ab034bc97f9096))
+
 ## [2.32.1](https://github.com/haddowg/json-api-laravel/compare/v2.32.0...v2.32.1) (2026-12-16)
 
 
