@@ -196,8 +196,8 @@ use Psr\Log\LoggerInterface;
  * persister for a blank instance, lets core's per-type hydrator populate it from the
  * request document (allow-list hydration — an undeclared attribute is dropped; a wrong
  * `type` is core's `409`, a forbidden client `data.id` core's `403`), commits it through
- * the persister, and renders the created resource as `201` + a `Location` header equal to
- * the resource's own `links.self` (core's docs/links-and-meta.md). Update loads the target (a miss is a
+ * the persister, and renders the created resource as `201`, with a `Location` header naming
+ * the resource's fetch-one URL when the type serves one. Update loads the target (a miss is a
  * `404`), hydrates the incoming partial onto it, commits, and renders `200`. Delete loads
  * the target (a miss is a `404`), removes it, and renders `204`.
  *
@@ -655,6 +655,26 @@ final class CrudOperationHandler implements OperationHandlerInterface
         }
 
         return $exposed;
+    }
+
+    /**
+     * Whether `$type` exposes its fetch-one operation on `$server`, so `/{uriType}/{id}` is
+     * a route. Without discovery, or for a type it doesn't describe, the allow-list is
+     * unknown and the answer is yes.
+     */
+    private function servesFetchOne(string $server, string $type): bool
+    {
+        if ($this->discovery === null) {
+            return true;
+        }
+
+        foreach ([...$this->discovery->resourcesFor($server), ...$this->discovery->serializersFor($server)] as $descriptor) {
+            if ($descriptor->type === $type) {
+                return $descriptor->exposes(Operation::FetchOne);
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2343,16 +2363,17 @@ final class CrudOperationHandler implements OperationHandlerInterface
         $this->loadRelations($server, [$entity], $type, $request);
         $this->applyRelationshipCounts($server, $type, [$entity], $request);
 
-        // The Location uses the resource's URI segment (its uriType), so it matches the
-        // route a client GETs; a bare pair falls back to the type. It is resolved from
-        // the request the SAME way the body's links are, so the Location and the created
-        // resource's own `links.self` stay equal (core's docs/links-and-meta.md).
-        $uriType = $server->hasResourceFor($type) ? $server->resourceFor($type)->uriType() : $type;
-        $baseUri = RequestBaseUri::resolve($server->baseUri(), $request->getUri());
-
         $response = DataResponse::fromResource($entity, $this->pivotRendering($server)->serializerFor($type))
-            ->withStatus(201)
-            ->withHeader('Location', $baseUri . '/' . $uriType . '/' . $serializer->getId($entity));
+            ->withStatus(201);
+
+        // The Location names the fetch-one route, so a type that serves none sends no
+        // header. It uses the resource's URI segment (its uriType), a bare pair falling
+        // back to the type, on the base the body's links are built on.
+        if ($this->servesFetchOne($serverName, $type)) {
+            $uriType = $server->hasResourceFor($type) ? $server->resourceFor($type)->uriType() : $type;
+            $baseUri = RequestBaseUri::resolve($server->baseUri(), $request->getUri());
+            $response = $response->withHeader('Location', $baseUri . '/' . $uriType . '/' . $serializer->getId($entity));
+        }
 
         // After-create then after-save lifecycle hooks (post-commit) may replace the
         // 201; after-save fires last, so it has the final word. Under an active Atomic
