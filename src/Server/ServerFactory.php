@@ -75,6 +75,7 @@ final class ServerFactory
      * @param array<class-string<AbstractResource>, class-string<\haddowg\JsonApi\Hydrator\HydratorInterface>>     $hydratorOverrides   per-resource hydrator overrides keyed by resource class
      * @param list<ProfileInterface>                                                                                $profiles            the JSON:API profiles this server registers, in order (`jsonapi.profiles`; default {@see self::DEFAULT_PROFILES})
      * @param list<string>                                                                                          $relatedOnlyTypes    the types this server serves only as related, included or action input types
+     * @param list<string>                                                                                          $typesWithoutFetchOne the types this server registers whose operations leave out fetch-one
      */
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
@@ -164,6 +165,7 @@ final class ServerFactory
         // Whether a create or update body that sends a read-only relationship is refused
         // with a `403` (`reject_read_only_relationships`); false ignores such relationships.
         private readonly bool $rejectReadOnlyRelationships = false,
+        private readonly array $typesWithoutFetchOne = [],
     ) {}
 
     /**
@@ -194,6 +196,9 @@ final class ServerFactory
             // Related-only types serve no endpoint of their own, so core renders no
             // link to one on their resources or relationship objects.
             ->withRelatedOnlyTypes(...$this->relatedOnlyTypes)
+            // A resource's `self` names its fetch-one route, so core renders none for a
+            // type whose operations leave fetch-one out.
+            ->withoutFetchOne(...$this->typesWithoutFetchOne)
             ->withRelationAuthorizer($this->relationAuthorizer)
             // Localizes/overrides each error's title/detail per its stable code through
             // the Laravel translator; null renders core's inline English copy.

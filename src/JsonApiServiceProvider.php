@@ -90,6 +90,7 @@ use haddowg\JsonApiLaravel\OpenApi\Metadata\TagNameResolver;
 use haddowg\JsonApiLaravel\OpenApi\OpenApiDocumentUrls;
 use haddowg\JsonApiLaravel\Operation\CrudOperationHandler;
 use haddowg\JsonApiLaravel\Operation\DocumentMetaResolver;
+use haddowg\JsonApiLaravel\Operation\Operation;
 use haddowg\JsonApiLaravel\Operation\RequestMetaResolver;
 use haddowg\JsonApiLaravel\Operation\TargetResolver;
 use haddowg\JsonApiLaravel\Routing\JsonApiRoute;
@@ -1052,8 +1053,12 @@ final class JsonApiServiceProvider extends ServiceProvider
                 $serializerOverrides = [];
                 $hydratorOverrides = [];
                 $relatedOnlyTypes = [];
+                $typesWithoutFetchOne = [];
                 foreach ($discovery->resourcesFor($server) as $descriptor) {
                     $resourceClasses[] = $descriptor->class;
+                    if ($descriptor->type !== '' && !$descriptor->exposes(Operation::FetchOne)) {
+                        $typesWithoutFetchOne[] = $descriptor->type;
+                    }
                     if ($descriptor->relatedOnly) {
                         $relatedOnlyTypes[] = $descriptor->type;
                     }
@@ -1073,6 +1078,9 @@ final class JsonApiServiceProvider extends ServiceProvider
                 $standaloneSerializers = [];
                 foreach ($discovery->serializersFor($server) as $descriptor) {
                     $standaloneSerializers[$descriptor->type] = $descriptor->class;
+                    if ($descriptor->type !== '' && !$descriptor->exposes(Operation::FetchOne)) {
+                        $typesWithoutFetchOne[] = $descriptor->type;
+                    }
                 }
                 $standaloneHydrators = [];
                 foreach ($discovery->hydratorsFor($server) as $descriptor) {
@@ -1134,6 +1142,7 @@ final class JsonApiServiceProvider extends ServiceProvider
                         : null,
                     $relatedOnlyTypes,
                     ReadOnlyRelationshipsConfig::forServer(config('jsonapi.reject_read_only_relationships'), $serversConfig, $server),
+                    $typesWithoutFetchOne,
                 );
             }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Serializer;
 
+use haddowg\JsonApi\Resource\DeclaresFetchOneTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresRelatedOnlyTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresSingletonTypesInterface;
 use haddowg\JsonApi\Resource\ProvidesOutputTimezoneInterface;
@@ -32,7 +33,7 @@ use haddowg\JsonApi\Serializer\SerializerInterface;
  * the server's authorizer, links to no endpoint a related-only type lacks and links a
  * singleton's endpoints at its type's path.
  */
-final class PivotSubstitutingResolver implements SerializerResolverInterface, ProvidesOutputTimezoneInterface, ProvidesRelationAuthorizerInterface, RejectsReadOnlyAttributesInterface, RejectsReadOnlyRelationshipsInterface, DeclaresRelatedOnlyTypesInterface, DeclaresSingletonTypesInterface, ProvidesResourcesInterface
+final class PivotSubstitutingResolver implements SerializerResolverInterface, ProvidesOutputTimezoneInterface, ProvidesRelationAuthorizerInterface, RejectsReadOnlyAttributesInterface, RejectsReadOnlyRelationshipsInterface, DeclaresRelatedOnlyTypesInterface, DeclaresFetchOneTypesInterface, DeclaresSingletonTypesInterface, ProvidesResourcesInterface
 {
     use ForwardsResolverSeams;
 

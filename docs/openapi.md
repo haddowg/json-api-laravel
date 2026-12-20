@@ -856,9 +856,11 @@ listed there by its name. So is an action the resource links with an
 the album's `store` above, is listed by its name too, with its description and its `meta`
 members, and shows up in the operation examples.
 
-A type that [opts out of its `self` link](resources.md#object-aware-gettype-and-the-self-link-opt-out)
-can't extend `ResourceLinks`, which lists `self`. Its `<Type>ResourceLinks` is an object of
-its own, holding its named links and no `self`, and it gets one even with no named link:
+A type whose resources carry no `self` link can't extend `ResourceLinks`, which lists `self`.
+That is a type that [opts out of it](resources.md#object-aware-gettype-and-the-self-link-opt-out),
+one whose [operations leave out fetch-one](resources.md#restricting-operations), or a
+[related-only](resources.md#related-only-types) type. Its `<Type>ResourceLinks` is an object
+of its own, holding its named links and no `self`, and it gets one even with no named link:
 
 ```json
 "DevicesResourceLinks": {
@@ -869,10 +871,12 @@ its own, holding its named links and no `self`, and it gets one even with no nam
 ```
 
 The examples that show one of its resource objects leave `self` out as well. The type keeps
-its paths and its relationship links. A document describing such a type declares the
-self-link opt-out tier in its `x-generator` contract stamp. A
-[related-only](resources.md#related-only-types) type is described the same way whatever its
-`emitsSelfLink()` says, and doesn't raise the stamp for it.
+its paths and its relationship links. A document describing a type with paths of its own
+and no `self` declares the self-link opt-out tier in its `x-generator` contract stamp. A
+type that serves no endpoint, such as a related-only one, doesn't raise the stamp.
+
+A create's `201` documents its `Location` header only for a type that serves fetch-one, as
+the [response sends it](resources.md#restricting-operations).
 
 `artisan optimize` writes a small map of each document's operations beside it, which is all
 a request reads to resolve a `describedby`. Without it, a request reads the operations from

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Serializer;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\DeclaresFetchOneTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresRelatedOnlyTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresSingletonTypesInterface;
 use haddowg\JsonApi\Resource\ProvidesOutputTimezoneInterface;
@@ -24,8 +25,8 @@ use haddowg\JsonApi\Serializer\ResourceLinkContributorInterface;
 /**
  * Passes every seam of a {@see SerializerResolverInterface} other than serializer resolution
  * through to the resolver it decorates: the request-scoped relationship seams, the output
- * timezone, the relation authorizer, the registered resources and the related-only and
- * singleton types, so a
+ * timezone, the relation authorizer, the registered resources and the related-only,
+ * fetch-one and singleton types, so a
  * relationship built through the decorator renders exactly as one built through the server.
  *
  * @phpstan-require-implements SerializerResolverInterface
@@ -92,6 +93,13 @@ trait ForwardsResolverSeams
         $inner = $this->decorated();
 
         return $inner instanceof DeclaresRelatedOnlyTypesInterface && $inner->isRelatedOnly($type);
+    }
+
+    public function servesFetchOne(string $type): bool
+    {
+        $inner = $this->decorated();
+
+        return !$inner instanceof DeclaresFetchOneTypesInterface || $inner->servesFetchOne($type);
     }
 
     public function isSingleton(string $type): bool

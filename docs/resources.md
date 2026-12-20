@@ -67,10 +67,21 @@ use haddowg\JsonApiLaravel\Operation\Operation;
 Only the allowed operations get a route; the rest 404. The `public-profiles` type in the
 example is read-only this way.
 
-A create answers `201` with a `Location` header of `{base}/{uriType}/{id}` only when the type
-allows `Operation::FetchOne`, so the header never names a URL nothing serves. A type that
-[opts out of its `self` link](#object-aware-gettype-and-the-self-link-opt-out) and allows
-`FetchOne` keeps the header.
+A resource's `self` link and a create's `Location` header both name the fetch-one route,
+`{base}/{uriType}/{id}`, so neither names a URL nothing serves:
+
+- A type that doesn't allow `Operation::FetchOne`, such as one that can only be created or
+  only listed, renders no `self` link on its resources. That holds wherever they appear: as
+  primary data, in a collection, as a related or included resource, and in an
+  [Atomic Operations](atomic-operations.md) result. Its relationship objects keep their
+  `self` and `related` links, and a `self` returned from `getLinks()` still renders.
+- A create answers `201` with a `Location` header only when the type allows
+  `Operation::FetchOne`. A type that
+  [opts out of its `self` link](#object-aware-gettype-and-the-self-link-opt-out) and allows
+  `FetchOne` keeps the header.
+
+The [OpenAPI document](openapi.md#links-and-describedby) describes such a type without a
+`self` link.
 
 ### Related-only types
 
@@ -471,6 +482,9 @@ public function emitsSelfLink(): bool
 The [OpenAPI document](openapi.md#links-and-describedby) follows: the type gets a
 `<Type>ResourceLinks` component with no `self`, and its example resource objects show none.
 A standalone serializer opts out by implementing core's `SelfLinkAwareInterface`.
+
+A type renders a `self` link only when it [allows fetch-one](#restricting-operations), isn't
+[related-only](#related-only-types) and hasn't opted out here.
 
 ## Declared links
 
