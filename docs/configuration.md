@@ -345,9 +345,9 @@ links on the request origin plus the matched route's prefix, so a request to
 `https://tenant.example/api/albums/1` renders `https://tenant.example/api/albums/1` as both
 the resource and the document `self`, and pagination links read
 `https://tenant.example/api/albums?page[number]=2…` with the prefix once. Relationship,
-related, included and error links, and the `Location` of a created resource, use the same
-base. Each server follows its own prefix, so `default` under `api` and `admin` under
-`admin` each link under their own.
+related, included and error links, and the `Location` of a created resource when its type
+serves a fetch-one, use the same base. Each server follows its own prefix, so `default`
+under `api` and `admin` under `admin` each link under their own.
 
 A prefix with route parameters (`'prefix' => '{tenant}/api'`) works too: the parameters
 come from the matched route, so `/acme/api/albums/1` links under `/acme/api`. An app served

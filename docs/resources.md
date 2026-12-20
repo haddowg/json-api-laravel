@@ -67,6 +67,11 @@ use haddowg\JsonApiLaravel\Operation\Operation;
 Only the allowed operations get a route; the rest 404. The `public-profiles` type in the
 example is read-only this way.
 
+A create answers `201` with a `Location` header of `{base}/{uriType}/{id}` only when the type
+allows `Operation::FetchOne`, so the header never names a URL nothing serves. A type that
+[opts out of its `self` link](#object-aware-gettype-and-the-self-link-opt-out) and allows
+`FetchOne` keeps the header.
+
 ### Related-only types
 
 An empty `operations` list means all five, so it can't say "none". Some types need no

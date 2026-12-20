@@ -54,7 +54,9 @@ JsonApi::persister(new EloquentDataPersister($modelByType), priority: -128);
 priority (`0`) shadows it, and it in turn shadows the `-256` auto pair.
 
 The provider owns the base query per type; the persister owns create/update/delete inside a
-`DB::transaction`, returning `201` + `Location` on create, `200` on update, `204` on delete.
+`DB::transaction`, returning `201` on create, `200` on update, `204` on delete. The `201`
+carries a `Location` naming the created resource when the type
+[serves its fetch-one](resources.md#restricting-operations).
 Each of those nests as a savepoint in the transaction the package opens around the whole write
 through the persister's `beginTransaction()`, so a row a Before* listener saved rolls back with
 it (see [lifecycle](lifecycle.md#the-writes-transaction)). `rollback()` returns the connection
