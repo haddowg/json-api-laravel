@@ -43,6 +43,10 @@ capability-composition witness.
 `#[AsJsonApiSerializer]` takes `type`, `operations` (empty = serialize-only), `server`, and
 `tags`.
 
+A serializer that doesn't allow `Operation::FetchOne`, a serialize-only one included,
+[renders no `self` link](resources.md#restricting-operations) on its resources, since no
+route serves one.
+
 ## A standalone hydrator (no resource)
 
 The write half is registered the same way: `#[AsJsonApiHydrator]` on a class implementing

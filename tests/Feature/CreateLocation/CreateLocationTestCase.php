@@ -81,8 +81,8 @@ abstract class CreateLocationTestCase extends Orchestra
         $response->assertHeaderMissing('Location');
         $id = $response->json('data.id');
         self::assertIsString($id);
-        // The resource object still carries the convention self link.
-        self::assertSame('http://localhost/api/clReceipts/' . $id, $response->json('data.links.self.href'));
+        // Nothing serves the resource, so it carries no self link either.
+        self::assertNull($response->json('data.links'));
         $this->jsonApi()->get('/api/clReceipts/' . $id)->assertNotFound();
     }
 

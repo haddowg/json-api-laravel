@@ -135,6 +135,34 @@ abstract class RelationshipWriteConformanceTestCase extends Orchestra
         self::assertSame(['2', '3', '4'], $this->linkageIds($this->readRel('/api/playlists/1/relationships/orderedTracks')));
     }
 
+    #[Test]
+    #[Group('spec:updating-relationships')]
+    public function addingAnAttachedMemberUpdatesTheSuppliedPivotFieldsInPlace(): void
+    {
+        // Track 1 is in playlist 1 at position 1 / weight 1 / added_at 2024-01-01. The add
+        // sends only its weight, and tries to move the read-only addedAt.
+        $response = $this->writeManyRel('POST', '/api/playlists/1/relationships/orderedTracks', [
+            ['type' => 'tracks', 'id' => '1', 'meta' => ['pivot' => ['weight' => 99, 'addedAt' => '2030-01-01T00:00:00+00:00']]],
+        ]);
+        $response->assertOk();
+
+        $read = $this->readRel('/api/playlists/1/orderedTracks');
+        $read->assertOk();
+        self::assertSame(['1', '2', '3', '4'], $this->linkageIds($read));
+
+        /** @var list<array<string, mixed>> $data */
+        $data = $read->json('data');
+        self::assertSame(
+            ['position' => 1, 'weight' => 99, 'addedAt' => '2024-01-01T00:00:00+00:00'],
+            $this->pivotOf($data, '1'),
+        );
+        // The members the add did not name keep their rows.
+        self::assertSame(
+            ['position' => 2, 'weight' => 2, 'addedAt' => '2024-01-02T00:00:00+00:00'],
+            $this->pivotOf($data, '2'),
+        );
+    }
+
     // --- pivot merge-before-validate (422 before persist, never a DB 500) -------
 
     #[Test]

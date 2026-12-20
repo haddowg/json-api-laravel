@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Serializer;
 
+use haddowg\JsonApi\Resource\DeclaresFetchOneTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresRelatedOnlyTypesInterface;
 use haddowg\JsonApi\Resource\DeclaresSingletonTypesInterface;
 use haddowg\JsonApi\Resource\Field\BelongsToMany;
@@ -33,7 +34,7 @@ use haddowg\JsonApi\Serializer\SerializerInterface;
  * `$storedPivotOf` reads. A polymorphic relation passes this resolver on to each of its
  * types, and so does a `MorphTo` or `MorphToMany` declared with `identifiedBy()`.
  */
-final class PivotRenderingResolver implements SerializerResolverInterface, ProvidesOutputTimezoneInterface, ProvidesRelationAuthorizerInterface, RejectsReadOnlyAttributesInterface, RejectsReadOnlyRelationshipsInterface, DeclaresRelatedOnlyTypesInterface, DeclaresSingletonTypesInterface, ProvidesResourcesInterface
+final class PivotRenderingResolver implements SerializerResolverInterface, ProvidesOutputTimezoneInterface, ProvidesRelationAuthorizerInterface, RejectsReadOnlyAttributesInterface, RejectsReadOnlyRelationshipsInterface, DeclaresRelatedOnlyTypesInterface, DeclaresFetchOneTypesInterface, DeclaresSingletonTypesInterface, ProvidesResourcesInterface
 {
     use ForwardsResolverSeams;
 
