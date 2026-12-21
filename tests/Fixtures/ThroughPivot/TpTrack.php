@@ -41,4 +41,12 @@ final class TpTrack extends Model
     {
         return $this->playlists();
     }
+
+    /**
+     * @return BelongsToMany<TpPlaylist, $this, TpEntry>
+     */
+    public function pagedPlaylists(): BelongsToMany
+    {
+        return $this->playlists();
+    }
 }
