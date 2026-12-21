@@ -69,13 +69,6 @@ final class EloquentAlternateKeyConformanceTest extends AlternateKeyConformanceT
     }
 
     #[Test]
-    public function anEncodedAlternateKeyFiltersByItsDecodedValue(): void
-    {
-        self::assertSame(['venue-hall'], $this->ids('/api/ak-venues?filter[id]=venue-hall'));
-        self::assertSame([], $this->ids('/api/ak-venues?filter[id]=hall'));
-    }
-
-    #[Test]
     public function theScopeAdmitsADecodedAlternateKeyAPairStores(): void
     {
         self::assertSame(['6'], $this->ids('/api/ak-pins?filter[item][type]=ak-venues'));

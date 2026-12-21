@@ -102,25 +102,31 @@ abstract class AlternateKeyConformanceTestCase extends Orchestra
     }
 
     #[Test]
+    public function anEncodedAlternateKeyFiltersByItsDecodedValue(): void
+    {
+        self::assertSame(['venue-hall'], $this->ids('/api/ak-venues?filter[id]=venue-hall'));
+        // A value the encoder can't decode is compared as sent, as for an encoded primary key.
+        self::assertSame(['venue-hall'], $this->ids('/api/ak-venues?filter[id]=hall'));
+        self::assertSame([], $this->ids('/api/ak-venues?filter[id]=venue-cellar'));
+    }
+
+    #[Test]
+    public function aSortableIdSortsAsIdByTheAlternateKey(): void
+    {
+        $visible = AkFixtures::ADA . ',' . AkFixtures::BIX . ',' . AkFixtures::CY;
+        // Identifiers order Cy, Ada, Bix; primary keys order Ada, Bix, Cy.
+        self::assertSame([AkFixtures::CY, AkFixtures::ADA, AkFixtures::BIX], $this->ids('/api/ak-artists?filter[id]=' . $visible . '&sort=id'));
+        self::assertSame([AkFixtures::BIX, AkFixtures::ADA, AkFixtures::CY], $this->ids('/api/ak-artists?filter[id]=' . $visible . '&sort=-id'));
+        self::assertSame(400, $this->handle('/api/ak-artists?sort=identifier')->getStatusCode());
+        self::assertSame([AkFixtures::CY, AkFixtures::ADA, AkFixtures::BIX], $this->walk('/api/ak-paged-artists?page[size]=1&sort=id'));
+        self::assertSame([AkFixtures::BIX, AkFixtures::ADA, AkFixtures::CY], $this->walk('/api/ak-paged-artists?page[size]=1&sort=-id'));
+    }
+
+    #[Test]
     public function cursorPagesOfAnAlternateKeyTypeWalkEveryRowOnce(): void
     {
-        foreach (['', '&sort=-name'] as $sort) {
-            $seen = [];
-            $path = '/api/ak-paged-artists?page[size]=1' . $sort;
-            for ($page = 0; $page < 5 && $path !== null; ++$page) {
-                $document = $this->document($path);
-                foreach (\is_array($document['data'] ?? null) ? $document['data'] : [] as $row) {
-                    $seen[] = \is_array($row) && \is_string($row['id'] ?? null) ? $row['id'] : '';
-                }
-                $links = \is_array($document['links'] ?? null) ? $document['links'] : [];
-                $next = $links['next'] ?? null;
-                $next = \is_array($next) ? $next['href'] ?? null : $next;
-                $path = \is_string($next) ? (string) \strstr($next, '/api/') : null;
-            }
-
-            $expected = $sort === '' ? $this->sorted([AkFixtures::ADA, AkFixtures::BIX, AkFixtures::CY]) : [AkFixtures::CY, AkFixtures::BIX, AkFixtures::ADA];
-            self::assertSame($expected, $sort === '' ? $this->sorted($seen) : $seen, $sort);
-        }
+        self::assertSame($this->sorted([AkFixtures::ADA, AkFixtures::BIX, AkFixtures::CY]), $this->sorted($this->walk('/api/ak-paged-artists?page[size]=1')));
+        self::assertSame([AkFixtures::CY, AkFixtures::BIX, AkFixtures::ADA], $this->walk('/api/ak-paged-artists?page[size]=1&sort=-name'));
     }
 
     #[Test]
@@ -350,6 +356,28 @@ abstract class AlternateKeyConformanceTestCase extends Orchestra
             $this->sorted($this->includedKeys($this->document('/api/ak-playlists/2?include=entries'))),
         );
         $this->assertStoredEntries(2, [['ak-artists', '1', AkFixtures::ADA], ['ak-albums', '3', AkFixtures::album(3)]]);
+    }
+
+    /**
+     * The ids of every cursor page from `$path` on, following `links.next`.
+     *
+     * @return list<string>
+     */
+    protected function walk(string $path): array
+    {
+        $seen = [];
+        for ($page = 0; $page < 6 && $path !== null; ++$page) {
+            $document = $this->document($path);
+            foreach (\is_array($document['data'] ?? null) ? $document['data'] : [] as $row) {
+                $seen[] = \is_array($row) && \is_string($row['id'] ?? null) ? $row['id'] : '';
+            }
+            $links = \is_array($document['links'] ?? null) ? $document['links'] : [];
+            $next = $links['next'] ?? null;
+            $next = \is_array($next) ? $next['href'] ?? null : $next;
+            $path = \is_string($next) ? (string) \strstr($next, '/api/') : null;
+        }
+
+        return $seen;
     }
 
     protected static function visibleAlbums(): string

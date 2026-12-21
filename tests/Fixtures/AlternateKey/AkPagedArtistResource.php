@@ -21,7 +21,7 @@ final class AkPagedArtistResource extends AbstractResource
     public function fields(): array
     {
         return [
-            Id::make('identifier'),
+            Id::make('identifier')->sortable(),
             Str::make('name'),
         ];
     }

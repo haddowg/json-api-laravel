@@ -23,7 +23,7 @@ final class AkArtistResource extends AbstractResource
     public function fields(): array
     {
         return [
-            Id::make('identifier')->allowClientId(),
+            Id::make('identifier')->allowClientId()->sortable(),
             Str::make('name'),
             HasMany::make('albums', 'ak-albums')->readOnly()->withData(),
             HasMany::make('reviews', 'ak-reviews', 'artistId')->withData()->countable(),
@@ -43,8 +43,6 @@ final class AkArtistResource extends AbstractResource
     {
         return [
             SortByField::make('name'),
-            // The id sort names the column its Id reads.
-            SortByField::make('id', 'identifier'),
         ];
     }
 

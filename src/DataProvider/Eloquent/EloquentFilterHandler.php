@@ -1585,9 +1585,11 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         // The type's alternate key compares the values its wire ids decode to.
         $alternate = $this->type !== null ? $this->keys?->column($this->type) : null;
         if ($alternate !== null && $this->pivot === null && !$this->rows && ($filter->column === $alternate || $filter->column === $model->qualifyColumn($alternate))) {
-            return $this->decodedLeaf
-                ? StoredIdForms::forms(null, $members)
-                : $this->keys->storedForms($this->type, $model, $alternate, $members);
+            // Core decodes each id as the in-memory witness does, keeping one its encoder
+            // can't decode as sent; the column's cast then stores it.
+            $values = $this->decodedLeaf ? $members : $filter->storageIds($members);
+
+            return StoredIdForms::forms(null, \array_map(static fn(mixed $value): mixed => StoredKey::of($model, $alternate, $value), $values));
         }
         if ($this->decodedLeaf || !$this->isKeyOf($model, $filter->column)) {
             return $members;
