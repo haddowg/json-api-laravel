@@ -36,6 +36,8 @@ final class TrackResource extends AbstractResource
             Integer::make('mix')->nullable(),
             Integer::make('master')->nullable(),
             BelongsTo::make('album', 'mfAlbums')->nullable(),
+            BelongsTo::make('previous', 'mfTracks')->nullable(),
+            BelongsTo::make('original', 'mfTracks')->nullable(),
         ];
     }
 
@@ -45,12 +47,23 @@ final class TrackResource extends AbstractResource
             WhereColumn::make('mix', '<>', 'master', 'unmastered'),
             WhereColumn::make('title', '>', 'name', 'afterLabel')->through('album.label'),
             WhereColumn::make('title', '<', 'name', 'beforeLabel')->through('album.label'),
+            // The label's imprint is its name, stored in the same column.
+            WhereColumn::make('title', '>', 'imprint', 'afterImprint')->through('album.label'),
+            // Each path comes back to the tracks table, on its second hop and on its first.
+            WhereColumn::make('title', '=', 'title', 'namedAsLead')->through('album.lead'),
+            WhereColumn::make('title', '>', 'title', 'afterPrevious')->through('previous'),
+            // Two relations compare the related tracks, as their foreign keys do.
+            WhereColumn::make('previous', '=', 'original', 'followsOriginal'),
+            WhereColumn::make('previous', '<>', 'original', 'awayFromOriginal'),
             WhereMatches::make('orphaned', [WhereNull::make('orphan', 'album_id')]),
             WhereAny::make('orphanedOr', WhereMatches::make('orphanedToggle', [WhereNull::make('orphan', 'album_id')])),
             WhereMatches::make('remixed', [WhereColumn::make('mix', '!=', 'master')]),
             WhereMatches::make('archivedAlbum', [WhereNotNull::make('archived', 'archived')->through('album')]),
             WhereMatches::make('labelVisible', [WhereHas::make('labelled', 'label')->through('album')]),
             WhereMatches::make('namedAfterLabel', [WhereColumn::make('title', '>', 'name')->through('album.label')]),
+            WhereMatches::make('leadTrack', [WhereColumn::make('title', '=', 'title')->through('album.lead')]),
+            // Eloquent-only: the in-memory witness refuses it.
+            WhereMatches::make('mixedLate', [new MixedAfterTake(1)]),
             WhereMatches::make('blueOrOrphan', [
                 WhereAny::make(
                     'either',

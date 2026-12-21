@@ -22,7 +22,13 @@ final class QueryOrderedSortConformanceServiceProvider extends ServiceProvider
         JsonApi::discover([\dirname(__DIR__) . '/QueryOrderedSorts']);
 
         JsonApi::provider(
-            new EloquentDataProvider(['scoreTeams' => ScoreTeam::class, 'scoreLeagues' => ScoreLeague::class, 'scoreDivisions' => ScoreDivision::class]),
+            new EloquentDataProvider([
+                'scoreTeams' => ScoreTeam::class,
+                'scoreLeagues' => ScoreLeague::class,
+                'scoreDivisions' => ScoreDivision::class,
+                'scoreCups' => ScoreLeague::class,
+                'scoreConferences' => ScoreDivision::class,
+            ]),
             priority: -128,
         );
     }

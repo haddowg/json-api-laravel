@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string  $title
  * @property ?int    $label_id
  * @property ?string $archived
+ * @property ?int    $lead_id
  */
 final class Album extends Model
 {
@@ -31,6 +32,14 @@ final class Album extends Model
     public function label(): BelongsTo
     {
         return $this->belongsTo(Label::class);
+    }
+
+    /**
+     * @return BelongsTo<Track, $this>
+     */
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Track::class, 'lead_id');
     }
 
     /**

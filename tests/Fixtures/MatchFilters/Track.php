@@ -16,6 +16,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ?int   $mix
  * @property ?int   $master
  * @property ?int   $album_id
+ * @property ?int   $previous_id
+ * @property ?int   $original_id
  */
 final class Track extends Model
 {
@@ -34,5 +36,25 @@ final class Track extends Model
     public function album(): BelongsTo
     {
         return $this->belongsTo(Album::class);
+    }
+
+    /**
+     * The track played before this one.
+     *
+     * @return BelongsTo<Track, $this>
+     */
+    public function previous(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'previous_id');
+    }
+
+    /**
+     * The recording this track is a take of.
+     *
+     * @return BelongsTo<Track, $this>
+     */
+    public function original(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'original_id');
     }
 }

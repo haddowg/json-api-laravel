@@ -32,6 +32,8 @@ abstract class WhereMatchesConformanceTestCase extends Orchestra
         // Track 3's label is hidden, so it falls under false.
         'labelVisible' => ['1', '2', '4'],
         'namedAfterLabel' => ['1', '2', '4'],
+        // Only the lead track itself is titled as its album's lead.
+        'leadTrack' => ['2'],
         'blueOrOrphan' => ['1', '2', '5'],
     ];
 
@@ -120,6 +122,33 @@ abstract class WhereMatchesConformanceTestCase extends Orchestra
         self::assertSame(['1', '2', '4'], $this->trackIds('filter[afterLabel]'));
         // Only Moonlight sorts before its label, Verve, which is hidden.
         self::assertSame([], $this->trackIds('filter[beforeLabel]'));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function aColumnComparedThroughAPathReadsTheColumnTheReachedFieldIsStoredIn(): void
+    {
+        self::assertSame(['1', '2', '4'], $this->trackIds('filter[afterImprint]'));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function twoRelationsCompareTheRelatedRowsAsTheirForeignKeysDo(): void
+    {
+        // Track 4 follows its original, track 1; track 6 follows track 4, a take of track 1.
+        self::assertSame(['4'], $this->trackIds('filter[followsOriginal]'));
+        // Track 3 has an original but follows nothing, so it is unknown and matches neither.
+        self::assertSame(['6'], $this->trackIds('filter[awayFromOriginal]'));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function aPathBackToTheRowsOwnTypeComparesTheRowItStartedFrom(): void
+    {
+        // Album 1's lead is track 2, so of its tracks only track 2 is titled as the lead.
+        self::assertSame(['2'], $this->trackIds('filter[namedAsLead]'));
+        // So What sorts after Blue in Green, which it follows, and Outro before So What.
+        self::assertSame(['4'], $this->trackIds('filter[afterPrevious]'));
     }
 
     /**

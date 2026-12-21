@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Server;
 
 use haddowg\JsonApi\Collection\LinkRows\LinkRowQuery;
+use haddowg\JsonApi\Collection\LinkRows\LinkRowQueryInterface;
 use haddowg\JsonApi\OpenApi\Metadata\ActionDeclarations;
 use haddowg\JsonApi\OpenApi\ProjectedTypes;
 use haddowg\JsonApi\OpenApi\RelatedTypeNotRegistered;
@@ -38,6 +39,7 @@ use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\AppliesToEloquentQueryBuilder;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentFilterHandler;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\OrdersEloquentQueryBuilder;
 use haddowg\JsonApiLaravel\DataProvider\KeysCursorSortsInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
@@ -132,8 +134,9 @@ use Psr\Log\LoggerInterface;
  *    provider other than the Eloquent one that declares an
  *    {@see AppliesToEloquentQueryBuilder} filter or an {@see OrdersEloquentQueryBuilder} sort
  *    logs a warning naming the filter or sort and the type: no other provider applies them,
- *    so a request using one is a `500`. It is a warning rather than a problem because a
- *    custom provider may apply them itself.
+ *    so a request using one is a `500`. An identified `MorphToMany`'s are checked against
+ *    what reads its link rows. It is a warning rather than a problem because a custom
+ *    provider may apply them itself.
  *  - **A column comparison compares columns of the model.** A {@see WhereColumn} on a type
  *    an Eloquent model serves names columns of its table: both, or with a path only the
  *    first, since the second is checked on the model the path reaches.
@@ -705,10 +708,15 @@ final class ServableResourceWarmer
 
     /**
      * Logs a warning for each Eloquent-only filter or sort `$type` declares, its relations'
-     * included, when the provider serving the type they run against is not the Eloquent one:
-     * an {@see AppliesToEloquentQueryBuilder} filter, at any depth of a group, and an
+     * included, when what runs it is not the Eloquent provider: an
+     * {@see AppliesToEloquentQueryBuilder} filter, at any depth of a group, and an
      * {@see OrdersEloquentQueryBuilder} sort. Another provider raises a `500` for them unless
      * it applies them itself.
+     *
+     * A relation's run on its related type's provider. An identified `MorphToMany`'s run on
+     * its link rows instead, whatever its related types: on `$type`'s provider when the
+     * relation declares the rows' fields, else in memory, and a `queriedBy()` closure applies
+     * its own. Any other relation to several types takes no query, so it runs none.
      */
     private function warnEloquentOnlyCriteria(string $serverName, string $type): void
     {
@@ -725,6 +733,13 @@ final class ServableResourceWarmer
         $sortsOf = static fn(SortDirective $directive): SortInterface => $directive->sort;
         $declared = [[$type, null, [...$resource->allFilters(), ...$resource->allSorts(), ...\array_map($sortsOf, $resource->defaultSort())]]];
         foreach ($this->types->relationsFor($server, $type) as $relation) {
+            if ($relation instanceof MorphToMany && ($relation->storesIdentifiers() || $relation->isQueried())) {
+                if (!$relation->isQueried()) {
+                    $this->warnEloquentOnlyLinkRowCriteria($serverName, $type, $relation);
+                }
+
+                continue;
+            }
             if (\count($relation->relatedTypes()) === 1) {
                 $defaults = $relation instanceof DefaultSortedRelationInterface ? $relation->defaultSort() : [];
                 $declared[] = [$relation->relatedTypes()[0], $relation, [...$relation->allFilters(), ...$relation->sorts(), ...\array_map($sortsOf, $defaults)]];
@@ -748,6 +763,48 @@ final class ServableResourceWarmer
                     $provider::class,
                 ), ['type' => $type, 'server' => $serverName]);
             }
+        }
+    }
+
+    /**
+     * Logs a warning for each Eloquent-only filter or sort an identified `MorphToMany` of
+     * `$type` runs on its link rows somewhere the Eloquent provider doesn't query them. Its
+     * endpoints filter and sort the rows through `$type`'s provider when the relation declares
+     * their fields, else in memory. The first page that renders with a parent is sorted in
+     * memory by the relation's default order, unless the relation pages only by cursor.
+     */
+    private function warnEloquentOnlyLinkRowCriteria(string $serverName, string $type, MorphToMany $relation): void
+    {
+        if ($this->logger === null) {
+            return;
+        }
+
+        $provider = $this->providers->supportsType($type) ? $this->providers->forType($type) : null;
+        $rows = $relation->linkRowFields() !== null && $provider instanceof LinkRowQueryInterface ? $provider : null;
+        $byCursor = $relation->pagination($this->servers->get($serverName)->defaultPaginator()) instanceof CursorPaginator;
+
+        $queried = self::eloquentOnly([...LinkRowQuery::filters($relation), ...LinkRowQuery::sorts($relation)]);
+        $defaults = self::eloquentOnly(\array_map(static fn(SortDirective $directive): SortInterface => $directive->sort, RelationSorts::ownDefault($relation)));
+        foreach ([...$queried, ...$defaults] as $item) {
+            $where = match (true) {
+                $rows === null => 'its link rows are filtered and sorted in memory, so a request using it is a 500',
+                !$rows instanceof EloquentDataProvider => \sprintf('its link rows are queried by %s, so a request using it is a 500 unless that provider applies it itself', $rows::class),
+                !$byCursor && \in_array($item, $defaults, true) => 'the first page it renders with a parent is sorted in memory, so rendering one is a 500',
+                default => null,
+            };
+            if ($where === null) {
+                continue;
+            }
+
+            $this->logger->warning(\sprintf(
+                'The %s "%s" (%s) of relation "%s" on type "%s" runs only on the Eloquent provider, but %s.',
+                $item instanceof SortInterface ? 'sort' : 'filter',
+                $item->key(),
+                $item::class,
+                $relation->name(),
+                $type,
+                $where,
+            ), ['type' => $type, 'server' => $serverName]);
         }
     }
 
@@ -1060,7 +1117,7 @@ final class ServableResourceWarmer
 
         foreach (self::columnComparisons($resource->allFilters()) as $filter) {
             foreach ($filter->throughRelations() === null ? [$filter->column, $filter->otherColumn] : [$filter->column] as $column) {
-                if (!$known($column)) {
+                if (!$known(EloquentFilterHandler::foreignKeyOf($model, $column))) {
                     $problems[] = \sprintf(
                         'The filter "%s" on type "%s" compares column "%s", which is not on the Eloquent model '
                         . '%s\'s table "%s". Rename the compared column, add the column, or drop the filter.',

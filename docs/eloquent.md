@@ -548,9 +548,15 @@ a [self-applying](#self-applying-filters-no-arm-to-register) child keeps its con
 the `WHERE`, through `whereHas` when it reads another table.
 
 `WhereColumn` compares two columns of the row with `whereColumn`, both named as the
-model's columns. With `->through()` the second column is read on the row a path of to-one
-relations reaches: one `whereHas` per relation, so each related model's global scopes apply,
-with the innermost query comparing the reached column with the outer row's. A row whose
+model's columns. A column naming a `belongsTo` compares its foreign key, so
+`WhereColumn::make('author', '<>', 'editor')` keeps the rows whose author and editor are
+different people, as the in-memory provider compares the related rows. With `->through()`
+the second column is read on the row a path of to-one relations reaches, the field the
+reached type declares, under the column it's stored in. The provider wraps the path in an
+`EXISTS` over the row itself, aliased `jsonapi_column_<n>`, with one `whereHas` per relation
+inside it, so each related model's global scopes apply, and the innermost query compares the
+reached column with the aliased row's. The alias keeps a path that comes back to the row's
+own table, such as `->through('album.lead')` on tracks, comparing the row it started from. A row whose
 related row a scope hides doesn't match, and a path through a relation the caller may not
 read is the `403` any filter reaching through it gets. Route registration and
 `jsonapi:optimize` refuse a path crossing a to-many or a pivot, and `jsonapi:optimize`
@@ -841,7 +847,9 @@ boundary value as they do for an arm, and the value is always read from the quer
 
 It is Eloquent-only. On a type the in-memory provider serves, a request ordering by it is a
 `500` `UnsupportedSort` from core, and `jsonapi:optimize` logs a warning naming the sort and
-the type.
+the type. An identified `MorphToMany` sorts its link rows in memory unless the Eloquent
+provider queries them, and the numbered first page that renders with a parent always, so
+`jsonapi:optimize` warns about such a sort in its default order too.
 
 ### Self-applying filters: no arm to register
 

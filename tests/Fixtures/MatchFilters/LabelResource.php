@@ -19,6 +19,8 @@ final class LabelResource extends AbstractResource
         return [
             Id::make(),
             Str::make('name'),
+            // The same column under another name, for a comparison reaching a renamed field.
+            Str::make('imprint')->storedAs('name'),
         ];
     }
 }

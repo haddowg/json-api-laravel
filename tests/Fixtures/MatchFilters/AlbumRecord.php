@@ -9,6 +9,8 @@ namespace haddowg\JsonApiLaravel\Tests\Fixtures\MatchFilters;
  */
 final class AlbumRecord
 {
+    public ?TrackRecord $lead = null;
+
     /**
      * @param list<TrackRecord> $tracks
      */

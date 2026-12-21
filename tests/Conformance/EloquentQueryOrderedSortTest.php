@@ -47,8 +47,28 @@ final class EloquentQueryOrderedSortTest extends KeysetSortConformanceTestCase
     }
 
     /**
+     * Orders by the mentor's name, by a join the sort adds (`mentorName`) and through the
+     * `mentor` relation (`mentorLabel`), alone and beside other self-applying sorts, by page
+     * number and by cursor. Teams 2, 3 and 4 are alpha's, 5 charlie's and 6 delta's, and team 1
+     * has no mentor. The joining sort orders a missing name as the largest value on both kinds
+     * of page; a numbered page ordered by the relation's field leaves it where SQLite puts it,
+     * first ascending. Teams 4 and 5 are strong.
+     */
+    private const array MENTOR_ORDERS = [
+        'mentorName,id' => [['2', '3', '4', '5', '6', '1'], ['2', '3', '4', '5', '6', '1']],
+        '-mentorName,id' => [['1', '6', '5', '2', '3', '4'], ['1', '6', '5', '2', '3', '4']],
+        '-strong,mentorName,id' => [['4', '5', '2', '3', '6', '1'], ['4', '5', '2', '3', '6', '1']],
+        'mentorLabel,id' => [['1', '2', '3', '4', '5', '6'], ['2', '3', '4', '5', '6', '1']],
+        'strong,mentorLabel,-id' => [['1', '3', '2', '6', '4', '5'], ['3', '2', '6', '1', '4', '5']],
+        'mentorLabel,strong,-id' => [['1', '3', '2', '4', '5', '6'], ['3', '2', '4', '5', '6', '1']],
+        'mentorName,mentorLabel,points' => [['2', '4', '3', '5', '6', '1'], ['2', '4', '3', '5', '6', '1']],
+    ];
+
+    /**
      * A numbered page orders a missing value as the largest, so it comes first by points
-     * descending, where a sort arm leaves it where the engine puts it.
+     * descending, where a sort arm leaves it where the engine puts it. Strong teams come last
+     * by a bound expression, then by points, and mentored teams by their mentor's name,
+     * through a join the sort adds.
      */
     protected function renderedPages(): array
     {
@@ -56,6 +76,12 @@ final class EloquentQueryOrderedSortTest extends KeysetSortConformanceTestCase
         $pages['/api/scoreDivisions/1']['pointedTeams'] = [['3', '5'], ['4', '1']];
         $pages['/api/scoreLeagues/1']['pointedTeams'] = [['3', '5'], ['4', '1']];
         $pages['/api/scoreLeagues/1']['pointedSlots'] = [['3', '5'], ['4', '1']];
+        foreach (['/api/scoreConferences/1', '/api/scoreCups/1'] as $parent) {
+            $pages[$parent]['strongTeams'] = [['6', '2'], ['1', '3']];
+            $pages[$parent]['strongCursor'] = [['6', '2'], ['1', '3']];
+            $pages[$parent]['mentoredTeams'] = [['2', '3'], ['4', '5']];
+            $pages[$parent]['mentoredCursor'] = [['2', '3'], ['4', '5']];
+        }
 
         return $pages;
     }
@@ -101,6 +127,53 @@ final class EloquentQueryOrderedSortTest extends KeysetSortConformanceTestCase
             }
 
             self::assertSame($expected, $ids, $sort);
+        }
+    }
+
+    #[Test]
+    #[Group('spec:fetching-pagination')]
+    #[Group('spec:fetching-sorting')]
+    public function aJoiningSortAndASortThroughARelationOrderPagesByNumberAndByCursor(): void
+    {
+        foreach (self::MENTOR_ORDERS as $sort => [$byNumber, $byCursor]) {
+            $numbered = [];
+            foreach ([1, 2, 3] as $number) {
+                \array_push($numbered, ...$this->ids('/api/scoreDivisions/1/pointedTeams?sort=' . $sort . '&page[number]=' . $number . '&page[size]=2'));
+            }
+            self::assertSame($byNumber, $numbered, $sort . ', by number');
+
+            $path = '/api/scoreTeams?sort=' . $sort . '&page[size]=2';
+            $cursor = $this->ids($path);
+            for ($page = 1; $page < 3; ++$page) {
+                $path = $this->next($path);
+                \array_push($cursor, ...$this->ids($path));
+            }
+            self::assertSame($byCursor, $cursor, $sort . ', by cursor');
+        }
+    }
+
+    #[Test]
+    #[Group('spec:fetching-relationships')]
+    #[Group('spec:fetching-pagination')]
+    public function aBoundOrJoiningDefaultOrderOrdersEveryPageOfTheRelatedCollection(): void
+    {
+        $orders = [
+            'strongTeams' => ['6', '2', '1', '3', '4', '5'],
+            'strongCursor' => ['6', '2', '1', '3', '4', '5'],
+            'mentoredTeams' => ['2', '3', '4', '5', '6', '1'],
+            'mentoredCursor' => ['2', '3', '4', '5', '6', '1'],
+        ];
+        foreach (['/api/scoreConferences/1/', '/api/scoreCups/1/'] as $parent) {
+            foreach ($orders as $relation => $expected) {
+                $path = $parent . $relation;
+                $ids = $this->ids($path);
+                for ($page = 1; $page < 3; ++$page) {
+                    $path = $this->next($path);
+                    \array_push($ids, ...$this->ids($path));
+                }
+
+                self::assertSame($expected, $ids, $parent . $relation);
+            }
         }
     }
 

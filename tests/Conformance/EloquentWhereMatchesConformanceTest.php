@@ -36,10 +36,21 @@ final class EloquentWhereMatchesConformanceTest extends WhereMatchesConformanceT
     {
         $select = $this->trackSelect('filter[afterLabel]');
 
-        self::assertSame(2, \substr_count($select, 'exists'));
-        self::assertStringContainsString('"mf_tracks"."title" > "mf_labels"."name"', $select);
+        // One over the row itself under an alias, then one per relation of the path.
+        self::assertSame(3, \substr_count($select, 'exists'));
+        self::assertStringContainsString('from "mf_tracks" as "jsonapi_column_0" where "jsonapi_column_0"."id" = "mf_tracks"."id"', $select);
+        self::assertStringContainsString('"jsonapi_column_0"."title" > "mf_labels"."name"', $select);
         // The label's scope applies inside the path.
         self::assertStringContainsString('"mf_labels"."hidden" = ?', $select);
+    }
+
+    #[Test]
+    #[Group('spec:fetching-filtering')]
+    public function falseBindsOnlyTheValuesOfTheConditionsWheres(): void
+    {
+        // The child's join binds a value ahead of its where's; the toggle drops the join.
+        self::assertSame(['1', '2', '5'], $this->trackIds('filter[mixedLate]=true'));
+        self::assertSame(['3', '4', '6'], $this->trackIds('filter[mixedLate]=false'));
     }
 
     protected function store(): string
@@ -70,6 +81,7 @@ final class EloquentWhereMatchesConformanceTest extends WhereMatchesConformanceT
             $table->string('title');
             $table->unsignedInteger('label_id')->nullable();
             $table->string('archived')->nullable();
+            $table->unsignedInteger('lead_id')->nullable();
         });
         Schema::create('mf_tracks', static function (Blueprint $table): void {
             $table->increments('id');
@@ -77,16 +89,18 @@ final class EloquentWhereMatchesConformanceTest extends WhereMatchesConformanceT
             $table->integer('mix')->nullable();
             $table->integer('master')->nullable();
             $table->unsignedInteger('album_id')->nullable();
+            $table->unsignedInteger('previous_id')->nullable();
+            $table->unsignedInteger('original_id')->nullable();
         });
 
         foreach (MatchFiltersServiceProvider::labels() as $id => $row) {
             DB::table('mf_labels')->insert(['id' => $id, ...$row]);
         }
         foreach (MatchFiltersServiceProvider::albums() as $id => $row) {
-            DB::table('mf_albums')->insert(['id' => $id, 'title' => $row['title'], 'label_id' => $row['label'], 'archived' => $row['archived']]);
+            DB::table('mf_albums')->insert(['id' => $id, 'title' => $row['title'], 'label_id' => $row['label'], 'archived' => $row['archived'], 'lead_id' => $row['lead']]);
         }
         foreach (MatchFiltersServiceProvider::tracks() as $id => $row) {
-            DB::table('mf_tracks')->insert(['id' => $id, 'title' => $row['title'], 'mix' => $row['mix'], 'master' => $row['master'], 'album_id' => $row['album']]);
+            DB::table('mf_tracks')->insert(['id' => $id, 'title' => $row['title'], 'mix' => $row['mix'], 'master' => $row['master'], 'album_id' => $row['album'], 'previous_id' => $row['previous'], 'original_id' => $row['original']]);
         }
     }
 

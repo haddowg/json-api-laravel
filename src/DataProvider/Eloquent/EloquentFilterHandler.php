@@ -89,8 +89,10 @@ use Illuminate\Support\Str;
  *   condition SQL can't decide (a null under a comparison) falls under `false` and the two
  *   values together are always the whole collection.
  * - {@see WhereColumn} compares two columns of the row with `whereColumn`. With `through()`
- *   its second column is read on the row a path of to-one relations reaches, one `whereHas`
- *   per relation, the innermost comparing the reached column with the outer row's.
+ *   its second column is read on the row a path of to-one relations reaches: an `EXISTS` over
+ *   the row itself under the alias `jsonapi_column_<n>`, one `whereHas` per relation inside
+ *   it, the innermost comparing the reached column with the aliased row's, so a path that
+ *   comes back to the row's own table can't bind the row's name to the row it reached.
  * - {@see WhereHas}/{@see WhereDoesntHave}, {@see WhereThrough} and
  *   {@see WhereThroughIn} are relationship-existence filters: Eloquent's
  *   `whereHas`/`whereDoesntHave` compile to a correlated `EXISTS`/`NOT EXISTS`
@@ -175,6 +177,11 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      * PostgreSQL's 65535 parameters per statement.
      */
     private static int $morphIdChunk = 2000;
+
+    /**
+     * How many {@see WhereColumn} row aliases enclose the one being built, which numbers the next.
+     */
+    private static int $columnRows = 0;
 
 
     /**
@@ -666,7 +673,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         $sql = (string) \preg_replace('/^where\s+/i', '', $base->getGrammar()->compileWheres($base));
         $sql === ''
             ? $query->whereRaw('1 = 0')
-            : $query->whereRaw(\sprintf('CASE WHEN (%s) THEN 1 ELSE 0 END = 0', $sql), $base->getBindings());
+            : $query->whereRaw(\sprintf('CASE WHEN (%s) THEN 1 ELSE 0 END = 0', $sql), $base->getRawBindings()['where']);
     }
 
     /**
@@ -675,13 +682,18 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      * column with the row's first column. A relation the filter may match no row through
      * admits none.
      *
+     * The path starts from the row under an alias of its own ({@see aliasedRow()}), since a
+     * hop that reaches the row's table again would otherwise bind the innermost query's
+     * reference to the row to the row it reached.
+     *
      * @param Builder<Model> $query
      */
     private function whereColumn(Builder $query, WhereColumn $filter): void
     {
-        $own = $this->qualify($query, $filter->column);
+        $column = self::foreignKeyOf($query->getModel(), $filter->column);
+        $own = $this->qualify($query, $column);
         if ($filter->throughRelations() === null) {
-            $query->whereColumn($own, $filter->operator, $this->qualify($query, $filter->otherColumn));
+            $query->whereColumn($own, $filter->operator, $this->qualify($query, self::foreignKeyOf($query->getModel(), $filter->otherColumn)));
 
             return;
         }
@@ -689,9 +701,76 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         $path = $filter->resolvedThrough();
         \assert($path !== null);
         $reached = $filter->atLeaf()->otherColumn;
-        $this->whereHasAlong($query, $path->hops, static function (Builder $related) use ($own, $filter, $reached): void {
-            $related->whereColumn($own, $filter->operator, $related->getModel()->qualifyColumn($reached));
-        });
+        $compare = static function (string $own) use ($filter, $reached): \Closure {
+            return static function (Builder $related) use ($own, $filter, $reached): void {
+                $related->whereColumn($own, $filter->operator, $related->getModel()->qualifyColumn(self::foreignKeyOf($related->getModel(), $reached)));
+            };
+        };
+
+        // A join table's column stays as qualified: no to-one hop reaches the join table.
+        $row = $own === $query->getModel()->qualifyColumn($this->rowColumn($column)) ? $this->aliasedRow($query) : null;
+        if ($row === null) {
+            $this->whereHasAlong($query, $path->hops, $compare($own));
+
+            return;
+        }
+
+        self::$columnRows++;
+
+        try {
+            $this->whereHasAlong($row, $path->hops, $compare($row->getModel()->qualifyColumn($this->rowColumn($column))));
+        } finally {
+            self::$columnRows--;
+        }
+        $query->addWhereExistsQuery($row->toBase());
+    }
+
+    /**
+     * The column a {@see WhereColumn} compares for `$column` on `$model`: the foreign key of
+     * the `belongsTo` it names, so two relations compare the related rows' keys, else the
+     * column itself.
+     *
+     * @internal shared with the build-time column check
+     */
+    public static function foreignKeyOf(Model $model, string $column): string
+    {
+        return !\str_contains($column, '.') ? BelongsToLeaf::of($model, $column)?->getForeignKeyName() ?? $column : $column;
+    }
+
+    /**
+     * A query over `$query`'s row alone, its table aliased `jsonapi_column_<n>` and its model
+     * named after the alias, so the relations built from it correlate to the alias. It reads
+     * the row by its key, without the model's global scopes, which `$query` applies already.
+     * `null` when the table or the key can't be read.
+     *
+     * @param Builder<Model> $query
+     *
+     * @return Builder<Model>|null
+     */
+    private function aliasedRow(Builder $query): ?Builder
+    {
+        $outer = $query->getModel();
+        $from = $query->getQuery()->from;
+        // A model a self-relation's whereHas aliased names its alias, not its table.
+        $table = \is_string($from) ? \preg_split('/\s+as\s+/i', \trim($from))[0] ?? '' : '';
+        $key = $outer->getKeyName();
+        if ($table === '' || $key === '') {
+            return null;
+        }
+
+        $alias = 'jsonapi_column_' . self::$columnRows;
+        $model = $outer->newInstance();
+        $model->setTable($alias);
+        if ($model->getTable() !== $alias) {
+            return null;
+        }
+
+        /** @var Builder<Model> $row */
+        $row = $model->newQueryWithoutScopes();
+        $row->getQuery()->from($table, $alias);
+        $row->whereColumn($model->qualifyColumn($key), '=', $outer->getQualifiedKeyName());
+
+        return $row;
     }
 
     /**

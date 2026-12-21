@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workbench\App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Workbench\App\KeysetSorts\ScoredTeam;
 
@@ -27,6 +28,16 @@ final class ScoreTeam extends Model implements ScoredTeam
      * @var list<string>
      */
     protected $guarded = [];
+
+    /**
+     * The team that mentors this one.
+     *
+     * @return BelongsTo<self, $this>
+     */
+    public function mentor(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'mentor_id');
+    }
 
     /**
      * The teams this one mentors, a relation of the model to itself.

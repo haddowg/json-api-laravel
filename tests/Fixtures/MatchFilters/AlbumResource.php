@@ -23,6 +23,7 @@ final class AlbumResource extends AbstractResource
             Str::make('title'),
             Str::make('archived')->nullable(),
             BelongsTo::make('label', 'mfLabels')->nullable(),
+            BelongsTo::make('lead', 'mfTracks')->nullable(),
             HasMany::make('tracks', 'mfTracks'),
         ];
     }
