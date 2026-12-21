@@ -90,6 +90,29 @@ abstract class CursorConformanceTestCase extends Orchestra
 
     #[Test]
     #[Group('spec:fetching-pagination')]
+    #[Group('spec:fetching-sorting')]
+    public function offsetPagesOrderNullAsTheLargestValueAsCursorPagesDo(): void
+    {
+        // Null is the largest value on a numbered page too: last ascending, first descending,
+        // whatever the database's own placement, so every page agrees with the cursor walk.
+        $offset = function (string $sort): array {
+            $ids = [];
+            for ($number = 1; $number <= 4; ++$number) {
+                [$page] = $this->page('/api/cursorWidgets?sort=' . $sort . '&page[kind]=page&page[number]=' . $number . '&page[size]=2', expectCursorProfile: false);
+                \array_push($ids, ...$page);
+            }
+
+            return $ids;
+        };
+
+        self::assertSame(['2', '7', '5', '8', '1', '4', '3', '6'], $offset('priority,id'));
+        self::assertSame($this->walkForward('/api/cursorWidgets?sort=priority,id', 2), $offset('priority,id'));
+        self::assertSame(['3', '6', '1', '4', '5', '8', '2', '7'], $offset('-priority,id'));
+        self::assertSame($this->walkForward('/api/cursorWidgets?sort=-priority,id', 2), $offset('-priority,id'));
+    }
+
+    #[Test]
+    #[Group('spec:fetching-pagination')]
     public function theFinalForwardPageHasNoNextLinkButHasPrev(): void
     {
         $path = '/api/cursorWidgets?sort=priority,id&page[size]=2';
@@ -373,8 +396,7 @@ abstract class CursorConformanceTestCase extends Orchestra
         // cursorWidgets offers a page+cursor menu (default cursor). `page[kind]=page`
         // selects the count-based strategy — the handler resolves the wrapper to the
         // page child before the cursor/count branch, so the page links carry
-        // `page[number]`, never an opaque cursor token. (Sort by the null-free `id` so
-        // page-1 is deterministic across both strategies' null-ordering conventions.)
+        // `page[number]`, never an opaque cursor token.
         [$ids, $links] = $this->page('/api/cursorWidgets?sort=id&page[kind]=page&page[number]=1&page[size]=2', expectCursorProfile: false);
 
         self::assertSame(['1', '2'], $ids);

@@ -27,16 +27,20 @@ parameters:
             message: '#^Parameter \#2 \$column of method Illuminate\\Database\\Query\\Builder::groupLimit\(\) expects string, Illuminate\\Database\\Query\\Expression<.+>\|string given\.$#'
             path: src/DataProvider/Eloquent/KeysFirst.php
         # Laravel types orderByRaw() $sql as `literal-string` to guard against SQL
-        # injection. The forced NULL=largest keyset ORDER BY (`CASE WHEN col IS NULL
+        # injection. The forced NULL=largest ORDER BY of a keyset, a field sort and the
+        # workbench's sort arm (`CASE WHEN col IS NULL
         # …`) has no query-builder equivalent — Laravel has no `orderByNullsLast`, and
         # `NULLS LAST` is not portable (MySQL/SQLite lack it) — so it must interpolate a
         # column into a raw CASE. That column is a regex-validated identifier qualified
-        # off the model's own table (never client input) and no value is interpolated,
-        # so the guard is a false positive here. Scoped to this one call so any other
-        # raw-SQL argument.type error still surfaces.
+        # off the model's own table (never client input), or a subquery the builder
+        # compiled with its values bound, so the guard is a false positive here. Scoped
+        # to these files so any other raw-SQL argument.type error still surfaces.
         -
             message: '#^Parameter \#1 \$sql of method Illuminate\\Database\\Eloquent\\Builder<.*>::orderByRaw\(\) expects .*literal-string.*$#'
-            path: src/DataProvider/Eloquent/EloquentKeyset.php
+            paths:
+                - src/DataProvider/Eloquent/EloquentKeyset.php
+                - src/DataProvider/Eloquent/EloquentSortHandler.php
+                - workbench/app/SortFamily/PlaceholderValueEloquentArm.php
         # Laravel types whereRaw() $sql as `literal-string` for the same SQL-injection
         # guard. The wildcard-LIKE fragment (`lower(col) LIKE ? ESCAPE '!'`)
         # interpolates only a regex-validated identifier qualified off the model's

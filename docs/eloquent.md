@@ -873,6 +873,14 @@ column); `defaultSort()` orders an unsorted collection. Sparse fieldsets narrow 
 columns. Page / offset / cursor (keyset) pagination all push down — see
 [pagination](pagination.md).
 
+Null sorts as the largest value on every page, offset or cursor, whatever the database's own
+placement: last ascending and first descending, on SQLite, MySQL and PostgreSQL alike, as the
+in-memory provider orders it. A field sort, own or `->through()`, orders by
+`CASE WHEN column IS NULL THEN 1 ELSE 0 END` and then the column, both in its direction, and
+windows, pivots, related endpoints and include batches inherit it. A custom sort's arm and a
+self-applying sort write their own `ORDER BY`, so they place null themselves; order by the same
+two terms to match.
+
 A to-many's members read in the relation's own `defaultSort()`, else the related type's, on
 every path, [include batching](#include-batching--spi-not-with) and
 [windows](#windowed-relationship-queries--sql-push-down-only) included. An `orderBy` on the
@@ -883,8 +891,8 @@ A `SortByField` declared with [`->through()`](https://github.com/haddowg/json-ap
 orders by a correlated subselect per to-one relation of its path. Each is the relation's own
 existence query over the related model, so its global scopes apply, the innermost selects the
 leaf column and each outer one the next, one row each. A relation that holds nothing and a row
-a scope hides both leave the subselect empty, so the row sorts as a null column does: by the
-database's own order on an offset page, and as the largest value on a cursor page. On a cursor
+a scope hides both leave the subselect empty, so the row sorts as a null column does, as the
+largest value. On a cursor
 page the level selects the subselect beside the model's columns and the cursor reads its
 boundary value from that row, so the token and the keyset `WHERE` agree on scoped rows. Route
 registration and `jsonapi:optimize` resolve every declared sort, its type's default order and

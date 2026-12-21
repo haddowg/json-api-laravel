@@ -79,7 +79,7 @@ final class EloquentLinkRowsConformanceTest extends LinkRowsConformanceTestCase
         $rowQueries = \array_filter(DB::getQueryLog(), static fn(array $query): bool => \str_contains($query['query'], 'lr_board_items'));
         self::assertCount(2, $rowQueries);
         $query = \array_values($rowQueries)[0]['query'];
-        self::assertStringContainsString('order by "lr_board_items"."position" desc', $query);
+        self::assertStringContainsString('order by CASE WHEN "lr_board_items"."position" IS NULL THEN 1 ELSE 0 END desc, "lr_board_items"."position" desc', $query);
         self::assertStringContainsString('limit 2', $query);
     }
 

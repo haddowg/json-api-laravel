@@ -71,8 +71,9 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
         self::assertStringContainsString('("albums"."artist_id") as "jsonapi_parent"', $sql);
         self::assertStringContainsString('row_number() over (partition by "jsonapi_keys"."jsonapi_parent"', $sql);
         // The relation's default order (released_at DESC) then the deterministic id tiebreak.
-        self::assertStringContainsString('("albums"."released_at") as "jsonapi_order_0", ("albums"."id") as "jsonapi_order_1"', $sql);
-        self::assertStringContainsString('order by "jsonapi_keys"."jsonapi_order_0" desc, "jsonapi_keys"."jsonapi_order_1" asc', $sql);
+        // The sort orders null as the largest value: whether it is null first, then the value.
+        self::assertStringContainsString('(case when "albums"."released_at" is null then 1 else 0 end) as "jsonapi_order_0", ("albums"."released_at") as "jsonapi_order_1", ("albums"."id") as "jsonapi_order_2"', $sql);
+        self::assertStringContainsString('order by "jsonapi_keys"."jsonapi_order_0" desc, "jsonapi_keys"."jsonapi_order_1" desc, "jsonapi_keys"."jsonapi_order_2" asc', $sql);
         // A count-free window probes limit + 1 (2 + 1 = 3) rows per partition for the hasMore signal.
         self::assertStringContainsString('as "jsonapi_window" where "jsonapi_row" > 0 and "jsonapi_row" <= 3', $sql);
         // Eloquent raw-inlines an all-integer parent IN-list (whereIntegerInRaw), so the six
@@ -152,14 +153,14 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
         self::assertSame(0, $batch->for('5')->total);
     }
 
-    // --- NULL ordering (matches the witness's `<=>`: nulls first ASC / last DESC) ---
+    // --- NULL ordering (null is the largest value: last ASC / first DESC) ---
 
     #[Test]
-    public function itOrdersNullsFirstOnAscendingLikeTheWitness(): void
+    public function itOrdersNullsLastOnAscendingLikeTheWitness(): void
     {
         // A fresh artist whose albums carry a null rating (7), then 4.5 and 2.0 — sorted by the
-        // nullable rating ASC the null sorts FIRST (SQLite default == the witness's `null <=>
-        // value` = null-smallest), the id tiebreak ordering any further ties.
+        // nullable rating ASC the null sorts LAST whatever the platform's own placement, the id
+        // tiebreak ordering any further ties.
         $artist = $this->seedRatedAlbums();
 
         $ascending = $this->provider()->fetchRelatedCollectionBatch(
@@ -170,8 +171,8 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
             $this->request(),
         );
 
-        // Null first, then the lowest non-null rating (2.0).
-        self::assertSame(['201', '203'], $this->ids($ascending->for($this->key($artist))));
+        // The lowest rating (2.0), then the highest; the null comes last.
+        self::assertSame(['203', '202'], $this->ids($ascending->for($this->key($artist))));
 
         $descending = $this->provider()->fetchRelatedCollectionBatch(
             'artists',
@@ -181,9 +182,9 @@ final class EloquentWindowedRelationBatchTest extends EloquentTestCase
             $this->request(),
         );
 
-        // Descending: highest rating first, the null LAST (never before a value) — the whole
-        // partition of 3 in order 4.5, 2.0, null.
-        self::assertSame(['202', '203', '201'], $this->ids($descending->for($this->key($artist))));
+        // Descending: the null FIRST, then the highest rating — the whole partition of 3 in
+        // order null, 4.5, 2.0.
+        self::assertSame(['201', '202', '203'], $this->ids($descending->for($this->key($artist))));
     }
 
     // --- belongsToMany windows through the pivot join -------------------------

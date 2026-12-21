@@ -29,7 +29,11 @@ final class TeamEloquentArm implements EloquentKeysetSortArmInterface
     {
         \assert($sort instanceof TeamSort);
 
-        $query->orderBy(new Expression('(' . $this->sql($sort) . ')'), $descending ? 'desc' : 'asc');
+        // An arm orders an offset page itself, so it puts null last as every other order does.
+        $value = '(' . $this->sql($sort) . ')';
+        $direction = $descending ? 'desc' : 'asc';
+        $query->orderByRaw('CASE WHEN ' . $value . ' IS NULL THEN 1 ELSE 0 END ' . $direction);
+        $query->orderBy(new Expression($value), $direction);
     }
 
     public function keysetExpression(KeysetSortInterface $sort, Builder $query): EloquentKeysetExpression

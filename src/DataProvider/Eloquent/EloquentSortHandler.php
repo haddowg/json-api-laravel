@@ -126,13 +126,13 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
         foreach ($sorts as $directive) {
             $sort = $directive->sort;
             if ($sort instanceof SortByField && $sort->through !== null) {
-                $query->orderBy($this->throughValue($sort, $query), $directive->descending ? 'desc' : 'asc');
+                $this->orderNullsLargest($query, $this->throughValue($sort, $query), $directive->descending);
 
                 continue;
             }
 
             if ($sort instanceof SortByField) {
-                $query->orderBy($this->qualify($query, $sort->column), $directive->descending ? 'desc' : 'asc');
+                $this->orderNullsLargest($query, $this->qualify($query, $sort->column), $directive->descending);
 
                 continue;
             }
@@ -141,6 +141,37 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
         }
 
         return $query;
+    }
+
+    /**
+     * Orders `$query` by `$value`, a qualified column or a subquery, with null as the largest
+     * value whatever the platform's own placement: first whether the value is null, then the
+     * value, both in the directive's direction. The cursor keyset orders the same way, so
+     * offset and cursor pages agree. The model's key is never null and orders by itself.
+     *
+     * @param Builder<Model>        $query
+     * @param Builder<Model>|string $value
+     */
+    private function orderNullsLargest(Builder $query, Builder|string $value, bool $descending): void
+    {
+        $direction = $descending ? 'desc' : 'asc';
+        if (\is_string($value) && $value === $query->getModel()->getQualifiedKeyName()) {
+            $query->orderBy($value, $direction);
+
+            return;
+        }
+
+        if (\is_string($value)) {
+            $query->orderByRaw(\sprintf('CASE WHEN %s IS NULL THEN 1 ELSE 0 END %s', $query->getQuery()->getGrammar()->wrap($value), $direction));
+            $query->orderBy($value, $direction);
+
+            return;
+        }
+
+        $base = $value->toBase();
+        $sql = '(' . $base->toSql() . ')';
+        $query->orderByRaw(\sprintf('CASE WHEN %s IS NULL THEN 1 ELSE 0 END %s', $sql, $direction), $base->getBindings());
+        $query->orderByRaw(\sprintf('%s %s', $sql, $direction), $base->getBindings());
     }
 
     /**

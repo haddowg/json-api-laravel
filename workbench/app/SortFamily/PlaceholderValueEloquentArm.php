@@ -31,7 +31,11 @@ final class PlaceholderValueEloquentArm implements EloquentKeysetSortArmInterfac
     {
         \assert($sort instanceof PlaceholderValueSort);
 
-        $query->orderBy(new Expression($this->join($sort, $query)), $descending ? 'desc' : 'asc');
+        // An arm orders an offset page itself, so it puts null last as every other order does.
+        $value = $this->join($sort, $query);
+        $direction = $descending ? 'desc' : 'asc';
+        $query->orderByRaw('CASE WHEN ' . $value . ' IS NULL THEN 1 ELSE 0 END ' . $direction);
+        $query->orderBy(new Expression($value), $direction);
     }
 
     public function keysetExpression(KeysetSortInterface $sort, Builder $query): EloquentKeysetExpression

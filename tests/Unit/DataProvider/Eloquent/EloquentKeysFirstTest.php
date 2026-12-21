@@ -103,11 +103,11 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         // Each read's page holds three rows and its keys query reads a fourth; the named widget
         // goes between the keys query and the load.
         $reads = [
-            'offset page' => [6, ['3', '2'], fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->byPriority(new OffsetWindow(0, 3)))],
+            'offset page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->byPriority(new OffsetWindow(0, 3)))],
             'cursor page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $this->byPriority(new CursorWindow(3)))],
             'related cursor page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $this->byPriority(new CursorWindow(3)), $this->request())],
-            'pivot page' => [7, ['3', '2'], fn(): CollectionResult => $provider->fetchRelatedPivotCollection('cursorWidgets', $board, $pivot, $this->byPriority(new OffsetWindow(0, 3)), $this->request())],
-            'windowed include' => [2, ['3', '7'], fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->byPriority(new OffsetWindow(0, 3)), $this->request())->for('1')],
+            'pivot page' => [7, ['2', '5'], fn(): CollectionResult => $provider->fetchRelatedPivotCollection('cursorWidgets', $board, $pivot, $this->byPriority(new OffsetWindow(0, 3)), $this->request())],
+            'windowed include' => [2, ['7', '5'], fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->byPriority(new OffsetWindow(0, 3)), $this->request())->for('1')],
             'cursor include' => [5, ['2', '7'], fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', $groups, $widgets, $this->byPriority(new CursorWindow(3)), $this->request())->for('1')],
         ];
 
@@ -207,7 +207,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         // Guides are 1, 2, 4 and 7, news 3, 5, 6 and 8: a tie crosses each page boundary.
         [$first, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchCollection('cursorWidgets', $byCategory('category', 0)));
         self::assertSame(['1', '2', '4'], $this->ids($first));
-        self::assertStringContainsString('order by "cursor_widgets"."category" asc, "cursor_widgets"."id" asc limit 4', $statements[0]);
+        self::assertStringContainsString('order by CASE WHEN "cursor_widgets"."category" IS NULL THEN 1 ELSE 0 END asc, "cursor_widgets"."category" asc, "cursor_widgets"."id" asc limit 4', $statements[0]);
         self::assertSame(['7', '3', '5'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('category', 3))));
         self::assertSame(['3', '5', '6'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('-category', 0))));
         self::assertSame(['8', '1', '2'], $this->ids($provider->fetchCollection('cursorWidgets', $byCategory('-category', 3))));
@@ -282,11 +282,11 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         $widgets = HasMany::make('widgets', 'cursorWidgets')->build();
 
         [$related, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchRelatedCollection('cursorWidgets', $group, $widgets, $this->byPriority(new OffsetWindow(0, 3)), $this->request()));
-        self::assertSame(['3', '2', '7'], $this->ids($related));
+        self::assertSame(['2', '7', '1'], $this->ids($related));
         self::assertStringContainsString('"cursor_widgets"."id" != ?', $statements[1]);
 
         [$included, $statements] = $this->statements(fn(): CollectionResult => $provider->fetchRelatedCollectionBatch('cursorGroups', [$group], $widgets, $this->byPriority(null), $this->request())->for('1'));
-        self::assertSame(['3', '2', '7', '1', '4'], $this->ids($included));
+        self::assertSame(['2', '7', '1', '4', '3'], $this->ids($included));
         self::assertStringContainsString('"cursor_widgets"."id" != ?', $statements[1]);
     }
 
@@ -317,17 +317,17 @@ final class EloquentKeysFirstTest extends EloquentTestCase
         ];
 
         $expected = [
-            'offset page' => ['3', '6', '2'],
-            'unpaged' => ['3', '6', '2', '7', '5', '8', '1', '4'],
+            'offset page' => ['2', '7', '5'],
+            'unpaged' => ['2', '7', '5', '8', '1', '4', '3', '6'],
             'cursor page' => ['2', '7', '5'],
-            'related page' => ['3', '2', '7'],
+            'related page' => ['2', '7', '5'],
             'related cursor page' => ['2', '7', '5'],
-            'pivot page' => ['3', '2', '7'],
+            'pivot page' => ['2', '7', '5'],
             'pivot cursor page' => ['2', '7', '5'],
-            'include' => ['3', '2', '7', '5', '1', '4'],
-            'windowed include' => ['3', '2', '7'],
+            'include' => ['2', '7', '5', '1', '4', '3'],
+            'windowed include' => ['2', '7', '5'],
             'cursor include' => ['2', '7', '5'],
-            'pivot include' => ['3', '2', '7'],
+            'pivot include' => ['2', '7', '5'],
             'filtered rows' => ['1', '2', '3', '4', '5', '6', '7', '8'],
         ];
 
@@ -359,7 +359,7 @@ final class EloquentKeysFirstTest extends EloquentTestCase
             $this->request(),
         );
 
-        self::assertSame(['3' => ['position' => 30], '2' => ['position' => 20], '7' => ['position' => 70]], $result->pivotMap);
+        self::assertSame(['2' => ['position' => 20], '7' => ['position' => 70], '5' => ['position' => 50]], $result->pivotMap);
         foreach ($result->items as $row) {
             self::assertInstanceOf(CursorWidget::class, $row);
             self::assertNotNull($row->getAttribute('category'));

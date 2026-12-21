@@ -73,10 +73,10 @@ abstract class SortFamilyConformanceTestCase extends Orchestra
     #[Group('spec:fetching-sorting')]
     public function aFamilyResolvingToACustomSortOrdersByTheJoinedValue(): void
     {
-        // A page orders by the store's native null placement: nulls first ascending, last
-        // descending, the same on both providers.
-        self::assertSame(['3', '6', '2', '7', '5', '8', '1', '4'], $this->pageIds('/api/sortCampaigns?sort=value.cap,id'));
-        self::assertSame(['1', '4', '5', '8', '2', '7', '3', '6'], $this->pageIds('/api/sortCampaigns?sort=-value.cap,id'));
+        // A page orders null as the largest value, as a cursor page does: nulls last
+        // ascending, first descending, the same on both providers.
+        self::assertSame(['2', '7', '5', '8', '1', '4', '3', '6'], $this->pageIds('/api/sortCampaigns?sort=value.cap,id'));
+        self::assertSame(['3', '6', '1', '4', '5', '8', '2', '7'], $this->pageIds('/api/sortCampaigns?sort=-value.cap,id'));
     }
 
     #[Test]
@@ -84,7 +84,7 @@ abstract class SortFamilyConformanceTestCase extends Orchestra
     public function aFamilyMixesWithFixedKeys(): void
     {
         self::assertSame(['7', '4', '2', '1', '8', '6', '5', '3'], $this->pageIds('/api/sortCampaigns?sort=attr.team,-id'));
-        self::assertSame(['7', '2', '4', '1', '6', '3', '8', '5'], $this->pageIds('/api/sortCampaigns?sort=team,value.cap,-id'));
+        self::assertSame(['7', '2', '4', '1', '8', '5', '6', '3'], $this->pageIds('/api/sortCampaigns?sort=team,value.cap,-id'));
     }
 
     #[Test]
@@ -92,7 +92,7 @@ abstract class SortFamilyConformanceTestCase extends Orchestra
     #[Group('spec:fetching-pagination')]
     public function twoKeysOfOneFamilyOrderTogether(): void
     {
-        self::assertSame(['6', '2', '7', '8', '4', '3', '5', '1'], $this->pageIds('/api/sortCampaigns?sort=value.reach,value.cap,id'));
+        self::assertSame(['3', '5', '1', '2', '7', '8', '4', '6'], $this->pageIds('/api/sortCampaigns?sort=value.reach,value.cap,id'));
         self::assertSame(['3', '5', '1', '2', '7', '8', '4', '6'], $this->walkForward('/api/sortCampaigns?sort=value.reach,value.cap', 3));
     }
 
@@ -102,7 +102,7 @@ abstract class SortFamilyConformanceTestCase extends Orchestra
     {
         [$ids, $links] = $this->page('/api/sortCampaigns?sort=-value.cap,id&page[number]=2&page[size]=3', expectCursorProfile: false);
 
-        self::assertSame(['8', '2', '7'], $ids);
+        self::assertSame(['4', '5', '8'], $ids);
         self::assertArrayHasKey('next', $links);
         self::assertStringContainsString('sort=-value.cap,id', \urldecode($this->href($links['next'])));
     }
