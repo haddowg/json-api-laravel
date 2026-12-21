@@ -34,6 +34,7 @@ final class AlternateKeyServiceProvider extends ServiceProvider
         'ak-playlists' => AkPlaylist::class,
         'ak-reviews' => AkReview::class,
         'ak-venues' => AkVenue::class,
+        'ak-paged-artists' => AkArtist::class,
     ];
 
     public function register(): void
@@ -47,6 +48,7 @@ final class AlternateKeyServiceProvider extends ServiceProvider
             AkPlaylistResource::class,
             AkReviewResource::class,
             AkVenueResource::class,
+            AkPagedArtistResource::class,
         ]);
 
         if (config('alternate_keys.store') !== 'memory') {
@@ -227,6 +229,9 @@ final class AlternateKeyServiceProvider extends ServiceProvider
         foreach (['ak-artists' => $artists, 'ak-albums' => $albums, 'ak-labels' => $labels, 'ak-plays' => $plays, 'ak-pins' => $pins, 'ak-playlists' => $playlists, 'ak-reviews' => $reviews, 'ak-venues' => $venues] as $type => $rows) {
             $providers[$type] = new InMemoryDataProvider($type, $rows, identify: $identify, coordinator: $coordinator);
         }
+        // The same artists, paged by cursor.
+        $providers['ak-paged-artists'] = new InMemoryDataProvider('ak-paged-artists', $artists, identify: $identify, coordinator: $coordinator);
+        $factories['ak-paged-artists'] = $factories['ak-artists'];
         $resolver = static fn(string $type, string $id): ?object => isset($providers[$type]) ? $providers[$type]->fetchOne($type, $id) : null;
         foreach ($providers as $type => $provider) {
             JsonApi::provider($provider);

@@ -102,6 +102,28 @@ abstract class AlternateKeyConformanceTestCase extends Orchestra
     }
 
     #[Test]
+    public function cursorPagesOfAnAlternateKeyTypeWalkEveryRowOnce(): void
+    {
+        foreach (['', '&sort=-name'] as $sort) {
+            $seen = [];
+            $path = '/api/ak-paged-artists?page[size]=1' . $sort;
+            for ($page = 0; $page < 5 && $path !== null; ++$page) {
+                $document = $this->document($path);
+                foreach (\is_array($document['data'] ?? null) ? $document['data'] : [] as $row) {
+                    $seen[] = \is_array($row) && \is_string($row['id'] ?? null) ? $row['id'] : '';
+                }
+                $links = \is_array($document['links'] ?? null) ? $document['links'] : [];
+                $next = $links['next'] ?? null;
+                $next = \is_array($next) ? $next['href'] ?? null : $next;
+                $path = \is_string($next) ? (string) \strstr($next, '/api/') : null;
+            }
+
+            $expected = $sort === '' ? $this->sorted([AkFixtures::ADA, AkFixtures::BIX, AkFixtures::CY]) : [AkFixtures::CY, AkFixtures::BIX, AkFixtures::ADA];
+            self::assertSame($expected, $sort === '' ? $this->sorted($seen) : $seen, $sort);
+        }
+    }
+
+    #[Test]
     public function linkageRendersTheRelatedAlternateKeysAndLeavesOutHiddenTargets(): void
     {
         $first = $this->data('/api/ak-albums/' . AkFixtures::album(1));

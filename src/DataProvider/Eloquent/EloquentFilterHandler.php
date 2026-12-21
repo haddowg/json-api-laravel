@@ -1493,8 +1493,8 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
 
     /**
      * The type `$model` serves and the column its `Id` reads when that is an alternate key,
-     * or `null`: the handler's own type when it serves the model, otherwise the one type
-     * serving it.
+     * or `null`: the handler's own type when it serves the model, otherwise the types serving
+     * it when they all read one alternate key with one encoder.
      *
      * @return array{string, string}|null
      */
@@ -1505,10 +1505,19 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         }
 
         $types = $this->encoders?->typesFor($model::class) ?? [];
-        $type = $this->type !== null && \in_array($this->type, $types, true) ? $this->type : (\count($types) === 1 ? $types[0] : null);
-        $column = $type !== null ? $this->keys->column($type) : null;
+        if ($this->type !== null && \in_array($this->type, $types, true)) {
+            $column = $this->keys->column($this->type);
 
-        return $type !== null && $column !== null ? [$type, $column] : null;
+            return $column !== null ? [$this->type, $column] : null;
+        }
+
+        // Several types serving the model settle it when they read one alternate key alike.
+        $columns = \array_unique(\array_map(fn(string $type): string => $this->keys->column($type) ?? '', $types));
+        if ($types === [] || \count($columns) !== 1 || $columns[\array_key_first($columns)] === '' || $this->encoders?->ambiguity($model::class, []) !== null) {
+            return null;
+        }
+
+        return [$types[0], $columns[\array_key_first($columns)]];
     }
 
     /**

@@ -976,7 +976,9 @@ wherever one goes out:
   includes and linkage partition by the id the parent renders.
 
 Joins, foreign keys, ids-first paging, include preloading and the cursor's tiebreak keep using
-the primary key, which is indexed and opaque to the client.
+the primary key, which is indexed and opaque to the client. The in-memory provider has no primary
+key apart from the id, so its cursor pages break ties on the column the `Id` reads unless its
+`idColumn` argument names another.
 
 Two things are up to you. The column must be unique: Eloquent has no schema metadata the
 package can check, so give it a unique index. And the database's collation decides letter case.
