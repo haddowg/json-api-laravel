@@ -17,7 +17,8 @@ namespace haddowg\JsonApiLaravel\DataProvider;
  * compares it. A provider whose stores key rows by their wire id, such as the in-memory
  * provider, needs nothing and doesn't implement it. The package asks the first provider
  * registered for the type that implements it, so a provider wrapping the Eloquent one
- * needn't.
+ * needn't. Translation only maps keys: which members exist, render, are included, match a
+ * filter or may be written is still decided by the type's registered provider.
  */
 interface TranslatesStoredKeysInterface
 {

@@ -40,12 +40,14 @@ use haddowg\JsonApi\Resource\Filter\WhereSetMatch;
 use haddowg\JsonApi\Resource\Filter\WhereThrough;
 use haddowg\JsonApi\Resource\Filter\WhereThroughIn;
 use haddowg\JsonApi\Resource\Through\FiltersThrough;
+use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FilterPaths;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use haddowg\JsonApiLaravel\DataProvider\ScopesFilterHopsInterface;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
 use haddowg\JsonApiLaravel\DataProvider\TargetsTypeInterface;
 use haddowg\JsonApiLaravel\Eloquent\BinaryUuidEncoder;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -996,6 +998,14 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             return;
         }
 
+        // A type an application's own provider serves admits the stored ids through it, which
+        // decides which rows exist whatever the model's scopes say.
+        if ($relation !== null && $target !== null && $this->paths !== null && self::scopedByOwnProvider($type)) {
+            $this->bindAdmitted($query, $morph, $this->paths->admitMorph($relation, $type, $forms ?? $this->storedMorphIds($morph)));
+
+            return;
+        }
+
         $targetModel = new $class();
         if ($targetModel->getGlobalScopes() === []) {
             return;
@@ -1148,6 +1158,17 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         }
 
         return [$read];
+    }
+
+    /**
+     * Whether a provider of the application's own serves `$type`, rather than the reference
+     * providers.
+     */
+    private static function scopedByOwnProvider(string $type): bool
+    {
+        $container = Container::getInstance();
+
+        return $container->bound(DataProviderRegistry::class) && $container->make(DataProviderRegistry::class)->scopingProviderFor($type) !== null;
     }
 
     /**

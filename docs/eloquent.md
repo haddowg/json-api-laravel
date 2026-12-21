@@ -1025,8 +1025,11 @@ row holds renders nothing. The translation is part of the
 provider implements; the in-memory provider keys its rows by their wire ids and has nothing to
 translate. A provider of your own registered over the Eloquent one for a type, wrapping it,
 needs nothing: the package translates through the first provider for the type that
-implements the interface, the Eloquent provider beneath yours. A provider that serves the rows
-itself, under primary keys other than their wire ids, implements the interface.
+implements the interface, the Eloquent provider beneath yours. Translation only maps a
+primary key to its alternate key and back. Which members exist, render, are included, match a
+`WhereMorph` filter or may be written is still decided by the type's registered provider,
+yours, so a row it hides stays hidden and linkage naming it is a `404`. A provider that serves
+the rows itself, under primary keys other than their wire ids, implements the interface.
 
 Declare `storesAlternateKeys()` on the relation when its pairs hold `identifier` instead. They
 then render, filter and write as stored. It only changes the targets of types with an alternate

@@ -78,6 +78,37 @@ final class EloquentAlternateKeyScopingProviderTest extends Orchestra
         self::assertSame(['1'], DB::table('ak_playlist_entries')->where('playlist_id', 2)->pluck('entry_id')->map(static fn(mixed $value): string => \is_scalar($value) ? (string) $value : '')->all());
     }
 
+    #[Test]
+    public function translationMapsKeysOnlyAndTheWrappingProviderStillHidesARow(): void
+    {
+        // A play and a playlist entry naming Cy, whom the Eloquent provider serves but the
+        // application's provider hides, by primary key.
+        DB::table('ak_plays')->insert(['id' => 8, 'subject_type' => 'ak-artists', 'subject_id' => '4']);
+        DB::table('ak_playlists')->insert(['id' => 3, 'name' => 'Cy only']);
+        DB::table('ak_playlist_entries')->insert(['playlist_id' => 3, 'entry_type' => 'ak-artists', 'entry_id' => '4']);
+        $get = fn(string $path): mixed => $this->call('GET', $path, server: ['HTTP_ACCEPT' => 'application/vnd.api+json'])->assertOk()->json();
+        $ids = static fn(mixed $document): array => \array_map(static fn(mixed $row): mixed => \is_array($row) ? $row['id'] ?? null : null, \is_array($document) && \is_array($document['data'] ?? null) ? $document['data'] : []);
+
+        // Stored-pair linkage and includes.
+        self::assertNull($this->call('GET', '/api/ak-plays/8', server: ['HTTP_ACCEPT' => 'application/vnd.api+json'])->json('data.relationships.subject.data'));
+        $included = $get('/api/ak-plays?include=subject&filter[id]=1,8');
+        self::assertSame([AkFixtures::ADA], \array_map(static fn(mixed $row): mixed => \is_array($row) ? $row['id'] ?? null : null, \is_array($included) && \is_array($included['included'] ?? null) ? $included['included'] : []));
+        self::assertSame([], $this->call('GET', '/api/ak-playlists/3', server: ['HTTP_ACCEPT' => 'application/vnd.api+json'])->json('data.relationships.entries.data'));
+        self::assertSame([], $this->call('GET', '/api/ak-playlists/3?include=entries', server: ['HTTP_ACCEPT' => 'application/vnd.api+json'])->json('included') ?? []);
+
+        // WhereMorph filters.
+        self::assertSame([], $ids($get('/api/ak-plays?filter[subject][type]=ak-artists&filter[subject][id]=' . AkFixtures::CY)));
+        self::assertNotContains('8', $ids($get('/api/ak-plays?filter[subject][type]=ak-artists')));
+        self::assertSame([], $ids($get('/api/ak-playlists?filter[entry][type]=ak-artists&filter[entry][id]=' . AkFixtures::CY)));
+
+        // Writes naming the hidden row are not found, and store nothing.
+        $headers = ['Accept' => 'application/vnd.api+json', 'CONTENT_TYPE' => 'application/vnd.api+json'];
+        self::assertSame(404, $this->json('PATCH', '/api/ak-playlists/2/relationships/entries', ['data' => [['type' => 'ak-artists', 'id' => AkFixtures::CY]]], $headers)->getStatusCode());
+        self::assertSame(0, DB::table('ak_playlist_entries')->where('playlist_id', 2)->count());
+        self::assertSame(404, $this->json('PATCH', '/api/ak-plays/6/relationships/subject', ['data' => ['type' => 'ak-artists', 'id' => AkFixtures::CY]], $headers)->getStatusCode());
+        self::assertNull(DB::table('ak_plays')->where('id', 6)->value('subject_id'));
+    }
+
     /**
      * @param \Illuminate\Foundation\Application $app
      *
