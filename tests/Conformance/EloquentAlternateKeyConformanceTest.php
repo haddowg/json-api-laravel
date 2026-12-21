@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
 use haddowg\JsonApiLaravel\DataProvider\DanglingStoredPair;
+use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkFavourites;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkFixtures;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AlternateKeyServiceProvider;
 use Illuminate\Support\Facades\DB;
@@ -92,6 +93,23 @@ final class EloquentAlternateKeyConformanceTest extends AlternateKeyConformanceT
         $this->expectException(DanglingStoredPair::class);
         $this->expectExceptionMessage('Relation "subject" of type "ak-plays" stores a pair naming the "ak-artists" primary key "99", which no row holds, so it has no id to render. Fix or remove the stored pair.');
         $this->handle('/api/ak-plays/9');
+    }
+
+    #[Test]
+    public function aQueriedPairNamingAPrimaryKeyNoRowHoldsIsAServerError(): void
+    {
+        AkFavourites::$extra = ['2' => [['ak-artists', '99']]];
+        try {
+            self::assertSame(500, $this->handle('/api/ak-playlists/2/relationships/favourites')->getStatusCode());
+            self::assertSame(500, $this->handle('/api/ak-playlists/2/favourites')->getStatusCode());
+
+            $this->withoutExceptionHandling();
+            $this->expectException(DanglingStoredPair::class);
+            $this->expectExceptionMessage('Relation "favourites" of type "ak-playlists" stores a pair naming the "ak-artists" primary key "99", which no row holds');
+            $this->handle('/api/ak-playlists/2/relationships/favourites');
+        } finally {
+            AkFavourites::$extra = [];
+        }
     }
 
     #[Test]

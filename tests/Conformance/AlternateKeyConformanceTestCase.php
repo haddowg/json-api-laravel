@@ -339,6 +339,19 @@ abstract class AlternateKeyConformanceTestCase extends Orchestra
     }
 
     #[Test]
+    public function aQueriedRelationsPairsRenderTheirAlternateKeys(): void
+    {
+        // The closure's pairs hold primary keys and render the ids their rows' Id reads. Its
+        // linkage is what the closure returns, the hidden artist included, as for any queried
+        // relation; the related endpoint loads the rows and leaves the hidden one out.
+        self::assertSame(
+            ['ak-artists:' . AkFixtures::ADA, 'ak-albums:' . AkFixtures::album(2), 'ak-artists:' . AkFixtures::HIDDEN],
+            $this->keysOf($this->listLinkage(['relationships' => ['favourites' => $this->document('/api/ak-playlists/1/relationships/favourites')]], 'favourites')),
+        );
+        self::assertSame([AkFixtures::ADA, AkFixtures::album(2)], $this->ids('/api/ak-playlists/1/favourites'));
+    }
+
+    #[Test]
     public function linkRowsHoldingPrimaryKeysRenderAndStoreThem(): void
     {
         self::assertSame(['1'], $this->ids('/api/ak-playlists?filter[entry][type]=ak-artists&filter[entry][id]=' . AkFixtures::BIX));
