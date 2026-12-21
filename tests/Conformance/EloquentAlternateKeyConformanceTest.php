@@ -28,7 +28,7 @@ final class EloquentAlternateKeyConformanceTest extends AlternateKeyConformanceT
     }
 
     #[Test]
-    public function linkageReadsEachRelatedAlternateKeyTypeOncePerPage(): void
+    public function linkageProjectsEachRelationOncePerPage(): void
     {
         $statements = $this->statementsOf('/api/ak-albums');
         // The artist to-one renders from one projection of the keys under the scope; the

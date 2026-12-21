@@ -961,7 +961,7 @@ wherever one goes out:
   `WhereThroughIn` whose path ends on the relation, and a `->through('artist')` filter or sort
   whose leaf is the artist's id, through the usual `whereHas` or a subquery on the foreign key.
 - Linkage renders `identifier`. A `belongsTo` rendered for its linkage alone reads it in one
-  `SELECT id, identifier ... WHERE id IN (...)` per page and related type, under the related
+  `SELECT id, identifier ... WHERE id IN (...)` per relation per page, under the related
   model's global scopes, so a hidden target renders `null` and no target row loads. The rows
   load instead when the relation is included or an include path goes through it, when it
   declares an `identifierMeta()` resolver, when the related type has a `view` check that can

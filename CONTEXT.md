@@ -49,7 +49,7 @@ _Avoid_: inverse read, reverse lookup
 How a stored `[type, id]` pair holding the primary key of a type whose `Id` reads an alternate key (core's term) becomes its wire id before it renders, loads or meets linkage, and back before a `WhereMorph` filter or a write stores it, through `TranslatesStoredKeysInterface`. A relation declaring `storesAlternateKeys()` skips it.
 
 **Linkage projection**:
-A `belongsTo`'s linkage read from one key-and-id-column query per page and related type under its scope, through `ProjectsLinkageInterface`, instead of the targets' rows. The Eloquent provider projects only types whose `Id` reads an alternate key.
+A `belongsTo`'s linkage read from one key-and-id-column query per relation per page under its scope, through `ProjectsLinkageInterface`, instead of the targets' rows. The Eloquent provider projects only types whose `Id` reads an alternate key.
 _Avoid_: id prefetch
 
 **Scoping provider**:
