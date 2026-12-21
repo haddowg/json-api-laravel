@@ -152,6 +152,25 @@ abstract class ScopeEnforcementTestCase extends Orchestra
         self::assertSame($before, $this->playlistCount());
     }
 
+    public function test_an_atomic_batch_naming_an_unregistered_type_is_not_found_for_a_scoped_caller(): void
+    {
+        $before = $this->playlistCount();
+
+        // The unknown type is refused before any scope is asked about, alone or after an
+        // operation the token's scopes cover.
+        foreach ([
+            [['op' => 'add', 'data' => ['type' => 'nope', 'attributes' => []]]],
+            [['op' => 'add', 'data' => $this->playlist()['data']], ['op' => 'remove', 'ref' => ['type' => 'nope', 'id' => '1']]],
+        ] as $operations) {
+            $this->atomic($operations, 'alice#batch library:write')
+                ->assertNotFound()
+                ->assertHeader('Content-Type', self::ATOMIC_MEDIA_TYPE)
+                ->assertJsonPath('errors.0.code', 'ATOMIC_TARGET_TYPE_UNKNOWN');
+        }
+
+        self::assertSame($before, $this->playlistCount());
+    }
+
     public function test_an_atomic_batch_with_every_scope_runs(): void
     {
         $before = $this->playlistCount();
