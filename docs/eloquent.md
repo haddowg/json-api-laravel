@@ -1020,7 +1020,11 @@ per target, and by default the id is the target's primary key. The Eloquent prov
 a stored primary key to the target's `identifier` in one query per type before the pair renders,
 loads or is compared with linkage, and translates a wire id back to the primary key for a
 `WhereMorph` filter and for the link rows and columns a write stores. A pair whose primary key no
-row holds renders nothing. The translation is part of the
+row holds at all, whatever the caller may see, has no id to render, so reading it is a `500`
+naming the relation, its type, the target type and the stored key, logged as any unexpected
+error is: fix or remove the pair. A pair naming a row the caller's scope hides, through a
+global scope, the relation's constraints, a read check or a provider of your own, is left out
+as any hidden member is. The translation is part of the
 [`TranslatesStoredKeysInterface`](../src/DataProvider/TranslatesStoredKeysInterface.php) a
 provider implements; the in-memory provider keys its rows by their wire ids and has nothing to
 translate. A provider of your own registered over the Eloquent one for a type, wrapping it,

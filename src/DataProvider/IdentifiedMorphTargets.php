@@ -136,7 +136,7 @@ final class IdentifiedMorphTargets
         $rows = [];
         $targets = [];
         foreach ($relation->storedIdentifiers($pending, $request) as $type => $keys) {
-            $wireIds = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys);
+            $wireIds = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys, $this->server);
             if ($wireIds !== null) {
                 $translated[$type] = $wireIds;
             }

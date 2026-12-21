@@ -51,14 +51,18 @@ final class StoredKeyTranslation
     /**
      * The wire ids of `$relation`'s stored keys `$keys` of `$type`, keyed by each key as
      * {@see self::keyOf()} gives it, when its pairs hold the primary key of a type whose `Id`
-     * reads an alternate key; `null` when they hold the wire id already. A key no row holds
-     * is left out.
+     * reads an alternate key; `null` when they hold the wire id already. A key no row holds,
+     * whatever the caller may see, is a {@see DanglingStoredPair}, unless `$dangling` lets
+     * it be left out, as a filter comparing stored keys does. `$server` names the relation's
+     * type in that error.
+     *
+     * @throws DanglingStoredPair
      *
      * @param iterable<string|int|\Stringable> $keys
      *
      * @return array<string, string>|null
      */
-    public static function wireIds(DataProviderRegistry $providers, RelationInterface $relation, string $type, iterable $keys): ?array
+    public static function wireIds(DataProviderRegistry $providers, RelationInterface $relation, string $type, iterable $keys, ?Server $server = null, bool $dangling = false): ?array
     {
         $translator = self::translatorOf($providers, $relation, $type);
         if ($translator === null) {
@@ -76,6 +80,14 @@ final class StoredKeyTranslation
         $wireIds = [];
         foreach ($translator->wireIdsOfStoredKeys($type, \array_values($unique)) as $key => $wireId) {
             $wireIds[self::keyOf($key)] = $wireId;
+        }
+        // The lookup ignores scope, so a key it misses names no row at all.
+        if (!$dangling) {
+            foreach ($unique as $mapKey => $key) {
+                if (!isset($wireIds[(string) $mapKey])) {
+                    throw DanglingStoredPair::for(self::parentTypeOf($server, $relation), $relation->name(), $type, $key);
+                }
+            }
         }
 
         return $wireIds;
@@ -103,7 +115,8 @@ final class StoredKeyTranslation
     /**
      * `$relation`'s stored `[type, key]` pairs as `[type, wire id]`: a key a pair holding a
      * primary key translates through the type's provider, one lookup per type, and any other
-     * through the type's id encoder. A pair whose key no row holds is left out.
+     * through the type's id encoder. A pair whose primary key no row holds is a
+     * {@see DanglingStoredPair}.
      *
      * @param iterable<array{0: string, 1: string|int}> $pairs
      *
@@ -118,7 +131,7 @@ final class StoredKeyTranslation
         }
         $maps = [];
         foreach ($keys as $type => $typeKeys) {
-            $maps[$type] = self::wireIds($providers, $relation, $type, $typeKeys);
+            $maps[$type] = self::wireIds($providers, $relation, $type, $typeKeys, $server);
         }
 
         $wire = [];
@@ -136,16 +149,16 @@ final class StoredKeyTranslation
 
     /**
      * Each of `$members` with its stored key translated to its wire id where its type's pairs
-     * hold primary keys, one lookup per type. A member whose key no row holds is left out,
-     * since it has no wire id.
+     * hold primary keys, one lookup per type. A member whose primary key no row holds is a
+     * {@see DanglingStoredPair}.
      *
      * @param list<IdentifiedMember> $members
      *
      * @return list<IdentifiedMember>
      */
-    public static function members(DataProviderRegistry $providers, RelationInterface $relation, array $members): array
+    public static function members(DataProviderRegistry $providers, RelationInterface $relation, array $members, ?Server $server = null): array
     {
-        return self::memberLists($providers, $relation, [$members])[0];
+        return self::memberLists($providers, $relation, [$members], $server)[0];
     }
 
     /**
@@ -155,7 +168,7 @@ final class StoredKeyTranslation
      *
      * @return list<list<IdentifiedMember>>
      */
-    public static function memberLists(DataProviderRegistry $providers, RelationInterface $relation, array $lists): array
+    public static function memberLists(DataProviderRegistry $providers, RelationInterface $relation, array $lists, ?Server $server = null): array
     {
         $keys = [];
         foreach ($lists as $members) {
@@ -165,7 +178,7 @@ final class StoredKeyTranslation
         }
         $maps = [];
         foreach ($keys as $type => $typeKeys) {
-            $map = self::wireIds($providers, $relation, $type, $typeKeys);
+            $map = self::wireIds($providers, $relation, $type, $typeKeys, $server);
             if ($map !== null) {
                 $maps[$type] = $map;
             }
@@ -190,6 +203,20 @@ final class StoredKeyTranslation
 
             return $translated;
         }, $lists);
+    }
+
+    /**
+     * The type whose resource declares `$relation` on `$server`, found by identity, or `null`.
+     */
+    private static function parentTypeOf(?Server $server, RelationInterface $relation): ?string
+    {
+        foreach ($server?->resources()->types() ?? [] as $type) {
+            if ($server->hasResourceFor($type) && \in_array($relation, $server->resourceFor($type)->allFields(), true)) {
+                return $type;
+            }
+        }
+
+        return null;
     }
 
     /**

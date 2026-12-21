@@ -20,6 +20,7 @@ use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
+use haddowg\JsonApiLaravel\DataProvider\DanglingStoredPair;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FetchesManyInterface;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
@@ -218,6 +219,12 @@ final class ForeignKeyWrites
                 $wireIds = [];
                 foreach ($translator->wireIdsOfStoredKeys($storedType, \array_values(\array_unique($keys))) as $key => $wireId) {
                     $wireIds[StoredKeyTranslation::keyOf($key)] = $wireId;
+                }
+                // The lookup ignores scope, so a key it misses names no row at all.
+                foreach ($keys as $key) {
+                    if (!isset($wireIds[StoredKeyTranslation::keyOf($key)])) {
+                        throw DanglingStoredPair::for($type, $foreignKey->name, $storedType, $key);
+                    }
                 }
                 $translated[$storedType] = $wireIds;
             }

@@ -346,7 +346,7 @@ final class IdentifiedMorphMembers
         }
 
         // Primary keys the pairs hold are admitted by the wire ids they translate to.
-        $translated = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys);
+        $translated = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys, $server);
         $byWireId = [];
         foreach ($keys as $key) {
             $wireId = $translated !== null ? $translated[StoredKeyTranslation::keyOf($key)] ?? null : StoredIds::wireId($server, $type, $key);
@@ -419,7 +419,7 @@ final class IdentifiedMorphMembers
     public function membersByKey(Server $server, object $parent, MorphToMany $relation, JsonApiRequestInterface $request): array
     {
         $keyed = [];
-        foreach (StoredKeyTranslation::members($this->providers, $relation, \array_values($relation->identifiedMembers($parent, $request))) as $member) {
+        foreach (StoredKeyTranslation::members($this->providers, $relation, \array_values($relation->identifiedMembers($parent, $request)), $server) as $member) {
             $keyed[$member->type . "\0" . StoredIds::wireId($server, $member->type, $member->id)] = $member;
         }
 
@@ -646,7 +646,7 @@ final class IdentifiedMorphMembers
      */
     private function translatedLists(MorphToMany $relation, array $lists): array
     {
-        return StoredKeyTranslation::memberLists($this->providers, $relation, $lists);
+        return StoredKeyTranslation::memberLists($this->providers, $relation, $lists, $this->server);
     }
 
     /**

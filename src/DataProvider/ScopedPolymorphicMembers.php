@@ -116,7 +116,7 @@ final class ScopedPolymorphicMembers
 
         // A provider reads wire ids, so each stored key is asked about as its type renders it,
         // a primary key the pairs hold as the wire id it translates to.
-        $translated = $relation !== null ? StoredKeyTranslation::wireIds($this->providers, $relation, $type, \array_values(\array_filter($keys, static fn(mixed $key): bool => \is_string($key) || \is_int($key)))) : null;
+        $translated = $relation !== null ? StoredKeyTranslation::wireIds($this->providers, $relation, $type, \array_values(\array_filter($keys, static fn(mixed $key): bool => \is_string($key) || \is_int($key))), $server, dangling: true) : null;
         $wire = [];
         foreach ($keys as $key) {
             if (\is_string($key) || \is_int($key)) {

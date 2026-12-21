@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\Tests\Conformance;
 
+use haddowg\JsonApiLaravel\DataProvider\DanglingStoredPair;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkFixtures;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AlternateKeyServiceProvider;
 use Illuminate\Support\Facades\DB;
@@ -74,6 +75,33 @@ final class EloquentAlternateKeyConformanceTest extends AlternateKeyConformanceT
         self::assertSame(['6'], $this->ids('/api/ak-pins?filter[item][type]=ak-venues'));
         self::assertNull($this->linkage($this->rows('/api/ak-pins')['7'] ?? [], 'item'));
         self::assertSame(['7'], $this->ids('/api/ak-plays?filter[subject][type]=ak-venues'));
+    }
+
+    #[Test]
+    public function aPairNamingAPrimaryKeyNoRowHoldsIsAServerError(): void
+    {
+        DB::table('ak_plays')->insert(['id' => 9, 'subject_type' => 'ak-artists', 'subject_id' => '99']);
+        DB::table('ak_playlists')->insert(['id' => 3, 'name' => 'Dangling']);
+        DB::table('ak_playlist_entries')->insert(['playlist_id' => 3, 'entry_type' => 'ak-artists', 'entry_id' => '99']);
+
+        foreach (['/api/ak-plays/9', '/api/ak-plays?include=subject', '/api/ak-plays/9/subject', '/api/ak-playlists/3', '/api/ak-playlists/3/relationships/entries', '/api/ak-playlists/3?include=entries'] as $path) {
+            self::assertSame(500, $this->handle($path)->getStatusCode(), $path);
+        }
+
+        $this->withoutExceptionHandling();
+        $this->expectException(DanglingStoredPair::class);
+        $this->expectExceptionMessage('Relation "subject" of type "ak-plays" stores a pair naming the "ak-artists" primary key "99", which no row holds, so it has no id to render. Fix or remove the stored pair.');
+        $this->handle('/api/ak-plays/9');
+    }
+
+    #[Test]
+    public function aPairNamingAHiddenRowIsLeftOutWithoutAnError(): void
+    {
+        // Play 4 and the third entry of playlist 1 name the hidden artist, which exists.
+        self::assertNull($this->linkage($this->data('/api/ak-plays/4'), 'subject'));
+        self::assertNotContains('ak-artists:' . AkFixtures::HIDDEN, $this->keysOf($this->listLinkage($this->data('/api/ak-playlists/1'), 'entries')));
+        self::assertSame(200, $this->handle('/api/ak-playlists/1?include=entries')->getStatusCode());
+        self::assertSame(200, $this->handle('/api/ak-plays/4/subject')->getStatusCode());
     }
 
     #[Test]
