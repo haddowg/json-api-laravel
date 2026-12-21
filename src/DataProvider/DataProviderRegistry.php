@@ -107,6 +107,24 @@ final class DataProviderRegistry
     }
 
     /**
+     * The provider that translates the primary keys stored pairs hold for `$type` into its
+     * wire ids, or `null` when they need none: the type's own provider when it implements
+     * {@see TranslatesStoredKeysInterface}, else the first provider beneath it that serves
+     * the type and translates it, such as the Eloquent provider an application's own
+     * provider wraps.
+     */
+    public function storedKeyTranslatorFor(string $type): ?TranslatesStoredKeysInterface
+    {
+        foreach ($this->providers as $provider) {
+            if ($provider->supports($type) && $provider instanceof TranslatesStoredKeysInterface && $provider->translatesStoredKeys($type)) {
+                return $provider;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Whether any registered provider {@see DataProviderInterface::supports()} the type —
      * so a caller can resolve a provider without risking the wiring-error
      * {@see \LogicException} of {@see forType()}. Used by the include-preloader path, where

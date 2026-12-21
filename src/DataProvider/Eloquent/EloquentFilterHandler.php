@@ -822,7 +822,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 $belongsTo = $leaf !== null ? BelongsToLeaf::of($sub->getModel(), $leaf) : null;
                 if ($belongsTo !== null) {
                     $operator = \in_array($filter->operator, ['!=', '<>'], true) ? '<>' : '=';
-                    if ($this->compareAlternate($sub, $belongsTo, [$expected], $operator === '<>', true)) {
+                    if ($this->compareAlternate($sub, $belongsTo, [$expected], $operator === '<>', true, $filter->resolvedPath()?->relatedType)) {
                         return;
                     }
                     $key = $this->storageKey($belongsTo->getRelated(), $expected, $filter, $filter->throughPath());
@@ -833,7 +833,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                     return;
                 }
 
-                $column = $leaf ?? $this->alternateOf($sub->getModel())[1] ?? $sub->getModel()->getKeyName();
+                $column = $leaf ?? $this->alternateOf($sub->getModel(), $filter->resolvedPath()?->relatedType)[1] ?? $sub->getModel()->getKeyName();
                 $this->applyComparison($sub, $column, $filter->operator, $expected, $filter->key());
             },
         );
@@ -862,7 +862,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             function (Builder $sub) use ($leaf, $values, $filter): void {
                 $belongsTo = $leaf !== null ? BelongsToLeaf::of($sub->getModel(), $leaf) : null;
                 if ($belongsTo !== null) {
-                    if ($this->compareAlternate($sub, $belongsTo, $values, false, true)) {
+                    if ($this->compareAlternate($sub, $belongsTo, $values, false, true, $filter->resolvedPath()?->relatedType)) {
                         return;
                     }
                     $related = $belongsTo->getRelated();
@@ -871,7 +871,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                     return;
                 }
 
-                $alternate = $leaf === null ? $this->alternateOf($sub->getModel()) : null;
+                $alternate = $leaf === null ? $this->alternateOf($sub->getModel(), $filter->resolvedPath()?->relatedType) : null;
                 $this->whereIn($sub, $leaf ?? $alternate[1] ?? $sub->getModel()->getKeyName(), $alternate !== null ? StoredIdForms::forms(null, $values) : $values, false);
             },
         );
@@ -1493,18 +1493,25 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
 
     /**
      * The type `$model` serves and the column its `Id` reads when that is an alternate key,
-     * or `null`: the handler's own type when it serves the model, otherwise the types serving
-     * it when they all read one alternate key with one encoder.
+     * or `null`: `$named`, the type a path names, when given; else the handler's own type
+     * when it serves the model, otherwise the types serving it when they all read one
+     * alternate key with one encoder.
      *
      * @return array{string, string}|null
      */
-    private function alternateOf(Model $model): ?array
+    private function alternateOf(Model $model, ?string $named = null): ?array
     {
         if ($this->keys === null) {
             return null;
         }
 
         $types = $this->encoders?->typesFor($model::class) ?? [];
+        // The type a path names decides, whatever else the model serves.
+        if ($named !== null) {
+            $column = \in_array($named, $types, true) ? $this->keys->column($named) : null;
+
+            return $column !== null ? [$named, $column] : null;
+        }
         if ($this->type !== null && \in_array($this->type, $types, true)) {
             $column = $this->keys->column($this->type);
 
@@ -1524,17 +1531,18 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      * Compares the foreign key `$belongsTo` holds with the rows of a related type whose `Id`
      * reads an alternate key, by that key: the rows whose alternate key is one of `$values`,
      * under the related model's global scopes, as an `IN` or, with `$negate`, a `NOT IN`.
-     * `$decoded` says core decoded the values through the type's id encoder already. False,
-     * adding nothing, when the related type's `Id` reads its primary key.
+     * `$decoded` says core decoded the values through the type's id encoder already, and
+     * `$type` names the related type when the path does. False, adding nothing, when the
+     * related type's `Id` reads its primary key.
      *
      * @param Builder<Model>                  $query
      * @param EloquentBelongsTo<Model, Model> $belongsTo
      * @param list<mixed>                     $values
      */
-    private function compareAlternate(Builder $query, EloquentBelongsTo $belongsTo, array $values, bool $negate, bool $decoded): bool
+    private function compareAlternate(Builder $query, EloquentBelongsTo $belongsTo, array $values, bool $negate, bool $decoded, ?string $type = null): bool
     {
         $related = $belongsTo->getRelated();
-        $alternate = $this->alternateOf($related);
+        $alternate = $this->alternateOf($related, $type);
         if ($alternate === null || $this->keys === null) {
             return false;
         }

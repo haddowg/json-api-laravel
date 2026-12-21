@@ -8,12 +8,16 @@ use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\Facades\JsonApi;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
+use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkCoded;
+use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkCodedResource;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkComputedResource;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkLabelPinResource;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkPin;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkSlugged;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkSluggedResource;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AlternateKeyServiceProvider;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -53,6 +57,15 @@ final class AlternateKeyWarningsTest extends Orchestra
     }
 
     #[Test]
+    public function anIdReadingAColumnTheTableLacksIsWarnedAbout(): void
+    {
+        self::assertSame(
+            ['The id of type "ak-coded" is read from "id", which is not a column of ' . AkCoded::class . '\'s table "ak_coded", so no row can be looked up by it. Declare Id::make(\'code\') when the id is the primary key, or point the Id at the column that holds it.'],
+            $this->warningsContaining('"ak-coded" is read from'),
+        );
+    }
+
+    #[Test]
     public function alternateKeyTypesAreNotWarnedAbout(): void
     {
         self::assertSame([], $this->warningsContaining('"ak-artists"', '"ak-albums"', '"ak-venues"', '"ak-pins"', '"ak-plays"'));
@@ -70,12 +83,26 @@ final class AlternateKeyWarningsTest extends Orchestra
 
     protected function defineEnvironment($app): void
     {
-        JsonApi::register([AkSluggedResource::class, AkComputedResource::class, AkLabelPinResource::class]);
+        /** @var \Illuminate\Contracts\Config\Repository $config */
+        $config = $app['config'];
+        $config->set('database.default', 'testing');
+        $config->set('database.connections.testing', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+
+        JsonApi::register([AkSluggedResource::class, AkComputedResource::class, AkLabelPinResource::class, AkCodedResource::class]);
         JsonApi::provider(new EloquentDataProvider([
+            'ak-coded' => AkCoded::class,
             'ak-slugged' => AkSlugged::class,
             'ak-computed' => AkSlugged::class,
             'ak-label-pins' => AkPin::class,
         ]), priority: -64);
+    }
+
+    protected function defineDatabaseMigrations(): void
+    {
+        AlternateKeyServiceProvider::migrate();
+        Schema::create('ak_coded', static function (Blueprint $table): void {
+            $table->string('code')->primary();
+        });
     }
 
     /**

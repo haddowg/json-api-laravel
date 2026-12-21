@@ -15,7 +15,9 @@ namespace haddowg\JsonApiLaravel\DataProvider;
  * before it renders the pair, loads its target or compares it with linkage, and translates
  * a wire id the other way before a `WhereMorph` filter or a link-row write stores or
  * compares it. A provider whose stores key rows by their wire id, such as the in-memory
- * provider, needs nothing and doesn't implement it.
+ * provider, needs nothing and doesn't implement it. The package asks the first provider
+ * registered for the type that implements it, so a provider wrapping the Eloquent one
+ * needn't.
  */
 interface TranslatesStoredKeysInterface
 {

@@ -916,7 +916,28 @@ final class ServableResourceWarmer
             ), $context);
         }
 
-        $lookup = AlternateKeys::alternateColumn($model, $id) ?? $model->getKeyName();
+        // An Id reading a column the table lacks, such as the default `id` over a model keyed
+        // by `code`, can't look a row up. Skipped when the schema can't be read.
+        $alternate = AlternateKeys::alternateColumn($model, $id);
+        if ($alternate !== null && !$model->hasGetMutator($alternate) && !$model->hasAttributeMutator($alternate)) {
+            try {
+                $columns = $model->getConnection()->getSchemaBuilder()->getColumnListing($model->getTable());
+            } catch (\Throwable) {
+                $columns = [];
+            }
+            if ($columns !== [] && !\in_array($alternate, $columns, true)) {
+                $this->logger->warning(\sprintf(
+                    'The id of type "%s" is read from "%s", which is not a column of %s\'s table "%s", so no row can be looked up by it. Declare Id::make(\'%s\') when the id is the primary key, or point the Id at the column that holds it.',
+                    $type,
+                    $alternate,
+                    $class,
+                    $model->getTable(),
+                    $model->getKeyName(),
+                ), $context);
+            }
+        }
+
+        $lookup = $alternate ?? $model->getKeyName();
         $routeKey = $model->getRouteKeyName();
         if ($routeKey !== $model->getKeyName() && $routeKey !== $lookup) {
             $this->logger->warning(\sprintf(

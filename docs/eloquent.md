@@ -961,8 +961,10 @@ wherever one goes out:
   `WhereThroughIn` whose path ends on the relation, and a `->through('artist')` filter or sort
   whose leaf is the artist's id, through the usual `whereHas` or a subquery on the foreign key.
 - Linkage renders `identifier`. A `belongsTo` rendered for its linkage alone reads it in one
-  `SELECT id, identifier ... WHERE id IN (...)` per relation per page, under the related
-  model's global scopes, so a hidden target renders `null` and no target row loads. The rows
+  `SELECT id, identifier ... WHERE id IN (...)` per relation per page, through the relation
+  method's own query, so its constraints, such as a `where()` or `withTrashed()`, and the
+  related model's global scopes apply as they do to an include, a hidden target renders
+  `null`, and no target row loads. The rows
   load instead when the relation is included or an include path goes through it, when it
   declares an `identifierMeta()` resolver, when the related type has a `view` check that can
   refuse a row or the relation declares its own read check, when the related resource renders
@@ -1021,7 +1023,10 @@ loads or is compared with linkage, and translates a wire id back to the primary 
 row holds renders nothing. The translation is part of the
 [`TranslatesStoredKeysInterface`](../src/DataProvider/TranslatesStoredKeysInterface.php) a
 provider implements; the in-memory provider keys its rows by their wire ids and has nothing to
-translate.
+translate. A provider of your own registered over the Eloquent one for a type, wrapping it,
+needs nothing: the package translates through the first provider for the type that
+implements the interface, the Eloquent provider beneath yours. A provider that serves the rows
+itself, under primary keys other than their wire ids, implements the interface.
 
 Declare `storesAlternateKeys()` on the relation when its pairs hold `identifier` instead. They
 then render, filter and write as stored. It only changes the targets of types with an alternate

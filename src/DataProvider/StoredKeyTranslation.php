@@ -31,13 +31,7 @@ final class StoredKeyTranslation
         if (($relation instanceof MorphTo || $relation instanceof MorphToMany) && $relation->storesAlternateKeys()) {
             return null;
         }
-        if (!$providers->supportsType($type)) {
-            return null;
-        }
-
-        $provider = $providers->forType($type);
-
-        return $provider instanceof TranslatesStoredKeysInterface && $provider->translatesStoredKeys($type) ? $provider : null;
+        return $providers->storedKeyTranslatorFor($type);
     }
 
     /**

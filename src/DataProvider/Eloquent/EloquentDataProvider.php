@@ -245,7 +245,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     /**
      * Projects a `belongsTo` into a type whose `Id` reads an alternate key: the foreign key
      * comes off each parent without loading the target, and one query over the related
-     * model's key and alternate key, under its global scopes, gives the page's wire ids. Any
+     * model's key and alternate key, through the relation method's own query with its
+     * constraints and the related model's global scopes, gives the page's wire ids. Any
      * other relation, or a type whose `Id` reads the primary key, isn't projected.
      */
     public function projectToOneLinkage(string $parentType, array $parents, RelationInterface $relation, string $relatedType, JsonApiRequestInterface $request): ?array
@@ -269,8 +270,14 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         }
         \assert($ownerKey !== null);
 
+        // The relation method's own query, without one parent's key: its constraints and the
+        // related model's global scopes decide which targets show, as an include reads them.
+        $parent = $parents[0];
+        \assert($parent instanceof Model);
+        $query = EloquentRelation::noConstraints(static fn(): mixed => $parent->{$method}());
+        \assert($query instanceof BelongsTo);
         $keys = \array_values(\array_filter($foreignKeys, static fn(mixed $key): bool => $key !== null));
-        $wireIds = $keys === [] ? [] : $this->keys->wireIdsOfKeys($relatedType, $this->newQuery($relatedType), $alternate, $keys, $ownerKey);
+        $wireIds = $keys === [] ? [] : $this->keys->wireIdsOfKeys($relatedType, $query->getQuery(), $alternate, $keys, $ownerKey);
 
         return \array_map(static function (mixed $key) use ($wireIds): ?string {
             $compared = StoredKey::comparable($key);
@@ -1839,7 +1846,16 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     {
         $accessor = $eloquentRelation->getPivotAccessor();
         $relatedTypes = $relation->relatedTypes();
-        $memberType = \count($relatedTypes) === 1 ? $relatedTypes[0] : null;
+        // Each member is keyed by the id its type renders: the one type the relation declares,
+        // or, on a polymorphic relation, the declared type its model alone serves.
+        $typeOf = function (Model $member) use ($relatedTypes): ?string {
+            if (\count($relatedTypes) === 1) {
+                return $relatedTypes[0];
+            }
+            $serving = \array_values(\array_filter($relatedTypes, fn(string $type): bool => ($this->modelByType[$type] ?? null) === $member::class));
+
+            return \count($serving) === 1 ? $serving[0] : null;
+        };
 
         $pivots = [];
         foreach ($members as $member) {
@@ -1857,7 +1873,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
                 $meta[$field->name()] = $this->pivotValue($pivot, $field);
             }
 
-            $pivots[$this->wireId($member, $memberType)] = $meta;
+            $pivots[$this->wireId($member, $typeOf($member))] = $meta;
         }
 
         return $pivots;

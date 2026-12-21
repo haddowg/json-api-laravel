@@ -130,6 +130,13 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
     }
 
     /**
+     * The tiebreak column resolved for each resource serving the type, by object id.
+     *
+     * @var array<int, string>
+     */
+    private array $resolvedIdColumns = [];
+
+    /**
      * The member a row's keyset tiebreak reads: the one given, else the column the type's
      * `Id` reads, such as `identifier` for `Id::make('identifier')`, so a row with no `id`
      * member still pages by a value unique to it. A computed id, and a type no resource
@@ -143,9 +150,14 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
 
         $container = Container::getInstance();
         $resource = $container->bound(IdEncoderResolver::class) ? $container->make(IdEncoderResolver::class)->resourceFor($this->type) : null;
-        $id = AlternateKeys::idOf($resource);
+        // Resolved once per resource, since a cursor page compares rows many times.
+        $key = $resource === null ? 0 : \spl_object_id($resource);
+        if (!isset($this->resolvedIdColumns[$key])) {
+            $id = AlternateKeys::idOf($resource);
+            $this->resolvedIdColumns[$key] = $id === null || $id->column() === null || $id->rendersThroughSerializeHook() ? 'id' : $id->lookupColumn();
+        }
 
-        return $id === null || $id->column() === null || $id->rendersThroughSerializeHook() ? 'id' : $id->lookupColumn();
+        return $this->resolvedIdColumns[$key];
     }
 
     /**

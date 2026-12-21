@@ -10,6 +10,7 @@ use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkFixtures;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AkScopedArtistsProvider;
 use haddowg\JsonApiLaravel\Tests\Fixtures\AlternateKey\AlternateKeyServiceProvider;
+use Illuminate\Support\Facades\DB;
 use Orchestra\Testbench\TestCase as Orchestra;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\Test;
@@ -60,6 +61,21 @@ final class EloquentAlternateKeyScopingProviderTest extends Orchestra
         \sort($included);
         self::assertSame([AkFixtures::ADA, AkFixtures::BIX], $included);
         self::assertSame(0, $this->artists->fetches);
+    }
+
+    #[Test]
+    public function aPairHoldingAPrimaryKeyRendersTheAlternateKeyThroughTheWrappedProvider(): void
+    {
+        $response = $this->call('GET', '/api/ak-plays/1', server: ['HTTP_ACCEPT' => 'application/vnd.api+json']);
+        self::assertSame(['type' => 'ak-artists', 'id' => AkFixtures::ADA], $response->json('data.relationships.subject.data'), (string) $response->getContent());
+    }
+
+    #[Test]
+    public function aLinkRowWriteStoresThePrimaryKeyThroughTheWrappedProvider(): void
+    {
+        $response = $this->json('PATCH', '/api/ak-playlists/2/relationships/entries', ['data' => [['type' => 'ak-artists', 'id' => AkFixtures::ADA]]], ['Accept' => 'application/vnd.api+json', 'CONTENT_TYPE' => 'application/vnd.api+json']);
+        self::assertContains($response->getStatusCode(), [200, 204], (string) $response->getContent());
+        self::assertSame(['1'], DB::table('ak_playlist_entries')->where('playlist_id', 2)->pluck('entry_id')->map(static fn(mixed $value): string => \is_scalar($value) ? (string) $value : '')->all());
     }
 
     /**

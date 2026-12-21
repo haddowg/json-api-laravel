@@ -163,8 +163,9 @@ final class AlternateKeys
     }
 
     /**
-     * The primary keys of the `$type` rows whose wire ids are `$wireIds`, keyed by each wire
-     * id as sent, in one query reading the primary key and the alternate key. `$query`
+     * The primary keys, or the values of `$keyColumn` when given, of the `$type` rows whose
+     * wire ids are `$wireIds`, keyed by each wire id as sent, in one query reading that key
+     * and the alternate key. `$query`
      * starts the read, carrying the scope that decides which rows count; a wire id no row
      * holds is left out.
      *
@@ -173,7 +174,7 @@ final class AlternateKeys
      *
      * @return array<string, mixed>
      */
-    public function keysOfWireIds(string $type, Builder $query, string $column, iterable $wireIds): array
+    public function keysOfWireIds(string $type, Builder $query, string $column, iterable $wireIds, ?string $keyColumn = null): array
     {
         $wireIds = \is_array($wireIds) ? \array_values($wireIds) : \iterator_to_array($wireIds, false);
         $model = $query->getModel();
@@ -183,7 +184,8 @@ final class AlternateKeys
         }
 
         $byValue = [];
-        foreach ($query->whereIn($model->qualifyColumn($column), $forms)->toBase()->get([$model->qualifyColumn($model->getKeyName()) . ' as jsonapi_key', $model->qualifyColumn($column) . ' as jsonapi_alternate']) as $row) {
+        $keyColumn ??= $model->getKeyName();
+        foreach ($query->whereIn($model->qualifyColumn($column), $forms)->toBase()->get([$model->qualifyColumn($keyColumn) . ' as jsonapi_key', $model->qualifyColumn($column) . ' as jsonapi_alternate']) as $row) {
             $row = (array) $row;
             $valueKey = self::matchKey($row['jsonapi_alternate'] ?? null);
             if ($valueKey !== null) {

@@ -1872,9 +1872,10 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
                 $alternateIds[$relatedType][] = $identifier->id;
             }
         }
+        // A join row holds the related key the relation names, which may be the alternate key.
         $resolved = [];
         foreach ($alternateIds as $relatedType => $ids) {
-            $resolved[$relatedType] = $this->keys->keysOfWireIds($relatedType, $this->modelByType[$relatedType]::query(), (string) $this->keys->column($relatedType), $ids);
+            $resolved[$relatedType] = $this->keys->keysOfWireIds($relatedType, $this->modelByType[$relatedType]::query(), (string) $this->keys->column($relatedType), $ids, $eloquentRelation->getRelatedKeyName());
         }
 
         $keys = [];

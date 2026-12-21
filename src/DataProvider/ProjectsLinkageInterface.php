@@ -23,7 +23,8 @@ interface ProjectsLinkageInterface
     /**
      * The wire id of each parent's `$relation` target of `$relatedType`, keyed by the
      * parent's {@see \spl_object_id()}: `null` for a parent whose relation is empty or
-     * whose target the type's scope hides. `null` instead of a map when this provider
+     * whose target the relation's own constraints or the type's scope hide, as an include
+     * of the relation would. `null` instead of a map when this provider
      * doesn't project the relation, so the package loads its targets as before.
      *
      * @param list<object> $parents
