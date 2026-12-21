@@ -177,6 +177,45 @@ final class EloquentThroughPivotTest extends Orchestra
     }
 
     #[Test]
+    public function anIncludedNumberedPivotRelationReadsItsFirstPageInOneWindowWhateverItSortsBy(): void
+    {
+        // A sort on the playlist's own column, on a pivot field, and through the pivot row's
+        // relation, each way: every parent's first page is one windowed read of the join
+        // table, and renders the related endpoint's first page, its pivot meta and whether
+        // another page follows.
+        foreach (['name', '-name', 'added', '-added', 'adder', '-adder'] as $sort) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $document = $this->document('/api/tpTracks?include=pagedPlaylists&relatedQuery[pagedPlaylists][sort]=' . $sort, self::QUERIES);
+            $statements = \array_map(static fn(array $entry): string => (string) $entry['query'], DB::getQueryLog());
+            DB::disableQueryLog();
+
+            $windows = \array_values(\array_filter($statements, static fn(string $sql): bool => \str_contains($sql, 'tp_entries')));
+            self::assertCount(1, $windows, $sort . ":\n" . \implode("\n", $statements));
+            self::assertStringContainsStringIgnoringCase('row_number() over (partition by', $windows[0], $sort);
+
+            $data = self::at($document, 'data');
+            self::assertIsArray($data);
+            self::assertCount(3, $data);
+            foreach ($data as $track) {
+                self::assertIsArray($track);
+                $id = $track['id'] ?? null;
+                self::assertIsString($id);
+                $relationship = self::at($track, 'relationships', 'pagedPlaylists');
+                self::assertIsArray($relationship);
+
+                $related = $this->document('/api/tpTracks/' . $id . '/pagedPlaylists?sort=' . $sort . '&page[size]=1');
+                $members = self::at($related, 'data');
+                self::assertIsArray($members);
+                $expected = \array_map(static fn(mixed $member): array => \is_array($member) ? ['type' => $member['type'] ?? null, 'id' => $member['id'] ?? null, 'meta' => $member['meta'] ?? null] : [], $members);
+
+                self::assertSame($expected, $relationship['data'] ?? null, $sort . ' ' . $id);
+                self::assertSame(self::at($related, 'links', 'next') !== null, self::at($relationship, 'links', 'next') !== null, $sort . ' ' . $id . ': another page');
+            }
+        }
+    }
+
+    #[Test]
     public function aPivotMidPathFiltersThroughTheRowsOfEachHop(): void
     {
         self::assertSame(['1', '2'], $this->ids('/api/tpAlbums?filter[adder]=kim'));

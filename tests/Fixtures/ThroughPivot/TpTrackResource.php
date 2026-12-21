@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Tests\Fixtures\ThroughPivot;
 
 use haddowg\JsonApi\Pagination\CursorPaginator;
+use haddowg\JsonApi\Pagination\PagePaginator;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\BelongsTo;
@@ -49,6 +50,11 @@ final class TpTrackResource extends AbstractResource
                 ->withSorts(...self::playlistSorts()),
             // The same pivot rows on cursor pages, newest addition first by default.
             $this->cursorPlaylists(),
+            // And on numbered pages of one, sortable by the playlist's own name too.
+            ...(self::inMemory() ? [] : [BelongsToMany::make('pagedPlaylists', 'tpPlaylists')
+                ->fields(Integer::make('position'), DateTime::make('addedAt')->storedAs('added_at')->readOnly())
+                ->withSorts(SortByField::make('name'), ...self::playlistSorts())
+                ->paginate(PagePaginator::make()->withDefaultPerPage(1))]),
         ];
     }
 
