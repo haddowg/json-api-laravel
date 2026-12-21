@@ -45,7 +45,11 @@ warmers plus a deploy-time safety check:
    override beside `resourceMeta()` or request meta on a raw-body action is reported
    ([typed request meta](openapi.md#typed-request-and-resource-object-meta)). **A problem fails the
    command** (a non-zero exit), so a mis-declared resource fails the *deploy*, not a runtime
-   `500`.
+   `500`. The same pass logs a warning, which fails nothing, for an Eloquent type whose id is
+   computed or rendered by `serializeUsing()` with no encoder, a model whose `getRouteKeyName()`
+   is neither its primary key nor the column its `Id` reads, and a relation declaring
+   `storesAlternateKeys()` when none of its types has an alternate key
+   ([which value the id is](eloquent.md#which-value-the-id-is)).
 2. **Discovery snapshot (opt-in).** When `jsonapi.discovery.cache` names a path, it writes the
    `var_export`-able discovery snapshot there, so route registration and OpenAPI projection
    become a pure function of the cache — this is what makes `route:cache` safe (see

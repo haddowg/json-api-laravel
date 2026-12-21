@@ -247,6 +247,8 @@ Id::make()->encodeUsing(new ProductIdCodec())->matchAs('prod-[0-9a-f]+'); // opa
   [UUID keys](eloquent.md#uuid-keys).
 
 `matchAs()` becomes a `->where('id', …)` route constraint — see [routing](routing.md).
+When the id lives in a unique column other than the primary key, point the `Id` at it,
+`Id::make('identifier')`: see [eloquent § The id is an alternate key](eloquent.md#the-id-is-an-alternate-key).
 
 ## Computed and write-only fields
 

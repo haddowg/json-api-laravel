@@ -57,19 +57,36 @@ final class GuardedTypes
         return $class !== null && (new $class())->getGlobalScopes() !== [];
     }
 
+    /**
+     * Whether a `view` check can refuse a single row of `$type` on `$server`, which only the
+     * loaded row can answer. A type no provider serves has no rows to check.
+     */
+    public function gatesRows(string $server, string $type): bool
+    {
+        return $this->providers->supportsType($type) && $this->authorizer->guardsRow($type, $this->rowClass($type), $server);
+    }
+
     private function decide(string $server, string $type): bool
     {
-        if (!$this->providers->supportsType($type) || $this->providers->scopingProviderFor($type) !== null) {
+        if (!$this->providers->supportsType($type) || $this->providers->scopingProviderFor($type) !== null || $this->hasGlobalScopes($type)) {
             return true;
         }
 
+        return $this->authorizer->guardsRow($type, $this->rowClass($type), $server);
+    }
+
+    /**
+     * The class of `$type`'s rows: its model, the class of an in-memory row, or what its
+     * persister instantiates, or `null` when none says.
+     *
+     * @return class-string|null
+     */
+    private function rowClass(string $type): ?string
+    {
         $provider = $this->providers->forType($type);
         $class = null;
         if ($provider instanceof EloquentDataProvider) {
             $class = $provider->modelClassFor($type);
-            if ($class !== null && (new $class())->getGlobalScopes() !== []) {
-                return true;
-            }
         } elseif ($provider instanceof InMemoryDataProvider) {
             $row = $provider->store()->all()[0] ?? null;
             $class = \is_object($row) ? $row::class : null;
@@ -79,6 +96,6 @@ final class GuardedTypes
             $class = $this->persisters->forType($type)->instantiate($type)::class;
         }
 
-        return $this->authorizer->guardsRow($type, $class, $server);
+        return $class;
     }
 }

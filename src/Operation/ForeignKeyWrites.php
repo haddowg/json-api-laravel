@@ -24,6 +24,8 @@ use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FetchesManyInterface;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
+use haddowg\JsonApiLaravel\DataProvider\StoredKeyTranslation;
+use haddowg\JsonApiLaravel\DataProvider\TranslatesStoredKeysInterface;
 
 /**
  * Writes a relation declared with a foreign key on its related rows, never the parent: the
@@ -199,7 +201,7 @@ final class ForeignKeyWrites
                     $pair = null;
                 }
                 $owner = $pair !== null && $this->providers->supportsType($pair[0])
-                    ? $this->providers->forType($pair[0])->fetchOne($pair[0], StoredIds::wireId($server, $pair[0], $pair[1]))
+                    ? $this->ownerOf($server, $pair[0], $pair[1])
                     : null;
                 $moves[] = ['memberType' => $relatedType, 'member' => $row, 'ownerType' => $owner !== null ? $pair[0] ?? null : null, 'owner' => $owner];
 
@@ -348,6 +350,23 @@ final class ForeignKeyWrites
             return null;
         }
 
-        return $this->providers->forType($type)->fetchOne($type, StoredIds::wireId($server, $type, $key));
+        return $this->ownerOf($server, $type, $key instanceof \Stringable ? (string) $key : $key);
+    }
+
+    /**
+     * The row of `$type` a polymorphic foreign key names by `$key`, the storage key or the
+     * wire id. A type whose `Id` reads an alternate key is named by its primary key, which
+     * translates to its wire id first.
+     */
+    private function ownerOf(Server $server, string $type, string|int $key): ?object
+    {
+        $provider = $this->providers->forType($type);
+        if ($provider instanceof TranslatesStoredKeysInterface && $provider->translatesStoredKeys($type)) {
+            $wireId = $provider->wireIdsOfStoredKeys($type, [$key])[StoredKeyTranslation::keyOf($key)] ?? null;
+
+            return $wireId === null ? null : $provider->fetchOne($type, $wireId);
+        }
+
+        return $provider->fetchOne($type, StoredIds::wireId($server, $type, $key));
     }
 }

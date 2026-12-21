@@ -38,6 +38,18 @@ final readonly class ModelEncoders
     }
 
     /**
+     * The types `$class` serves.
+     *
+     * @param class-string<Model> $class
+     *
+     * @return list<string>
+     */
+    public function typesFor(string $class): array
+    {
+        return $this->serving($class);
+    }
+
+    /**
      * The encoder for a key of `$class`, or null when wire ids are its keys.
      *
      * @param class-string<Model> $class

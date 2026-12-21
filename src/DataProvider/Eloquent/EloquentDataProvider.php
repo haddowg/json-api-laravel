@@ -49,6 +49,7 @@ use haddowg\JsonApiLaravel\DataProvider\KeysCursorSortsInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotAwareProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotCollectionResult;
 use haddowg\JsonApiLaravel\DataProvider\PivotCursorCollectionResult;
+use haddowg\JsonApiLaravel\DataProvider\ProjectsLinkageInterface;
 use haddowg\JsonApiLaravel\DataProvider\QueriesFilteredCollectionInterface;
 use haddowg\JsonApiLaravel\DataProvider\QueriesPivotColumnsInterface;
 use haddowg\JsonApiLaravel\DataProvider\ReadsByForeignKeyInterface;
@@ -56,6 +57,7 @@ use haddowg\JsonApiLaravel\DataProvider\RelatedBatch;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use haddowg\JsonApiLaravel\DataProvider\ScopedArrayFilterHandler;
 use haddowg\JsonApiLaravel\DataProvider\ScopedArraySortHandler;
+use haddowg\JsonApiLaravel\DataProvider\TranslatesStoredKeysInterface;
 use haddowg\JsonApiLaravel\Server\IdEncoderResolver;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
@@ -128,7 +130,7 @@ use Illuminate\Support\Str;
  * @extends AbstractDataProvider<object>
  * @implements PivotAwareProviderInterface<object>
  */
-final class EloquentDataProvider extends AbstractDataProvider implements FetchesTrashed, QueriesPivotColumnsInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, LinkRowQueryInterface, LinkRowKeysInterface, ReadsByForeignKeyInterface, KeysCursorSortsInterface, PivotRowRelations, PivotAwareProviderInterface
+final class EloquentDataProvider extends AbstractDataProvider implements FetchesTrashed, QueriesPivotColumnsInterface, FetchesManyInterface, AdmitsIdsInterface, QueriesFilteredCollectionInterface, LinkRowQueryInterface, LinkRowKeysInterface, ReadsByForeignKeyInterface, KeysCursorSortsInterface, PivotRowRelations, PivotAwareProviderInterface, TranslatesStoredKeysInterface, ProjectsLinkageInterface
 {
     private readonly CriteriaApplier $applier;
 
@@ -169,6 +171,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
     private bool $idEncodersResolved;
 
+    private readonly AlternateKeys $keys;
+
     /**
      * @param array<string, class-string<Model>>          $modelByType a `type → Eloquent model FQCN` map
      * @param iterable<EloquentFilterArmInterface<Model>> $filterArms  author arms for custom `FilterInterface` types
@@ -182,7 +186,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $this->idEncodersResolved = $idEncoders !== null;
         $this->applier = new CriteriaApplier();
         $this->windowExecutor = new WindowExecutor();
-        $this->filterHandler = new EloquentFilterHandler($filterArms, new ModelEncoders($modelByType, fn(string $type): ?IdEncoderInterface => $this->encoderFor($type)), $this->resourceFor(...));
+        $this->keys = new AlternateKeys($modelByType, $this->resourceFor(...), $this->encoderFor(...));
+        $this->filterHandler = new EloquentFilterHandler($filterArms, new ModelEncoders($modelByType, fn(string $type): ?IdEncoderInterface => $this->encoderFor($type)), $this->resourceFor(...), $this->keys);
         $this->sortHandler = new EloquentSortHandler($sortArms);
         $this->arrayFilterHandler = new ScopedArrayFilterHandler(new ArrayFilterHandler());
         $this->arraySortHandler = new ScopedArraySortHandler(new ArraySortHandler());
@@ -221,6 +226,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
     public function fetchOne(string $type, string $id): ?object
     {
+        $alternate = $this->keys->column($type);
+        if ($alternate !== null) {
+            return $this->whereAlternateKeys($this->newQuery($type), $type, $alternate, [$id])?->first();
+        }
+
         // Decode the wire id to its storage key when the type declares an encoder.
         // An undecodable id is a 404: no row holds that key, so short-circuit without
         // querying (the SPI stays wire-id — only this reference impl decodes; ADR 0008).
@@ -233,6 +243,84 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     }
 
     /**
+     * Projects a `belongsTo` into a type whose `Id` reads an alternate key: the foreign key
+     * comes off each parent without loading the target, and one query over the related
+     * model's key and alternate key, under its global scopes, gives the page's wire ids. Any
+     * other relation, or a type whose `Id` reads the primary key, isn't projected.
+     */
+    public function projectToOneLinkage(string $parentType, array $parents, RelationInterface $relation, string $relatedType, JsonApiRequestInterface $request): ?array
+    {
+        $alternate = $this->keys->column($relatedType);
+        $class = $this->modelByType[$relatedType] ?? null;
+        if ($parents === [] || $alternate === null || $class === null) {
+            return null;
+        }
+
+        $method = $this->relationMethod($relation);
+        $foreignKeys = [];
+        $ownerKey = null;
+        foreach ($parents as $parent) {
+            $belongsTo = $parent instanceof Model ? self::belongsToOf($parent, $method) : null;
+            if ($belongsTo === null || $belongsTo instanceof MorphTo || !$belongsTo->getRelated() instanceof $class) {
+                return null;
+            }
+            $ownerKey ??= $belongsTo->getOwnerKeyName();
+            $foreignKeys[\spl_object_id($parent)] = StoredKey::on($parent, $belongsTo->getForeignKeyName());
+        }
+        \assert($ownerKey !== null);
+
+        $keys = \array_values(\array_filter($foreignKeys, static fn(mixed $key): bool => $key !== null));
+        $wireIds = $keys === [] ? [] : $this->keys->wireIdsOfKeys($relatedType, $this->newQuery($relatedType), $alternate, $keys, $ownerKey);
+
+        return \array_map(static function (mixed $key) use ($wireIds): ?string {
+            $compared = StoredKey::comparable($key);
+
+            return $compared === null ? null : $wireIds[StoredIdForms::comparable($compared)] ?? null;
+        }, $foreignKeys);
+    }
+
+    public function translatesStoredKeys(string $type): bool
+    {
+        return $this->keys->column($type) !== null;
+    }
+
+    /**
+     * One unscoped query reading the primary keys and alternate keys of the rows.
+     */
+    public function wireIdsOfStoredKeys(string $type, array $keys): array
+    {
+        $alternate = $this->keys->column($type);
+        $class = $this->modelByType[$type] ?? null;
+        if ($alternate === null || $class === null) {
+            return [];
+        }
+
+        return $this->keys->wireIdsOfKeys($type, $class::query()->withoutGlobalScopes(), $alternate, $keys);
+    }
+
+    /**
+     * One unscoped query reading the primary keys and alternate keys of the rows.
+     */
+    public function storedKeysOfWireIds(string $type, array $wireIds): array
+    {
+        $alternate = $this->keys->column($type);
+        $class = $this->modelByType[$type] ?? null;
+        if ($alternate === null || $class === null) {
+            return [];
+        }
+
+        $keys = [];
+        foreach ($this->keys->keysOfWireIds($type, $class::query()->withoutGlobalScopes(), $alternate, $wireIds) as $wireId => $key) {
+            $compared = StoredKey::comparable($key);
+            if ($compared !== null) {
+                $keys[(string) $wireId] = \is_int($key) ? $key : $compared;
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
      * The rows of `$type` among `$ids`, decoded and read in one query.
      *
      * @param list<string> $ids
@@ -241,6 +329,13 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     public function fetchMany(string $type, array $ids): array
     {
+        $alternate = $this->keys->column($type);
+        if ($alternate !== null) {
+            $query = $this->whereAlternateKeys($this->newQuery($type), $type, $alternate, $ids);
+
+            return $query === null ? [] : \array_values($query->get()->all());
+        }
+
         $keys = [];
         foreach ($ids as $id) {
             \array_push($keys, ...$this->storageKeyForms($type, $id));
@@ -254,6 +349,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     public function admitIds(string $type, array $ids): array
     {
+        $alternate = $this->keys->column($type);
+        if ($alternate !== null) {
+            return \array_map('strval', \array_keys($this->keys->keysOfWireIds($type, $this->newQuery($type), $alternate, $ids)));
+        }
+
         $byKey = [];
         $keys = [];
         foreach ($ids as $id) {
@@ -293,6 +393,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     public function fetchOneWithTrashed(string $type, string $id): ?object
     {
+        $alternate = $this->keys->column($type);
+        if ($alternate !== null) {
+            return $this->whereAlternateKeys($this->newQueryWithTrashed($type), $type, $alternate, [$id])?->first();
+        }
+
         $keys = $this->storageKeyForms($type, $id);
         if ($keys === []) {
             return null;
@@ -482,10 +587,9 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             return $batch;
         }
 
-        $encoder = $this->encoderFor($parentType);
         $results = [];
         foreach ($models as $model) {
-            $wireId = $this->wireId($model, $encoder);
+            $wireId = $this->wireId($model, $parentType);
             if ($batch->has($wireId)) {
                 $results[$wireId] = $this->withPivotMap($model, $relation, $batch->for($wireId));
             }
@@ -562,7 +666,6 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // shape).
         $models = $load->match($eager, $models, $method);
 
-        $encoder = $this->encoderFor($parentType);
 
         $results = [];
         foreach ($models as $model) {
@@ -574,7 +677,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
                 $items = $related instanceof Model ? [$related] : [];
             }
 
-            $results[$this->wireId($model, $encoder)] = new CollectionResult($items);
+            $results[$this->wireId($model, $parentType)] = new CollectionResult($items);
         }
 
         return new RelatedBatch($results);
@@ -626,10 +729,9 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // never falls back to PHP.
         $models = $this->eloquentModels($parents);
         if ($models !== [] && \count($relation->relatedTypes()) === 1 && $this->eagerRelation($models[0], $relation) === null) {
-            $encoder = $this->encoderFor($parentType);
             $results = [];
             foreach ($models as $model) {
-                $results[$this->wireId($model, $encoder)] = $this->windowInPhp($criteria, $model, $relation, $request);
+                $results[$this->wireId($model, $parentType)] = $this->windowInPhp($criteria, $model, $relation, $request);
             }
 
             return new RelatedBatch($results);
@@ -675,7 +777,6 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
         $countable = $criteria->wantsCount;
         $limit = $window->limit;
-        $encoder = $this->encoderFor($parentType);
 
         // Filters + sort push down through the shared applier onto the relation's own eager
         // query (the SAME handlers the related endpoint uses, so an unknown filter/sort key is
@@ -683,10 +784,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // partitioned by; a relation it can't partition falls back to Eloquent's group limit,
         // whose own get() adds that projection, and whose per-parent total is the SAME grouped,
         // filtered COUNT the ?withCount path builds (zero-filled for an empty partition).
-        $load = KeysFirst::forRelation($eager) ?? new GroupLimitWindow(function (array $clones) use ($parentType, $parents, $relation, $criteria, $request, $encoder): array {
+        $load = KeysFirst::forRelation($eager) ?? new GroupLimitWindow(function (array $clones) use ($parentType, $parents, $relation, $criteria, $request): array {
             $totals = $this->countRelated($parentType, $parents, $relation, $criteria, $request);
 
-            return \array_map(fn(Model $clone): int => $totals[$this->wireId($clone, $encoder)] ?? 0, $clones);
+            return \array_map(fn(Model $clone): int => $totals[$this->wireId($clone, $parentType)] ?? 0, $clones);
         });
         $this->replaceMethodOrder($eager->getQuery(), $relation, $criteria);
         [$filterHandler, $sortHandler] = $this->handlersFor($eager, $models[0], $relation);
@@ -721,7 +822,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         foreach ($clones as $model) {
             $matched = $model->getRelation($method);
             $items = $matched instanceof EloquentCollection ? \array_values($matched->all()) : [];
-            $wireId = $this->wireId($model, $encoder);
+            $wireId = $this->wireId($model, $parentType);
 
             if ($countable) {
                 // The window already bounded the partition to `limit` rows.
@@ -879,7 +980,6 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // the single-window tokens are byte-identical to the per-parent tokens.
         $readValue = static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $column, $pivot));
 
-        $encoder = $this->encoderFor($parentType);
 
         $results = [];
         foreach ($clones as $model) {
@@ -891,7 +991,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $hasSurplus = $load->keysCount($model) > $limit;
 
             // Read keys first, the cursors mint from the page's keys rows.
-            $results[$this->wireId($model, $encoder)] = $this->mintSelected(
+            $results[$this->wireId($model, $parentType)] = $this->mintSelected(
                 $keyset,
                 $columns,
                 $load->keysOf($model),
@@ -938,11 +1038,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         }
 
         $relatedType = $relation->relatedTypes()[0];
-        $encoder = $this->encoderFor($parentType);
 
         $results = [];
         foreach ($models as $model) {
-            $results[$this->wireId($model, $encoder)] = $this->fetchRelatedCollection(
+            $results[$this->wireId($model, $parentType)] = $this->fetchRelatedCollection(
                 $relatedType,
                 $model,
                 $relation,
@@ -991,10 +1090,9 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // A computed relation (no Eloquent relation method) has no query to count, so count the
         // members it computes, filtered as the related endpoint filters them.
         if ($this->eagerRelation($models[0], $relation) === null) {
-            $encoder = $this->encoderFor($type);
             $counts = [];
             foreach ($models as $model) {
-                $counts[$this->wireId($model, $encoder)] = \count($this->computedMembers($criteria, $model, $relation, $request));
+                $counts[$this->wireId($model, $type)] = \count($this->computedMembers($criteria, $model, $relation, $request));
             }
 
             return $counts;
@@ -1021,19 +1119,18 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             }])
             ->get();
 
-        $encoder = $this->encoderFor($type);
 
         $counts = [];
         foreach ($counted as $model) {
             /** @var mixed $count */
             $count = $model->getAttribute($countAttribute);
-            $counts[$this->wireId($model, $encoder)] = \is_numeric($count) ? (int) $count : 0;
+            $counts[$this->wireId($model, $type)] = \is_numeric($count) ? (int) $count : 0;
         }
 
         // Zero-fill any parent the query somehow did not return (belt and braces — whereKey
         // returns every loaded parent, so withCount already zero-fills the empty ones).
         foreach ($models as $model) {
-            $counts[$this->wireId($model, $encoder)] ??= 0;
+            $counts[$this->wireId($model, $type)] ??= 0;
         }
 
         return $counts;
@@ -1099,7 +1196,6 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $method = $this->relationMethod($relation);
         $models = EagerMatch::run($eager, $models, $method);
 
-        $encoder = $this->encoderFor($parentType);
 
         // Collect each parent's target key (wire-keyed, so it matches the serializer's
         // getId()), and the distinct targets to probe (keyed by their raw storage key —
@@ -1108,7 +1204,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $targets = [];
         foreach ($models as $model) {
             $target = $model->getRelation($method);
-            $wireId = $this->wireId($model, $encoder);
+            $wireId = $this->wireId($model, $parentType);
 
             if ($target instanceof Model) {
                 $targetKey = StoredKey::comparable(StoredKey::keyOf($target)) ?? '';
@@ -1365,8 +1461,20 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     private function foreignKeyScope(string $relatedType, ForeignKey $foreignKey, ForeignKeyParents $parents): ForeignKeyScope
     {
         $parentClass = $this->modelByType[$parents->type] ?? null;
+        // A foreign key holds the primary key, which a model parent carries even when its Id
+        // reads an alternate key, and which no id encoder transforms.
+        $alternate = $this->keys->column($parents->type) !== null;
+        if ($alternate) {
+            $keys = $parents->keys;
+            foreach ($parents->parents as $wireId => $parent) {
+                if ($parent instanceof Model) {
+                    $keys[$wireId] = StoredKey::keyOf($parent);
+                }
+            }
+            $parents = new ForeignKeyParents($parents->type, $parents->parents, $keys);
+        }
 
-        return ForeignKeyScope::of($this->newQuery($relatedType)->getModel(), $relatedType, $foreignKey, $parents, $this->encoderFor($parents->type), $parentClass !== null ? (new $parentClass())->getMorphClass() : null);
+        return ForeignKeyScope::of($this->newQuery($relatedType)->getModel(), $relatedType, $foreignKey, $parents, $alternate ? null : $this->encoderFor($parents->type), $parentClass !== null ? (new $parentClass())->getMorphClass() : null);
     }
 
     /**
@@ -1659,12 +1767,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $copies = \array_map(static fn(Model $model): Model => $model->withoutRelations(), $models);
         $copies = EagerMatch::run($eager, $copies, $method);
 
-        $encoder = $this->encoderFor($parentType);
         $maps = [];
         foreach ($copies as $copy) {
             $members = $copy->getRelation($method);
             if ($members instanceof EloquentCollection && $members->isNotEmpty()) {
-                $maps[$this->wireId($copy, $encoder)] = $this->readPivots($eager, $relation, \array_values($members->all()));
+                $maps[$this->wireId($copy, $parentType)] = $this->readPivots($eager, $relation, \array_values($members->all()));
             }
         }
 
@@ -1732,7 +1839,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     {
         $accessor = $eloquentRelation->getPivotAccessor();
         $relatedTypes = $relation->relatedTypes();
-        $encoder = \count($relatedTypes) === 1 ? $this->encoderFor($relatedTypes[0]) : null;
+        $memberType = \count($relatedTypes) === 1 ? $relatedTypes[0] : null;
 
         $pivots = [];
         foreach ($members as $member) {
@@ -1750,7 +1857,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
                 $meta[$field->name()] = $this->pivotValue($pivot, $field);
             }
 
-            $pivots[$this->wireId($member, $encoder)] = $meta;
+            $pivots[$this->wireId($member, $memberType)] = $meta;
         }
 
         return $pivots;
@@ -1783,13 +1890,21 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     }
 
     /**
-     * A model's JSON:API wire id — its primary key encoded through the type's id encoder
-     * when one is declared, else coerced to a string (in both cases the value the type's
-     * serializer `getId()` reports, and the key every relation batch / count / match map
-     * is keyed by). A non-scalar key (a value object) with no encoder yields `''`.
+     * A model's JSON:API wire id, as `$type` renders it: its alternate key when the type's
+     * `Id` reads one, else its primary key, encoded through the type's id encoder when one
+     * is declared and coerced to a string otherwise. It is the value the type's serializer
+     * `getId()` reports, and the key every relation batch / count / match map is keyed by.
+     * A non-scalar key (a value object) with no encoder yields `''`.
      */
-    private function wireId(Model $model, ?IdEncoderInterface $encoder = null): string
+    private function wireId(Model $model, ?string $type = null): string
     {
+        // A type whose Id reads an alternate key renders that column.
+        $alternate = $type !== null ? $this->keys->column($type) : null;
+        if ($alternate !== null) {
+            return $this->keys->wireIdOf($type, $model, $alternate) ?? '';
+        }
+
+        $encoder = $type !== null ? $this->encoderFor($type) : null;
         /** @var mixed $key */
         $key = $model->getKey();
 
@@ -1853,6 +1968,24 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             \in_array($model->getKeyType(), ['int', 'integer'], true) => (string) (int) $id === $id ? $id : null,
             default => StoredKey::of($model, $model->getKeyName(), $id),
         };
+    }
+
+    /**
+     * `$query` narrowed to the rows whose alternate key `$column` holds one of `$ids`, each
+     * decoded through the type's encoder and in either case when uuid-shaped, or `null` when
+     * no id can name a row.
+     *
+     * @param Builder<Model> $query
+     * @param list<string>   $ids
+     *
+     * @return Builder<Model>|null
+     */
+    private function whereAlternateKeys(Builder $query, string $type, string $column, array $ids): ?Builder
+    {
+        $model = $query->getModel();
+        $forms = $this->keys->storedForms($type, $model, $column, $ids);
+
+        return $forms === [] ? null : $query->whereIn($model->qualifyColumn($column), $forms);
     }
 
     /**

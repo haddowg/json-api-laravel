@@ -10,6 +10,8 @@ use haddowg\JsonApi\Pagination\CursorPaginator;
 use haddowg\JsonApi\Pagination\PaginatorInterface;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Request\RelatedQuery;
+use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
 use haddowg\JsonApi\Resource\Field\PivotRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
@@ -917,7 +919,82 @@ final class RelatedIncludeBatcher
             return;
         }
 
+        // A to-one rendered for its linkage alone renders from a projection of the related id
+        // column when its provider offers one, so no target loads.
+        if ($this->projectsToOne($server, $type, $entities, $relation, $request, $linkages)) {
+            return;
+        }
+
         $this->executeLoad($server, $entities, $type, $relation, $request, $linkages);
+    }
+
+    /**
+     * Supplies a to-one's linkage over `$entities` from its provider's projection of the
+     * related id column ({@see ProjectsLinkageInterface}), and says whether it did. It
+     * doesn't when the relation reads through a foreign key or a closure, resolves identifier
+     * meta, is read through by an `on()` attribute, or reaches a type whose rows are checked
+     * one by one or whose serializer renders meta of its own, since each of those needs the
+     * targets.
+     *
+     * @param list<object>                                                            $entities
+     * @param array<int, array<string, RelationshipLinkage|ToOneRelationshipLinkage>> $linkages
+     */
+    private function projectsToOne(Server $server, string $type, array $entities, RelationInterface $relation, JsonApiRequestInterface $request, array &$linkages): bool
+    {
+        $relatedType = $relation->relatedTypes()[0] ?? null;
+        if ($relation->isToMany() || $relatedType === null || !$this->providers->supportsType($relatedType) || !$server->hasSerializerFor($relatedType)) {
+            return false;
+        }
+
+        $provider = $this->providers->forType($relatedType);
+        if (!$provider instanceof ProjectsLinkageInterface || $this->foreignKeys->reads($relation) || ComputedRelationValues::computes($relation)) {
+            return false;
+        }
+        if (($relation instanceof HookedRelationInterface && $relation->resolvesIdentifierMeta())
+            || $this->identified->gatesRows($relation, $relatedType, $entities[0])
+            || !self::rendersNoMeta($server->serializerFor($relatedType))
+            || self::readThrough($server, $type, $relation)) {
+            return false;
+        }
+
+        $projected = $provider->projectToOneLinkage($type, $entities, $relation, $relatedType, $request);
+        if ($projected === null) {
+            return false;
+        }
+
+        foreach ($entities as $entity) {
+            $wireId = $projected[\spl_object_id($entity)] ?? null;
+            $linkages[\spl_object_id($entity)][$relation->name()] = $wireId === null
+                ? ToOneRelationshipLinkage::none()
+                : ToOneRelationshipLinkage::identified(new IdentifiedMember($relatedType, $wireId));
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether `$serializer` renders no meta of its own for a resource, so its linkage renders
+     * the same without the object.
+     */
+    private static function rendersNoMeta(SerializerInterface $serializer): bool
+    {
+        return $serializer instanceof AbstractResource
+            && (new \ReflectionMethod($serializer, 'getMeta'))->getDeclaringClass()->getName() === AbstractResource::class;
+    }
+
+    /**
+     * Whether a field of `$type` reads through `$relation` with `on()`, which needs its target.
+     */
+    private static function readThrough(Server $server, string $type, RelationInterface $relation): bool
+    {
+        $resource = $server->hasSerializerFor($type) ? $server->serializerFor($type) : null;
+        foreach ($resource instanceof AbstractResource ? $resource->allFields() : [] as $field) {
+            if ($field->relatedVia() === $relation->name()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
