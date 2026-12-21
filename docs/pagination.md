@@ -61,7 +61,8 @@ A cursor page can be ordered by any sortable field and by a key a
 cursor page only when it implements core's `KeysetSortInterface` and its Eloquent arm
 implements `EloquentKeysetSortArmInterface`, which supplies the SQL expression the keyset
 orders and compares by; see [custom sorts on a cursor page](eloquent.md#custom-sorts-on-a-cursor-page).
-Anything else is a `500` `UnsupportedSort`. The token stores each value under its sort key, so
+A sort implementing [`OrdersEloquentQueryBuilder`](eloquent.md#self-applying-sorts-orderseloquentquerybuilder)
+needs neither: the cursor reads its value back from the query. Anything else is a `500` `UnsupportedSort`. The token stores each value under its sort key, so
 a cursor minted under `?sort=value.cap` is a `400` `CURSOR_STALE` under `?sort=value.reach`.
 
 ## Offering a menu of strategies (`page[kind]`)

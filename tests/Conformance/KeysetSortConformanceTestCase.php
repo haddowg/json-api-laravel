@@ -84,12 +84,23 @@ abstract class KeysetSortConformanceTestCase extends Orchestra
         '/api/scoreDivisions/1' => ['rankedTeams' => [['5', '2'], ['4', '1']], 'tieredTeams' => [['1', '6'], ['2', '5']], 'pointedTeams' => [['3', '5'], ['4', '1']]],
     ];
 
+    /**
+     * The first two pages of each relation whose first page renders with its parent, by
+     * parent path and relation.
+     *
+     * @return array<string, array<string, array{list<string>, list<string>}>>
+     */
+    protected function renderedPages(): array
+    {
+        return self::RENDERED_PAGES;
+    }
+
     #[Test]
     #[Group('spec:fetching-includes')]
     #[Group('spec:fetching-pagination')]
     public function anIncludedFirstPageFollowsTheSortAndLinksToPageTwo(): void
     {
-        foreach (self::RENDERED_PAGES as $parent => $relations) {
+        foreach ($this->renderedPages() as $parent => $relations) {
             $document = $this->document($parent . '?include=' . \implode(',', \array_keys($relations)));
 
             $included = [];
@@ -112,7 +123,7 @@ abstract class KeysetSortConformanceTestCase extends Orchestra
     #[Group('spec:fetching-pagination')]
     public function aLinkageFirstPageFollowsTheSortAndLinksToPageTwo(): void
     {
-        foreach (self::RENDERED_PAGES as $parent => $relations) {
+        foreach ($this->renderedPages() as $parent => $relations) {
             $document = $this->document($parent);
             self::assertArrayNotHasKey('included', $document);
 

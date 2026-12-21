@@ -38,8 +38,9 @@ use Illuminate\Database\Eloquent\Model;
  * Eloquent's connection format it to the stored form — the Eloquent analogue of
  * Doctrine's DBAL-typed bind.
  *
- * A level ordered by a custom sort has no column. Its expression comes from the sort's
- * {@see EloquentKeysetSortArmInterface} and takes the column's place in both the order
+ * A level ordered by a custom sort has no column. Its expression comes from the sort itself
+ * when it is an {@see OrdersEloquentQueryBuilder}, or else from its
+ * {@see EloquentKeysetSortArmInterface}, and takes the column's place in both the order
  * and the `WHERE`, its boundary bound as {@see EloquentKeysetExpression::boundary()} says.
  */
 final class EloquentKeyset

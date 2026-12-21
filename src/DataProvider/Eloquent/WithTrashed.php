@@ -19,8 +19,8 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
  *
  * It carries no client value (like core's `WhereNull`): its presence in the request is the
  * whole signal, so {@see constraints()} is empty. It is Eloquent-only (a
- * {@see AppliesToEloquentQueryBuilder}); on the in-memory provider the same key is
- * undeclared, so a request there is a clean `400`.
+ * {@see AppliesToEloquentQueryBuilder}): on a type the in-memory provider serves, a request
+ * using it is a `500` `UnsupportedFilter`, and `jsonapi:optimize` logs a warning.
  *
  * Pair it with {@see OnlyTrashed} to also offer a trashed-only view.
  *

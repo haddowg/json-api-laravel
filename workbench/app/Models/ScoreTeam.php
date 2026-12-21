@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workbench\App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Workbench\App\KeysetSorts\ScoredTeam;
 
 /**
@@ -14,6 +15,7 @@ use Workbench\App\KeysetSorts\ScoredTeam;
  * @property int      $id
  * @property ?int     $base
  * @property ?int     $bonus
+ * @property ?int     $mentor_id
  */
 final class ScoreTeam extends Model implements ScoredTeam
 {
@@ -25,6 +27,16 @@ final class ScoreTeam extends Model implements ScoredTeam
      * @var list<string>
      */
     protected $guarded = [];
+
+    /**
+     * The teams this one mentors, a relation of the model to itself.
+     *
+     * @return HasMany<self, $this>
+     */
+    public function pupils(): HasMany
+    {
+        return $this->hasMany(self::class, 'mentor_id');
+    }
 
     public function base(): ?int
     {

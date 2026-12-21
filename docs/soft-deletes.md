@@ -124,7 +124,8 @@ WithTrashed::make('withTrashed')->describedAs('Include trashed documents alongsi
 ```
 
 `WithTrashed`/`OnlyTrashed` are [self-applying Eloquent filters](eloquent.md); they are
-Eloquent-only, so on the in-memory provider the key is undeclared and the request is a clean `400`.
+Eloquent-only, so on a type the in-memory provider serves a request using one is a `500`
+`UnsupportedFilter`, and `jsonapi:optimize` logs a warning naming it and the type.
 
 ## Discoverable restore link
 

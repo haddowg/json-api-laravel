@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 
 use haddowg\JsonApi\Resource\Sort\KeysetSortInterface;
+use haddowg\JsonApi\Resource\Sort\QueryKeysetSortInterface;
 use haddowg\JsonApi\Resource\Sort\SortByField;
 use haddowg\JsonApi\Resource\Sort\SortHandlerInterface;
 use haddowg\JsonApi\Resource\Sort\SortInterface;
@@ -32,6 +33,11 @@ use Illuminate\Database\Eloquent\Relations\Relation as EloquentRelation;
  * that holds nothing, a row a scope hides, and a relation a default order may not read through
  * all leave the subselect empty, so the row sorts as a null column does. On a cursor page the
  * level selects the subselect and the cursor reads its boundary value from the query.
+ *
+ * An {@see OrdersEloquentQueryBuilder} sort is asked for its expression before the arm
+ * registry. An offset page orders by it with null as the largest value, the same two-part
+ * `ORDER BY` {@see EloquentKeyset} gives a cursor page. Each such sort gets a name stem unique
+ * within its query, `jsonapi_sortexpr_<n>`, to alias the tables it reads.
  *
  * @implements SortHandlerInterface<Builder<Model>>
  */
@@ -69,6 +75,14 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
      * reads `null` through.
      */
     private ?FilterPaths $paths = null;
+
+    /**
+     * How many {@see OrdersEloquentQueryBuilder} sorts each query has named, shared by every
+     * copy of every handler, since a query may pass through several.
+     *
+     * @var \WeakMap<\Illuminate\Database\Query\Builder, int>|null
+     */
+    private static ?\WeakMap $named = null;
 
     /**
      * @param iterable<EloquentSortArmInterface<Model>> $arms author arms for custom sort types, consulted in order
@@ -137,6 +151,12 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
                 continue;
             }
 
+            if ($sort instanceof OrdersEloquentQueryBuilder) {
+                $this->orderByExpression($sort, $query, $directive->descending ? 'DESC' : 'ASC');
+
+                continue;
+            }
+
             $this->applyArm($sort, $query, $directive->descending);
         }
 
@@ -175,6 +195,38 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
     }
 
     /**
+     * Orders `$query` by `$sort`'s expression with null as the largest value, as
+     * {@see EloquentKeyset::orderBy()} orders a cursor page.
+     *
+     * @param OrdersEloquentQueryBuilder<Model> $sort
+     * @param Builder<Model>                    $query
+     */
+    private function orderByExpression(OrdersEloquentQueryBuilder $sort, Builder $query, string $direction): void
+    {
+        $expression = $this->queryExpression($sort, $query);
+        $sql = '(' . $expression->sql($query->getQuery()->getGrammar()) . ')';
+        $query->orderByRaw(\sprintf('CASE WHEN %s IS NULL THEN 1 ELSE 0 END %s', $sql, $direction), $expression->bindings);
+        $query->orderByRaw(\sprintf('%s %s', $sql, $direction), $expression->bindings);
+    }
+
+    /**
+     * The expression `$sort` orders `$query`'s rows by, built under the next name stem free in
+     * `$query`, `jsonapi_sortexpr_<n>`. Its cursor value is always read from the query.
+     *
+     * @param OrdersEloquentQueryBuilder<Model> $sort
+     * @param Builder<Model>                    $query
+     */
+    private function queryExpression(OrdersEloquentQueryBuilder $sort, Builder $query): EloquentKeysetExpression
+    {
+        self::$named ??= new \WeakMap();
+        $base = $query->getQuery();
+        $index = self::$named[$base] ?? 0;
+        self::$named[$base] = $index + 1;
+
+        return KeysFirst::track($query, $sort, static fn(): EloquentKeysetExpression => $sort->orderExpression($query, 'jsonapi_sortexpr_' . $index))->valueFromQuery();
+    }
+
+    /**
      * Delegates a custom {@see SortInterface} to the first registered
      * {@see EloquentSortArmInterface} that supports it; {@see UnsupportedSort} when
      * none does.
@@ -195,12 +247,13 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
     }
 
     /**
-     * Whether a cursor page can order by `$sort`: a field sort always, a custom sort when
-     * the first arm supporting it implements {@see EloquentKeysetSortArmInterface}.
+     * Whether a cursor page can order by `$sort`: a field sort and an
+     * {@see OrdersEloquentQueryBuilder} always, any other custom sort when the first arm
+     * supporting it implements {@see EloquentKeysetSortArmInterface}.
      */
     public function keysCursorSort(SortInterface $sort): bool
     {
-        if ($sort instanceof SortByField) {
+        if ($sort instanceof SortByField || $sort instanceof OrdersEloquentQueryBuilder) {
             return true;
         }
 
@@ -214,14 +267,23 @@ final class EloquentSortHandler implements SortHandlerInterface, ScopesFilterHop
     }
 
     /**
-     * The expression a custom sort orders a cursor page of `$query` by, from the first
-     * registered arm that supports it; {@see UnsupportedSort} when that arm is not an
-     * {@see EloquentKeysetSortArmInterface}, or no arm supports the sort.
+     * The expression a custom sort orders a cursor page of `$query` by: an
+     * {@see OrdersEloquentQueryBuilder}'s own, else the one from the first registered arm that
+     * supports it; {@see UnsupportedSort} when that arm is not an
+     * {@see EloquentKeysetSortArmInterface}, no arm supports the sort, or it is another
+     * data layer's query expression.
      *
      * @param Builder<Model> $query
      */
-    public function keysetExpression(KeysetSortInterface $sort, Builder $query): EloquentKeysetExpression
+    public function keysetExpression(KeysetSortInterface|QueryKeysetSortInterface $sort, Builder $query): EloquentKeysetExpression
     {
+        if ($sort instanceof OrdersEloquentQueryBuilder) {
+            return $this->queryExpression($sort, $query);
+        }
+        if (!$sort instanceof KeysetSortInterface) {
+            throw new UnsupportedSort($sort, self::KEYSET_ARM_HINT);
+        }
+
         if ($sort instanceof SortByField && $sort->through !== null) {
             $value = $this->throughValue($sort, $query);
             if (\is_string($value)) {

@@ -137,6 +137,15 @@ abstract class ThroughAccessTestCase extends Orchestra
     }
 
     #[Test]
+    public function aColumnComparedThroughAHopTheCallerMayNotReadIsForbidden(): void
+    {
+        $this->assertForbidden('ada', '/api/crates?filter[namedAsVault]');
+        self::assertSame([], $this->crateIds('admin', 'filter[namedAsVault]'));
+        $this->assertForbidden('ada', '/api/crates?filter[namedAsLedger]=false');
+        self::assertSame(['1', '2', '3'], $this->crateIds('admin', 'filter[namedAsLedger]=false'));
+    }
+
+    #[Test]
     public function aForbiddenHopInsideAGroupForbidsTheGroup(): void
     {
         $this->assertForbidden('ada', '/api/crates?filter[anyCode]=v1');

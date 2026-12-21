@@ -18,7 +18,9 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
  * `OnlyTrashed::make('onlyTrashed')` to a soft-deletable resource's `filters()`).
  *
  * It carries no client value (its presence is the whole signal), so {@see constraints()} is
- * empty, and it is Eloquent-only (a {@see AppliesToEloquentQueryBuilder}).
+ * empty, and it is Eloquent-only (a {@see AppliesToEloquentQueryBuilder}): on a type the
+ * in-memory provider serves, a request using it is a `500` `UnsupportedFilter`, and
+ * `jsonapi:optimize` logs a warning.
  *
  * @implements AppliesToEloquentQueryBuilder<Model>
  */
