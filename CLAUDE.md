@@ -33,6 +33,9 @@ Existing tests are the contract: seed correct data to satisfy them, never edit a
   descriptions read as external-contributor prose — no "What/Why" headings, no reference to
   internal planning. Follow `~/.claude/references/commits.md` and
   `~/.claude/references/pull-requests.md`. Rebase with `--force-with-lease`.
+- **Generated SQL aliases start with `jsonapi_`, one stem per kind** (`jsonapi_sortexpr_`,
+  `jsonapi_order_`, `jsonapi_keyset_` and so on). Before adding one, grep `src` for `'jsonapi_`
+  and pick a stem nothing else uses: a reused stem collides when one query combines both.
 - Record architecture decisions as ADRs under `docs/adr/` — see
   [`docs/adr/ADR-FORMAT.md`](docs/adr/ADR-FORMAT.md).
 - **Don't record generator-contract history.** `info.x-generator.contract` is a compatibility
