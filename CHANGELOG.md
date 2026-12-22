@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.34.0](https://github.com/haddowg/json-api-laravel/compare/v2.33.0...v2.34.0) (2026-12-22)
+
+
+### Features
+
+* add self-applying Eloquent sorts, WhereMatches and WhereColumn ([#403](https://github.com/haddowg/json-api-laravel/issues/403)) ([37e5ec5](https://github.com/haddowg/json-api-laravel/commit/37e5ec5e92c225f37b0639f5052799fc9e6af92f))
+* look an alternate-key id up by its own column ([#404](https://github.com/haddowg/json-api-laravel/issues/404)) ([8312702](https://github.com/haddowg/json-api-laravel/commit/83127022a486743073600e0b33a3a3190dd4dd9a))
+
+
+### Bug Fixes
+
+* sort null as the largest value on every Eloquent page ([#405](https://github.com/haddowg/json-api-laravel/issues/405)) ([84f5244](https://github.com/haddowg/json-api-laravel/commit/84f5244f4a058cf9cff8242c567924745af1ead5))
+
+
+### Miscellaneous Chores
+
+* keep generated SQL alias stems distinct ([#408](https://github.com/haddowg/json-api-laravel/issues/408)) ([95b3e69](https://github.com/haddowg/json-api-laravel/commit/95b3e69e9471ec0e0b0ecff1dac6dd6c7471840e))
+* keep new examples out of real applications' domains ([#401](https://github.com/haddowg/json-api-laravel/issues/401)) ([fd9481e](https://github.com/haddowg/json-api-laravel/commit/fd9481e20cd89692cd42b00956b8dbf2e7e7e285))
+
 ## [2.33.0](https://github.com/haddowg/json-api-laravel/compare/v2.32.1...v2.33.0) (2026-12-20)
 
 
