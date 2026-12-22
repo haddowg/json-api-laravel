@@ -52,6 +52,7 @@ use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
 use haddowg\JsonApiLaravel\DataProvider\ScopedPolymorphicMembers;
 use haddowg\JsonApiLaravel\DataProvider\ScopedRelationshipWrites;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
+use haddowg\JsonApiLaravel\DataProvider\StoredKeyTranslation;
 use haddowg\JsonApiLaravel\Event\AfterActionEvent;
 use haddowg\JsonApiLaravel\Event\BeforeActionEvent;
 use haddowg\JsonApiLaravel\Operation\ForeignKeyWrites;
@@ -591,10 +592,7 @@ final readonly class ActionInvoker
     private function currentMembers(Server $server, RelationInterface $relation, object $current, JsonApiRequestInterface $body): array
     {
         if ($relation instanceof MorphToMany && $relation->storesIdentifiers()) {
-            return \array_map(
-                static fn(array $pair): array => [$pair[0], StoredIds::wireId($server, $pair[0], $pair[1])],
-                $relation->storedIdentifierList($current, $body),
-            );
+            return StoredKeyTranslation::wirePairs($this->providers, $server, $relation, $relation->storedIdentifierList($current, $body));
         }
 
         $members = [];

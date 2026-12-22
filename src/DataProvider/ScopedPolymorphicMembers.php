@@ -95,7 +95,7 @@ final class ScopedPolymorphicMembers
      */
     public function morphAdmission(Server $server): \Closure
     {
-        return fn(RelationInterface $relation, string $parentType, string $type, array $keys): array => $this->admittedKeys($server, $type, $keys);
+        return fn(RelationInterface $relation, string $parentType, string $type, array $keys): array => $this->admittedKeys($server, $type, $keys, $relation);
     }
 
     /**
@@ -106,7 +106,7 @@ final class ScopedPolymorphicMembers
      *
      * @return list<mixed>
      */
-    private function admittedKeys(Server $server, string $type, array $keys): array
+    private function admittedKeys(Server $server, string $type, array $keys, ?RelationInterface $relation = null): array
     {
         $keys = \array_values($keys);
         $provider = $this->providers->scopingProviderFor($type);
@@ -114,16 +114,21 @@ final class ScopedPolymorphicMembers
             return $keys;
         }
 
-        // A provider reads wire ids, so each stored key is asked about as its type renders it.
+        // A provider reads wire ids, so each stored key is asked about as its type renders it,
+        // a primary key the pairs hold as the wire id it translates to.
+        $translated = $relation !== null ? StoredKeyTranslation::wireIds($this->providers, $relation, $type, \array_values(\array_filter($keys, static fn(mixed $key): bool => \is_string($key) || \is_int($key))), $server, dangling: true) : null;
         $wire = [];
         foreach ($keys as $key) {
             if (\is_string($key) || \is_int($key)) {
-                $wire[(string) $key] = StoredIds::wireId($server, $type, $key);
+                $wireId = $translated !== null ? $translated[StoredKeyTranslation::keyOf($key)] ?? null : StoredIds::wireId($server, $type, $key);
+                if ($wireId !== null) {
+                    $wire[(string) $key] = $wireId;
+                }
             }
         }
         $admitted = $this->admittedIds($server, $provider, $type, \array_values(\array_unique($wire)));
 
-        return \array_values(\array_filter($keys, static fn(mixed $key): bool => (\is_string($key) || \is_int($key)) && isset($admitted[$wire[(string) $key]])));
+        return \array_values(\array_filter($keys, static fn(mixed $key): bool => (\is_string($key) || \is_int($key)) && isset($wire[(string) $key], $admitted[$wire[(string) $key]])));
     }
 
 

@@ -45,6 +45,13 @@ declared `model:`, or the convention guess under `model_namespace`.
 How a relation declared with a foreign key (core's term) is read: always by the related type's provider, through `ReadsByForeignKeyInterface`, as the rows whose foreign key holds one of a page of parents' keys, whatever provider serves the parents. The parent model never holds the relation, and a write of it sets or clears the foreign key on the related rows through the related type's persister (`WritesForeignKeysInterface`).
 _Avoid_: inverse read, reverse lookup
 
+**Stored-key translation**:
+How a stored `[type, id]` pair holding the primary key of a type whose `Id` reads an alternate key (core's term) becomes its wire id before it renders, loads or meets linkage, and back before a `WhereMorph` filter or a write stores it, through `TranslatesStoredKeysInterface`. A relation declaring `storesAlternateKeys()` skips it.
+
+**Linkage projection**:
+A `belongsTo`'s linkage read from one key-and-id-column query per relation per page through the relation's own query, through `ProjectsLinkageInterface`, instead of the targets' rows. The Eloquent provider projects only types whose `Id` reads an alternate key.
+_Avoid_: id prefetch
+
 **Scoping provider**:
 An application data provider registered for a type to narrow which of its rows exist for the
 caller, such as by tenancy or visibility.

@@ -17,6 +17,7 @@ use haddowg\JsonApi\Resource\DocumentMetaMisdeclared;
 use haddowg\JsonApi\Resource\Field\DefaultSortedRelationInterface;
 use haddowg\JsonApi\Resource\Field\FieldInterface;
 use haddowg\JsonApi\Resource\Field\Id;
+use haddowg\JsonApi\Resource\Field\MorphTo;
 use haddowg\JsonApi\Resource\Field\MorphToMany;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Field\StoresIdentifiersInterface;
@@ -37,6 +38,7 @@ use haddowg\JsonApiLaravel\Action\ActionRegistry;
 use haddowg\JsonApiLaravel\Action\ActionScope;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\AlternateKeys;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\AppliesToEloquentQueryBuilder;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentFilterHandler;
@@ -210,6 +212,7 @@ final class ServableResourceWarmer
                 $this->guardCursorSorts($serverName, $type, $problems);
                 $this->noteInMemoryLinkRows($serverName, $type);
                 $this->warnEloquentOnlyCriteria($serverName, $type);
+                $this->warnAboutIds($serverName, $type);
             }
 
             // The standalone-serializer types run the
@@ -883,6 +886,100 @@ final class ServableResourceWarmer
                 $this->logger->notice($notice, ['type' => $type, 'server' => $serverName]);
             }
         }
+    }
+
+    /**
+     * Logs, as warnings rather than problems, how a type an Eloquent model serves looks its
+     * rows up by id: a computed id or one rendered by `serializeUsing()` with no encoder,
+     * whose wire id is compared with the primary key exactly as sent; a model whose
+     * `getRouteKeyName()` is neither its primary key nor the column the `Id` reads, which the
+     * package never reads; and a relation declaring `storesAlternateKeys()` when none of its
+     * types reads its id from an alternate key. None stops the build, since each can be
+     * deliberate.
+     */
+    private function warnAboutIds(string $serverName, string $type): void
+    {
+        $class = $this->eloquentModelClassFor($type);
+        $resource = $this->types->resourceFor($this->servers->get($serverName), $type);
+        if ($this->logger === null || $class === null || !$resource instanceof AbstractResource) {
+            return;
+        }
+
+        $context = ['type' => $type, 'server' => $serverName];
+        $model = new $class();
+        $id = AlternateKeys::idOf($resource);
+        if ($id !== null && ($id->column() === null || $id->rendersThroughSerializeHook()) && $id->encoder() === null) {
+            $this->logger->warning(\sprintf(
+                'The id of type "%s" is computed or rendered by serializeUsing() and has no encoder, so a wire id is looked up as the primary key of %s exactly as sent. Give the Id an encoder whose decode() returns the primary key.',
+                $type,
+                $class,
+            ), $context);
+        }
+
+        // An Id reading a column the table lacks, such as the default `id` over a model keyed
+        // by `code`, can't look a row up. Skipped when the schema can't be read.
+        $alternate = AlternateKeys::alternateColumn($model, $id);
+        if ($alternate !== null && !$model->hasGetMutator($alternate) && !$model->hasAttributeMutator($alternate)) {
+            try {
+                $columns = $model->getConnection()->getSchemaBuilder()->getColumnListing($model->getTable());
+            } catch (\Throwable) {
+                $columns = [];
+            }
+            if ($columns !== [] && !\in_array($alternate, $columns, true)) {
+                $this->logger->warning(\sprintf(
+                    'The id of type "%s" is read from "%s", which is not a column of %s\'s table "%s", so no row can be looked up by it. Declare Id::make(\'%s\') when the id is the primary key, or point the Id at the column that holds it.',
+                    $type,
+                    $alternate,
+                    $class,
+                    $model->getTable(),
+                    $model->getKeyName(),
+                ), $context);
+            }
+        }
+
+        $lookup = $alternate ?? $model->getKeyName();
+        $routeKey = $model->getRouteKeyName();
+        if ($routeKey !== $model->getKeyName() && $routeKey !== $lookup) {
+            $this->logger->warning(\sprintf(
+                'The model %s of type "%s" names "%s" as its route key, but the package looks its rows up by "%s", the column its Id reads, and never reads getRouteKeyName(). Declare Id::make(\'%s\') to look them up by the route key.',
+                $class,
+                $type,
+                $routeKey,
+                $lookup,
+                $routeKey,
+            ), $context);
+        }
+
+        foreach ($resource->allFields() as $field) {
+            if ((!$field instanceof MorphTo && !$field instanceof MorphToMany) || !$field->storesAlternateKeys()) {
+                continue;
+            }
+
+            $known = \array_map(fn(string $related): ?bool => $this->hasAlternateKey($serverName, $related), $field->relatedTypes());
+            if (!\in_array(true, $known, true) && \in_array(false, $known, true)) {
+                $this->logger->warning(\sprintf(
+                    'Relation "%s" of type "%s" declares storesAlternateKeys(), but none of its types (%s) reads its id from an alternate key, so its pairs hold primary keys either way.',
+                    $field->name(),
+                    $type,
+                    \implode(', ', $field->relatedTypes()),
+                ), $context);
+            }
+        }
+    }
+
+    /**
+     * Whether `$type`'s `Id` reads an alternate key of the model serving it, or `null` when no
+     * Eloquent model serves it.
+     */
+    private function hasAlternateKey(string $serverName, string $type): ?bool
+    {
+        $class = $this->eloquentModelClassFor($type);
+        if ($class === null) {
+            return null;
+        }
+        $resource = $this->types->resourceFor($this->servers->get($serverName), $type);
+
+        return AlternateKeys::alternateColumn(new $class(), AlternateKeys::idOf($resource instanceof AbstractResource ? $resource : null)) !== null;
     }
 
     /**

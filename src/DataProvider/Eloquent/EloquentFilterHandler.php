@@ -40,12 +40,14 @@ use haddowg\JsonApi\Resource\Filter\WhereSetMatch;
 use haddowg\JsonApi\Resource\Filter\WhereThrough;
 use haddowg\JsonApi\Resource\Filter\WhereThroughIn;
 use haddowg\JsonApi\Resource\Through\FiltersThrough;
+use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FilterPaths;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use haddowg\JsonApiLaravel\DataProvider\ScopesFilterHopsInterface;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
 use haddowg\JsonApiLaravel\DataProvider\TargetsTypeInterface;
 use haddowg\JsonApiLaravel\Eloquent\BinaryUuidEncoder;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -200,8 +202,9 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      * @param iterable<EloquentFilterArmInterface<Model>>                                  $arms       author arms for custom filter types, consulted in order
      * @param ModelEncoders|null                                                     $encoders   picks the id encoder a compared key decodes with
      * @param (\Closure(string): ?AbstractResource)|null                             $resourceOf the resource serving a type, which says whether a relation reads through a foreign key
+     * @param AlternateKeys|null                                                     $keys       the alternate keys of the types the provider serves, which morph pairs hold the primary keys of
      */
-    public function __construct(iterable $arms = [], private readonly ?ModelEncoders $encoders = null, private readonly ?\Closure $resourceOf = null)
+    public function __construct(iterable $arms = [], private readonly ?ModelEncoders $encoders = null, private readonly ?\Closure $resourceOf = null, private readonly ?AlternateKeys $keys = null)
     {
         $this->arms = \is_array($arms) ? \array_values($arms) : \iterator_to_array($arms, false);
         $this->dates = new NaiveDateTimeStorage();
@@ -821,6 +824,9 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 $belongsTo = $leaf !== null ? BelongsToLeaf::of($sub->getModel(), $leaf) : null;
                 if ($belongsTo !== null) {
                     $operator = \in_array($filter->operator, ['!=', '<>'], true) ? '<>' : '=';
+                    if ($this->compareAlternate($sub, $belongsTo, [$expected], $operator === '<>', true, $filter->resolvedPath()?->relatedType)) {
+                        return;
+                    }
                     $key = $this->storageKey($belongsTo->getRelated(), $expected, $filter, $filter->throughPath());
                     if (!$this->compareKey($sub, $belongsTo->getForeignKeyName(), $operator, $key)) {
                         $this->compare($sub, $belongsTo->getForeignKeyName(), $operator, $key);
@@ -829,7 +835,8 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                     return;
                 }
 
-                $this->applyComparison($sub, $leaf ?? $sub->getModel()->getKeyName(), $filter->operator, $expected, $filter->key());
+                $column = $leaf ?? $this->alternateOf($sub->getModel(), $filter->resolvedPath()?->relatedType)[1] ?? $sub->getModel()->getKeyName();
+                $this->applyComparison($sub, $column, $filter->operator, $expected, $filter->key());
             },
         );
     }
@@ -857,13 +864,17 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             function (Builder $sub) use ($leaf, $values, $filter): void {
                 $belongsTo = $leaf !== null ? BelongsToLeaf::of($sub->getModel(), $leaf) : null;
                 if ($belongsTo !== null) {
+                    if ($this->compareAlternate($sub, $belongsTo, $values, false, true, $filter->resolvedPath()?->relatedType)) {
+                        return;
+                    }
                     $related = $belongsTo->getRelated();
                     $this->whereIn($sub, $belongsTo->getForeignKeyName(), StoredIdForms::forms(null, \array_map(fn(mixed $value): mixed => $this->storageKey($related, $value, $filter, $filter->throughPath()), $values)), false);
 
                     return;
                 }
 
-                $this->whereIn($sub, $leaf ?? $sub->getModel()->getKeyName(), $values, false);
+                $alternate = $leaf === null ? $this->alternateOf($sub->getModel(), $filter->resolvedPath()?->relatedType) : null;
+                $this->whereIn($sub, $leaf ?? $alternate[1] ?? $sub->getModel()->getKeyName(), $alternate !== null ? StoredIdForms::forms(null, $values) : $values, false);
             },
         );
     }
@@ -901,6 +912,14 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         $relation = $target?->relation;
         $model = $query->getModel();
         $forms = $selection->ids !== null && $target !== null ? $target->storedForms($selection->type, $selection->ids) : $selection->ids;
+        // A pair holding a primary key compares the keys of the rows the ids name; core hands
+        // the ids over decoded, so they are read as wire ids again first.
+        if ($selection->ids !== null && $target !== null && $relation !== null && $this->storesPrimaryKeys($relation, $selection->type)) {
+            $forms = $this->primaryKeysOf($selection->type, \array_values(\array_map(
+                static fn(mixed $id): string => \is_string($id) || \is_int($id) ? $target->wireId($selection->type, $id) : '',
+                $selection->ids,
+            )));
+        }
 
         if ($relation instanceof MorphTo) {
             $storage = $relation->column() ?? $relation->name();
@@ -910,7 +929,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 $stored = $class !== null ? [(new $class())->getMorphClass()] : [$selection->type];
                 $morph = new MorphColumnsOf($model, $model->qualifyColumn($eloquent->getMorphType()), $stored, $eloquent->getForeignKeyName(), $model->qualifyColumn($eloquent->getForeignKeyName()));
                 $this->morphPredicate($query, $morph, $forms);
-                $this->scopeMorphTarget($query, $morph, $target, $selection->type, $forms, $eloquent->getOwnerKeyName());
+                $this->scopeMorphTarget($query, $morph, $target, $selection->type, $forms, $eloquent->getOwnerKeyName(), $relation);
 
                 return;
             }
@@ -919,7 +938,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             if ($columns !== null) {
                 $morph = new MorphColumnsOf($model, $this->qualify($query, $columns->type), $columns->storedValues($selection->type), $columns->id, $this->qualify($query, $columns->id));
                 $this->morphPredicate($query, $morph, $forms);
-                $this->scopeMorphTarget($query, $morph, $target, $selection->type, $forms, null);
+                $this->scopeMorphTarget($query, $morph, $target, $selection->type, $forms, null, $relation);
 
                 return;
             }
@@ -931,7 +950,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             $row = new $class();
             $owner = \method_exists($row, $rows->owner) ? $row->{$rows->owner}() : null;
 
-            $query->whereExists(function (QueryBuilder $sub) use ($row, $owner, $rows, $model, $selection, $target, $forms): void {
+            $query->whereExists(function (QueryBuilder $sub) use ($row, $owner, $rows, $model, $selection, $target, $forms, $relation): void {
                 $sub->selectRaw('1')->from($row->getTable());
                 if ($owner instanceof EloquentMorphTo) {
                     $sub->whereColumn($row->qualifyColumn($owner->getForeignKeyName()), $model->getQualifiedKeyName())
@@ -943,7 +962,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 }
                 $morph = new MorphColumnsOf($row, $row->qualifyColumn($rows->type), $rows->storedValues($selection->type), $rows->id, $row->qualifyColumn($rows->id));
                 $this->morphPredicate($sub, $morph, $forms);
-                $this->scopeMorphTarget($sub, $morph, $target, $selection->type, $forms, null);
+                $this->scopeMorphTarget($sub, $morph, $target, $selection->type, $forms, null, $relation);
             });
 
             return;
@@ -972,15 +991,32 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      * @param Builder<Model>|QueryBuilder $query
      * @param list<mixed>|null            $forms the requested ids in both stored forms, `null` when the request names none
      */
-    private function scopeMorphTarget(Builder|QueryBuilder $query, MorphColumnsOf $morph, ?MorphTarget $target, string $type, ?array $forms, ?string $ownerKey): void
+    private function scopeMorphTarget(Builder|QueryBuilder $query, MorphColumnsOf $morph, ?MorphTarget $target, string $type, ?array $forms, ?string $ownerKey, ?RelationInterface $relation = null): void
     {
         $class = $this->encoders?->modelFor($type);
         if ($class === null) {
             return;
         }
 
+        // A type an application's own provider serves admits the stored ids through it, which
+        // decides which rows exist whatever the model's scopes say.
+        if ($relation !== null && $target !== null && $this->paths !== null && self::scopedByOwnProvider($type)) {
+            $this->bindAdmitted($query, $morph, $this->paths->admitMorph($relation, $type, $forms ?? $this->storedMorphIds($morph)));
+
+            return;
+        }
+
         $targetModel = new $class();
         if ($targetModel->getGlobalScopes() === []) {
+            return;
+        }
+
+        // A type whose Id reads an alternate key admits the stored ids by its own lookup,
+        // whichever key the pairs hold.
+        $alternate = $ownerKey === null && $relation !== null ? $this->keys?->column($type) : null;
+        if ($alternate !== null && $target !== null) {
+            $this->bindAdmitted($query, $morph, $this->admittedAlternateIds($targetModel, $alternate, $target, $type, $relation, $forms ?? $this->storedMorphIds($morph)));
+
             return;
         }
 
@@ -1014,7 +1050,19 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         if ($target === null) {
             return;
         }
-        $admitted = $this->comparableIds($morph, StoredIds::eitherCase($this->admittedStoredIds($targetModel, $key, $target, $type, $forms ?? $this->storedMorphIds($morph))));
+        $this->bindAdmitted($query, $morph, $this->admittedStoredIds($targetModel, $key, $target, $type, $forms ?? $this->storedMorphIds($morph)));
+    }
+
+    /**
+     * Keeps the rows whose morph id is one of `$admitted`, in either case when uuid-shaped,
+     * or none when there are none.
+     *
+     * @param Builder<Model>|QueryBuilder $query
+     * @param list<mixed>                 $admitted
+     */
+    private function bindAdmitted(Builder|QueryBuilder $query, MorphColumnsOf $morph, array $admitted): void
+    {
+        $admitted = $this->comparableIds($morph, StoredIds::eitherCase($admitted));
         if ($admitted === []) {
             $query->whereRaw('1 = 0');
 
@@ -1110,6 +1158,85 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
         }
 
         return [$read];
+    }
+
+    /**
+     * Whether a provider of the application's own serves `$type`, rather than the reference
+     * providers.
+     */
+    private static function scopedByOwnProvider(string $type): bool
+    {
+        $container = Container::getInstance();
+
+        return $container->bound(DataProviderRegistry::class) && $container->make(DataProviderRegistry::class)->scopingProviderFor($type) !== null;
+    }
+
+    /**
+     * Whether `$relation`'s pairs of `$type` hold a primary key that isn't the wire id: the
+     * type's `Id` reads an alternate key and the relation doesn't store alternate keys.
+     */
+    private function storesPrimaryKeys(RelationInterface $relation, string $type): bool
+    {
+        if (($relation instanceof MorphTo || $relation instanceof MorphToMany) && $relation->storesAlternateKeys()) {
+            return false;
+        }
+
+        return $this->keys?->column($type) !== null;
+    }
+
+    /**
+     * The primary keys of the `$type` rows with the wire ids `$wireIds`, unscoped, as a
+     * pair holds them.
+     *
+     * @param list<string> $wireIds
+     *
+     * @return list<mixed>
+     */
+    private function primaryKeysOf(string $type, array $wireIds): array
+    {
+        $class = $this->encoders?->modelFor($type);
+        $column = $this->keys?->column($type);
+        if ($class === null || $column === null || $this->keys === null) {
+            return [];
+        }
+
+        return \array_values(\array_map(
+            static fn(mixed $key): mixed => \is_int($key) ? (string) $key : $key,
+            $this->keys->keysOfWireIds($type, $class::query()->withoutGlobalScopes(), $column, $wireIds),
+        ));
+    }
+
+    /**
+     * The stored ids among `$stored` whose `$type` target, a type whose `Id` reads the
+     * alternate key `$column`, `$targetModel` admits under its global scopes: by primary key
+     * when `$relation`'s pairs hold it, and by the alternate key otherwise, each stored id
+     * read as its wire id first.
+     *
+     * @param list<mixed> $stored
+     *
+     * @return list<mixed>
+     */
+    private function admittedAlternateIds(Model $targetModel, string $column, MorphTarget $target, string $type, RelationInterface $relation, array $stored): array
+    {
+        \assert($this->keys !== null);
+        if ($this->storesPrimaryKeys($relation, $type)) {
+            $found = $this->keys->wireIdsOfKeys($type, $targetModel->newQuery(), $column, $stored);
+
+            return \array_values(\array_filter($stored, static fn(mixed $key): bool => (\is_string($key) || \is_int($key)) && isset($found[StoredIds::canonical($key)])));
+        }
+
+        $wireIds = [];
+        foreach ($stored as $value) {
+            if (\is_string($value) || \is_int($value)) {
+                $wireIds[$target->wireId($type, $value)][] = $value;
+            }
+        }
+        $admitted = [];
+        foreach (\array_keys($this->keys->keysOfWireIds($type, $targetModel->newQuery(), $column, \array_map('strval', \array_keys($wireIds)))) as $wireId) {
+            \array_push($admitted, ...$wireIds[(string) $wireId] ?? []);
+        }
+
+        return $admitted;
     }
 
     /**
@@ -1351,9 +1478,12 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             return;
         }
 
+        $operator = \in_array($operator, ['!=', '<>'], true) ? '<>' : '=';
+        if ($belongsTo !== null ? $this->compareAlternate($query, $belongsTo, [$value], $operator === '<>', false) : $this->compareOwnAlternate($query, [$value], $operator === '<>')) {
+            return;
+        }
         $model = $belongsTo?->getRelated() ?? $query->getModel();
         $column = $belongsTo?->getForeignKeyName() ?? $model->getKeyName();
-        $operator = \in_array($operator, ['!=', '<>'], true) ? '<>' : '=';
         $key = $this->storageKey($model, $value, $filter, $filter->path);
         if (!$this->compareKey($query, $column, $operator, $key)) {
             $this->compare($query, $column, $operator, $key);
@@ -1375,8 +1505,97 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             return;
         }
 
+        if ($belongsTo !== null ? $this->compareAlternate($query, $belongsTo, $values, false, false) : $this->compareOwnAlternate($query, $values, false)) {
+            return;
+        }
         $model = $belongsTo?->getRelated() ?? $query->getModel();
         $this->whereIn($query, $belongsTo?->getForeignKeyName() ?? $model->getKeyName(), StoredIdForms::forms(null, \array_map(fn(mixed $value): mixed => $this->storageKey($model, $value, $filter, $filter->path), $values)), false);
+    }
+
+    /**
+     * The type `$model` serves and the column its `Id` reads when that is an alternate key,
+     * or `null`: `$named`, the type a path names, when given; else the handler's own type
+     * when it serves the model, otherwise the types serving it when they all read one
+     * alternate key with one encoder.
+     *
+     * @return array{string, string}|null
+     */
+    private function alternateOf(Model $model, ?string $named = null): ?array
+    {
+        if ($this->keys === null) {
+            return null;
+        }
+
+        $types = $this->encoders?->typesFor($model::class) ?? [];
+        // The type a path names decides, whatever else the model serves.
+        if ($named !== null) {
+            $column = \in_array($named, $types, true) ? $this->keys->column($named) : null;
+
+            return $column !== null ? [$named, $column] : null;
+        }
+        if ($this->type !== null && \in_array($this->type, $types, true)) {
+            $column = $this->keys->column($this->type);
+
+            return $column !== null ? [$this->type, $column] : null;
+        }
+
+        // Several types serving the model settle it when they read one alternate key alike.
+        $columns = \array_unique(\array_map(fn(string $type): string => $this->keys->column($type) ?? '', $types));
+        if ($types === [] || \count($columns) !== 1 || $columns[\array_key_first($columns)] === '' || $this->encoders?->ambiguity($model::class, []) !== null) {
+            return null;
+        }
+
+        return [$types[0], $columns[\array_key_first($columns)]];
+    }
+
+    /**
+     * Compares the foreign key `$belongsTo` holds with the rows of a related type whose `Id`
+     * reads an alternate key, by that key: the rows whose alternate key is one of `$values`,
+     * under the related model's global scopes, as an `IN` or, with `$negate`, a `NOT IN`.
+     * `$decoded` says core decoded the values through the type's id encoder already, and
+     * `$type` names the related type when the path does. False, adding nothing, when the
+     * related type's `Id` reads its primary key.
+     *
+     * @param Builder<Model>                  $query
+     * @param EloquentBelongsTo<Model, Model> $belongsTo
+     * @param list<mixed>                     $values
+     */
+    private function compareAlternate(Builder $query, EloquentBelongsTo $belongsTo, array $values, bool $negate, bool $decoded, ?string $type = null): bool
+    {
+        $related = $belongsTo->getRelated();
+        $alternate = $this->alternateOf($related, $type);
+        if ($alternate === null || $this->keys === null) {
+            return false;
+        }
+
+        [$type, $column] = $alternate;
+        $forms = $decoded
+            ? StoredIdForms::forms(null, \array_map(static fn(mixed $value): mixed => StoredKey::of($related, $column, $value), $values))
+            : $this->keys->storedForms($type, $related, $column, $values);
+        $keys = $related->newQuery()->select($related->qualifyColumn($belongsTo->getOwnerKeyName()))->whereIn($related->qualifyColumn($column), $forms === [] ? [null] : $forms)->toBase();
+        $negate ? $query->whereNotIn($this->qualify($query, $belongsTo->getForeignKeyName()), $keys) : $query->whereIn($this->qualify($query, $belongsTo->getForeignKeyName()), $keys);
+
+        return true;
+    }
+
+    /**
+     * Compares the query's own rows by their alternate key when the type they serve reads its
+     * id from one, decoding `$values` through its encoder. False, adding nothing, otherwise.
+     *
+     * @param Builder<Model> $query
+     * @param list<mixed>    $values
+     */
+    private function compareOwnAlternate(Builder $query, array $values, bool $negate): bool
+    {
+        $model = $query->getModel();
+        $alternate = $this->alternateOf($model);
+        if ($alternate === null || $this->keys === null) {
+            return false;
+        }
+
+        $this->whereIn($query, $alternate[1], $this->keys->storedForms($alternate[0], $model, $alternate[1], $values), $negate);
+
+        return true;
     }
 
     /**
@@ -1391,11 +1610,19 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
     private function idMembers(Builder $query, WhereIdIn|WhereIdNotIn $filter, mixed $value): array
     {
         $members = $this->members($filter, $value);
-        if ($this->decodedLeaf || !$this->isKeyOf($query->getModel(), $filter->column)) {
+        $model = $query->getModel();
+        // The type's alternate key compares the values its wire ids decode to.
+        $alternate = $this->type !== null ? $this->keys?->column($this->type) : null;
+        if ($alternate !== null && $this->pivot === null && !$this->rows && ($filter->column === $alternate || $filter->column === $model->qualifyColumn($alternate))) {
+            // Core decodes each id as the in-memory witness does, keeping one its encoder
+            // can't decode as sent; the column's cast then stores it.
+            $values = $this->decodedLeaf ? $members : $filter->storageIds($members);
+
+            return StoredIdForms::forms(null, \array_map(static fn(mixed $value): mixed => StoredKey::of($model, $alternate, $value), $values));
+        }
+        if ($this->decodedLeaf || !$this->isKeyOf($model, $filter->column)) {
             return $members;
         }
-
-        $model = $query->getModel();
 
         // A uuid-like key may be stored in either case.
         return StoredIdForms::forms(null, \array_map(fn(mixed $member): mixed => $this->storageKey($model, $member, $filter, $filter->column, $this->type), $members));

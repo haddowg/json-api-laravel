@@ -917,6 +917,133 @@ deletes with `#[AsJsonApiResource(softDeletes: true)]` — `DELETE` becomes a re
 delete and the package synthesizes `restore`/`force-delete` actions. See
 [soft deletes](soft-deletes.md).
 
+## Which value the id is
+
+Core's [ids guide](https://github.com/haddowg/json-api/blob/main/docs/ids.md#which-value-the-id-is)
+lists the cases by what the table looks like. This section says what the Eloquent layer does in
+each.
+
+### The id is the primary key
+
+`Id::make()` over a model keyed by `getKeyName()`, the default `id` or any column you name in
+`$primaryKey`, read by `Id::make()->storedAs('...')` when it isn't `id`. Lookups compare the
+primary key. Nothing below applies.
+
+### The id is an alternate key
+
+An `artists` table has an integer primary key that albums point at, and a unique `identifier`
+column clients see:
+
+```php
+Schema::create('artists', function (Blueprint $table): void {
+    $table->id();
+    $table->uuid('identifier')->unique();
+    $table->string('name');
+});
+
+// in ArtistResource::fields()
+Id::make('identifier')->uuid(),
+// or
+Id::make()->storedAs('identifier')->uuid(),
+```
+
+The type has an alternate key when its `Id` reads a column other than the model's
+`getKeyName()`. There's nothing else to declare. The `Id` is the only source: the package never
+reads the model's `getRouteKeyName()`, the nearest Laravel equivalent, and `jsonapi:optimize`
+warns when a model names a route key that is neither its primary key nor the column its `Id`
+reads. The Eloquent layer then compares `identifier` wherever a wire id comes in, and reads it
+wherever one goes out:
+
+- `GET /artists/{id}`, by-id loads and the linkage check before a write run
+  `WHERE identifier IN (...)` under the model's global scopes.
+- `filter[id]` with a `WhereIdIn` or `WhereIdNotIn` declared without a column compares
+  `identifier`. So does a relationship filter such as `filter[artist]=<id>`, a `WhereThrough` or
+  `WhereThroughIn` whose path ends on the relation, and a `->through('artist')` filter or sort
+  whose leaf is the artist's id, through the usual `whereHas` or a subquery on the foreign key.
+- Linkage renders `identifier`. A `belongsTo` rendered for its linkage alone reads it in one
+  `SELECT id, identifier ... WHERE id IN (...)` per relation per page, through the relation
+  method's own query, so its constraints, such as a `where()` or `withTrashed()`, and the
+  related model's global scopes apply as they do to an include, a hidden target renders
+  `null`, and no target row loads. The rows
+  load instead when the relation is included or an include path goes through it, when it
+  declares an `identifierMeta()` resolver, when the related type has a `view` check that can
+  refuse a row or the relation declares its own read check, when the related resource renders
+  meta of its own, and when an `on()` attribute reads through it. A to-many reads its first
+  page of rows as it does for any type.
+- Writes resolve linkage by `identifier` and store the primary key in the foreign key and the
+  join table. A client id is checked for a `409` against `identifier`, and the unique index
+  still catches a race. `generated()` and `generateUsing()` fill `identifier`; the primary key
+  stays the database's.
+- A row's wire id in a batched include, a windowed to-many or a count is its `identifier`, so
+  includes and linkage partition by the id the parent renders.
+
+Joins, foreign keys, ids-first paging, include preloading and the cursor's tiebreak keep using
+the primary key, which is indexed and opaque to the client. The in-memory provider has no primary
+key apart from the id, so its cursor pages break ties on the column the `Id` reads unless its
+`idColumn` argument names another.
+
+Two things are up to you. The column must be unique: Eloquent has no schema metadata the
+package can check, so give it a unique index. And the database's collation decides letter case.
+A uuid-shaped id matches in lower or upper case, since a uuid renders in lower case whatever case
+the column keeps; any other id matches as the column compares it, so a `_ci` MySQL column
+matches it in any case.
+
+A sortable `Id`, `Id::make('identifier')->sortable()`, sorts as `sort=id` by the alternate
+key, whatever name the `Id` was declared under.
+
+### The id is an alternate key read through a hook
+
+`Id::make()->storedAs('identifier')->extractUsing(...)` still looks up by `identifier`, so the
+hook must return what that column stores. Linkage to such a type renders from the projection
+too, since the projection reads the column the hook reads.
+
+### The wire id is an encoded form of the column
+
+`Id::make('identifier')->encodeUsing($codec)`: `decode()` returns the `identifier` value, which
+lookups compare, and `encode()` takes it. An encoder that decoded to the primary key, as a bridge
+for an alternate key had to before, decodes to the wrong column now: remove it, or use the next
+case.
+
+### The wire id is computed and maps back to the primary key
+
+`Id::make()->computed()->extractUsing(...)->encodeUsing($codec)`, or an id rendered by
+`serializeUsing()`, reads no column, so lookups decode the wire id and compare the result with
+the primary key. Linkage to such a type loads its rows, since only the model renders its id.
+`jsonapi:optimize` warns when such an id has no encoder, because the wire id would be compared
+with the primary key exactly as sent.
+
+### Polymorphic pairs pointing at alternate-key types
+
+A `MorphTo` declared with `identifiedBy()` or `identifiedByColumns()`, and a `MorphToMany`
+declared with `identifiedBy()`, `identifiedByRows()` or `queriedBy()`, store a `[type, id]` pair
+per target, and by default the id is the target's primary key. The Eloquent provider translates
+a stored primary key to the target's `identifier` in one query per type before the pair renders,
+loads or is compared with linkage, and translates a wire id back to the primary key for a
+`WhereMorph` filter and for the link rows and columns a write stores. A pair whose primary key no
+row holds at all, whatever the caller may see, has no id to render, so reading it is a `500`
+naming the relation, its type, the target type and the stored key, logged as any unexpected
+error is: fix or remove the pair. A pair naming a row the caller's scope hides, through a
+global scope, the relation's constraints, a read check or a provider of your own, is left out
+as any hidden member is. The translation is part of the
+[`TranslatesStoredKeysInterface`](../src/DataProvider/TranslatesStoredKeysInterface.php) a
+provider implements; the in-memory provider keys its rows by their wire ids and has nothing to
+translate. A provider of your own registered over the Eloquent one for a type, wrapping it,
+needs nothing: the package translates through the first provider for the type that
+implements the interface, the Eloquent provider beneath yours. Translation only maps a
+primary key to its alternate key and back. Which members exist, render, are included, match a
+`WhereMorph` filter or may be written is still decided by the type's registered provider,
+yours, so a row it hides stays hidden and linkage naming it is a `404`. A provider that serves
+the rows itself, under primary keys other than their wire ids, implements the interface.
+
+Declare `storesAlternateKeys()` on the relation when its pairs hold `identifier` instead. They
+then render, filter and write as stored. It only changes the targets of types with an alternate
+key, so they and primary-key types can share one id column. One relation can't store one
+alternate-key type by primary key and another by alternate key. `jsonapi:optimize` warns when
+none of the relation's types has an alternate key.
+
+A plain foreign key read with `HasMany::make('reviews', 'reviews', 'artistId')` holds the
+parent's primary key, and a write of it stores the primary key there.
+
 ## UUID keys
 
 A string UUID key works with no extra wiring. Use Laravel's `HasUuids` trait on the model and

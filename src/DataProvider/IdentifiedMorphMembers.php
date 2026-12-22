@@ -142,7 +142,7 @@ final class IdentifiedMorphMembers
         if ($relation->isQueried()) {
             // A queried relation's closure returns each parent's page in the relation's own order.
             $query = LinkRowQuery::resolve($relation, request: $request, window: $criteria->window, countable: $criteria->wantsCount);
-            $pages = \array_map(static fn(object $parent): CollectionResult => $relation->queryMembers($parent, $query, $request), $parents);
+            $pages = $this->translatedPages($relation, \array_map(static fn(object $parent): CollectionResult => $relation->queryMembers($parent, $query, $request), $parents));
         } elseif ($criteria->window instanceof CursorWindow) {
             $pages = \array_map(
                 fn(object $parent): CollectionResult => $this->pageMembers($server, $parent, $relation, $criteria, $request, $provider instanceof LinkRowQueryInterface ? $provider : null),
@@ -294,14 +294,16 @@ final class IdentifiedMorphMembers
         );
 
         if ($relation->isQueried()) {
-            return $relation->queryMembers($parent, $query, $request);
+            return $this->translatedPages($relation, [$relation->queryMembers($parent, $query, $request)])[0];
         }
 
         if ($query->fields !== null) {
             $rows ??= new InMemoryLinkRows();
             [$query] = $this->narrow($server, [$parent], $relation, $query, $rows, $request);
 
-            return $rows->queryLinkRows($parent, $relation, $query, $request);
+            // The link rows hold primary keys, which the page renders as the wire ids they
+            // translate to.
+            return $this->translatedPages($relation, [$rows->queryLinkRows($parent, $relation, $query, $request)])[0];
         }
 
         return (new InMemoryLinkRows())->apply($this->members($server, [$parent], $relation, $request, false, false)[0], $query);
@@ -323,27 +325,34 @@ final class IdentifiedMorphMembers
             $relation,
             $rows instanceof LinkRowKeysInterface ? $rows : new InMemoryLinkRows(),
             $this->guardedTypes($relation),
-            fn(string $type, array $keys): array => $this->admittedKeys($server, $type, $keys),
+            fn(string $type, array $keys): array => $this->admittedKeys($server, $type, $keys, $relation),
             $request,
         );
     }
 
     /**
-     * The storage keys among `$keys` that `$type`'s provider admits.
+     * The storage keys among `$keys` that `$type`'s provider admits, each read as the wire id
+     * it translates to when `$relation`'s pairs hold primary keys of a type with an alternate
+     * key.
      *
      * @param list<string|int> $keys
      *
      * @return list<string|int>
      */
-    private function admittedKeys(Server $server, string $type, array $keys): array
+    private function admittedKeys(Server $server, string $type, array $keys, MorphToMany $relation): array
     {
         if (!$server->hasSerializerFor($type) || !$this->providers->supportsType($type)) {
             return [];
         }
 
+        // Primary keys the pairs hold are admitted by the wire ids they translate to.
+        $translated = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys, $server);
         $byWireId = [];
         foreach ($keys as $key) {
-            $byWireId[StoredIds::wireId($server, $type, $key)][] = $key;
+            $wireId = $translated !== null ? $translated[StoredKeyTranslation::keyOf($key)] ?? null : StoredIds::wireId($server, $type, $key);
+            if ($wireId !== null) {
+                $byWireId[$wireId][] = $key;
+            }
         }
 
         $admitted = [];
@@ -410,7 +419,7 @@ final class IdentifiedMorphMembers
     public function membersByKey(Server $server, object $parent, MorphToMany $relation, JsonApiRequestInterface $request): array
     {
         $keyed = [];
-        foreach ($relation->identifiedMembers($parent, $request) as $member) {
+        foreach (StoredKeyTranslation::members($this->providers, $relation, \array_values($relation->identifiedMembers($parent, $request)), $server) as $member) {
             $keyed[$member->type . "\0" . StoredIds::wireId($server, $member->type, $member->id)] = $member;
         }
 
@@ -424,10 +433,7 @@ final class IdentifiedMorphMembers
      */
     public function wirePairs(Server $server, object $parent, MorphToMany $relation, JsonApiRequestInterface $request): array
     {
-        return \array_map(
-            fn(array $pair): array => [$pair[0], StoredIds::wireId($server, $pair[0], $pair[1])],
-            $relation->storedIdentifierList($parent, $request),
-        );
+        return StoredKeyTranslation::wirePairs($this->providers, $server, $relation, $relation->storedIdentifierList($parent, $request));
     }
 
     /**
@@ -445,8 +451,7 @@ final class IdentifiedMorphMembers
         );
 
         $hidden = [];
-        foreach ($relation->storedIdentifierList($parent, $request) as [$type, $key]) {
-            $id = StoredIds::wireId($server, $type, $key);
+        foreach (StoredKeyTranslation::wirePairs($this->providers, $server, $relation, $relation->storedIdentifierList($parent, $request)) as [$type, $id]) {
             if (\in_array($type, $guarded, true) && !\in_array($type . "\0" . $id, $admitted, true)) {
                 $hidden[] = [$type, $id];
             }
@@ -477,7 +482,7 @@ final class IdentifiedMorphMembers
                 $relation,
                 $keys ?? new InMemoryLinkRows(),
                 $guarded,
-                fn(string $type, array $stored): array => $this->admittedKeys($server, $type, $stored),
+                fn(string $type, array $stored): array => $this->admittedKeys($server, $type, $stored, $relation),
                 $request,
             );
             foreach ($parents as $index => $parent) {
@@ -486,12 +491,21 @@ final class IdentifiedMorphMembers
                 $members[] = \is_array($items) ? \array_values($items) : \iterator_to_array($items, false);
             }
 
-            return $members;
+            return $this->translatedLists($relation, $members);
+        }
+
+        // Pairs holding primary keys read as the wire ids they translate to from here on.
+        $lists = $this->translatedLists($relation, \array_map(static fn(object $parent): array => \array_values($relation->identifiedMembers($parent, $request)), $parents));
+        $keysByType = [];
+        foreach ($lists as $list) {
+            foreach ($list as $member) {
+                $keysByType[$member->type][] = $member->id;
+            }
         }
 
         $loaded = [];
         $admitted = [];
-        foreach ($relation->storedIdentifiers($parents, $request) as $type => $keys) {
+        foreach ($keysByType as $type => $keys) {
             if (!$server->hasSerializerFor($type) || !$this->providers->supportsType($type)) {
                 continue;
             }
@@ -506,9 +520,9 @@ final class IdentifiedMorphMembers
 
         $order = $ordered ? LinkRowQuery::resolve($relation, request: $request) : null;
         $members = [];
-        foreach ($parents as $parent) {
+        foreach ($parents as $index => $parent) {
             $kept = [];
-            foreach ($relation->identifiedMembers($parent, $request) as $member) {
+            foreach ($lists[$index] as $member) {
                 if (!isset($loaded[$member->type]) && !isset($admitted[$member->type])) {
                     $kept[] = $member;
 
@@ -620,6 +634,40 @@ final class IdentifiedMorphMembers
         }
 
         return \array_map('strval', \array_keys($this->fetch($server, $type, $ids)));
+    }
+
+    /**
+     * Each of `$lists`' members with its stored key translated to its wire id where its
+     * type's pairs hold primary keys, one lookup per type across every list.
+     *
+     * @param list<list<IdentifiedMember>> $lists
+     *
+     * @return list<list<IdentifiedMember>>
+     */
+    private function translatedLists(MorphToMany $relation, array $lists): array
+    {
+        return StoredKeyTranslation::memberLists($this->providers, $relation, $lists, $this->server);
+    }
+
+    /**
+     * {@see translatedLists()} over pages of members.
+     *
+     * @param list<CollectionResult<IdentifiedMember>> $pages
+     *
+     * @return list<CollectionResult<IdentifiedMember>>
+     */
+    private function translatedPages(MorphToMany $relation, array $pages): array
+    {
+        if (!StoredKeyTranslation::translatesAny($this->providers, $relation)) {
+            return $pages;
+        }
+
+        $lists = $this->translatedLists($relation, \array_map(self::identified(...), $pages));
+
+        return \array_map(static fn(CollectionResult $page, array $members): CollectionResult => match (true) {
+            $page instanceof CursorCollectionResult => new CursorCollectionResult($members, $page->cursorBefore, $page->cursorAfter, $page->hasPrevious, $page->hasMore, $page->total),
+            default => new CollectionResult($members, $page->total, $page->windowed, $page->hasMore),
+        }, $pages, $lists);
     }
 
     /**

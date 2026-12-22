@@ -129,6 +129,7 @@ use haddowg\JsonApiLaravel\DataProvider\RelationshipWindowBatcher;
 use haddowg\JsonApiLaravel\DataProvider\ScopedPolymorphicMembers;
 use haddowg\JsonApiLaravel\DataProvider\ScopedRelationshipWrites;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
+use haddowg\JsonApiLaravel\DataProvider\StoredKeyTranslation;
 use haddowg\JsonApiLaravel\Discovery\Discovery;
 use haddowg\JsonApiLaravel\Event\AfterCreateEvent;
 use haddowg\JsonApiLaravel\Event\AfterDeleteEvent;
@@ -3499,11 +3500,29 @@ final class CrudOperationHandler implements OperationHandlerInterface
             return $parent;
         }
 
+        // A member of a type whose pairs hold primary keys stores the key its wire id names,
+        // one lookup per type.
+        $sent = [];
+        foreach ($linkage->resourceIdentifiers as $identifier) {
+            if ($identifier->id !== null) {
+                $sent[$identifier->type][] = $identifier->id;
+            }
+        }
+        $storedKeys = [];
+        foreach ($sent as $memberType => $ids) {
+            $storedKeys[$memberType] = StoredKeyTranslation::storedKeys($this->providers, $relation, $memberType, $ids);
+        }
+
         $links = [];
         foreach ($linkage->resourceIdentifiers as $identifier) {
             if ($identifier->id !== null) {
                 $pivot = $identifier->meta['pivot'] ?? [];
-                $links[] = [$identifier->type, $this->relationshipLinkage->members()->storageKey($server, $identifier->type, $identifier->id), \is_array($pivot) ? $pivot : []];
+                $translated = $storedKeys[$identifier->type] ?? null;
+                if ($translated !== null && !isset($translated[$identifier->id])) {
+                    continue;
+                }
+                $key = $translated[$identifier->id] ?? $this->relationshipLinkage->members()->storageKey($server, $identifier->type, $identifier->id);
+                $links[] = [$identifier->type, $key, \is_array($pivot) ? $pivot : []];
             }
         }
 

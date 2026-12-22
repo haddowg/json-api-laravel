@@ -257,7 +257,8 @@ final class InMemoryDataPersister implements WritesLinkRowsInterface, DefersRela
             $columns = $relation instanceof MorphTo ? $relation->identifierColumns() : null;
             if ($columns !== null) {
                 Accessor::set($entity, $columns->type, $related !== null && $identifier !== null ? $columns->storedValueFor($this->linkageType($identifier, $fallbackType)) : null);
-                Accessor::set($entity, $columns->id, $related !== null ? $this->idOf($related) : null);
+                // The pair holds the wire id, which keys the target in its store.
+                Accessor::set($entity, $columns->id, $related !== null && $identifier !== null ? $identifier->id : null);
             } else {
                 $entity->{$property} = $related;
             }

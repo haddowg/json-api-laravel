@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\DataProvider;
 
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
+use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\MorphTo;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
+use haddowg\JsonApi\Schema\Relationship\IdentifiedMember;
 use haddowg\JsonApi\Schema\Relationship\ToOneRelationshipLinkage;
 use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\Authorization\GuardedTypes;
@@ -95,6 +97,16 @@ final class IdentifiedMorphTargets
     }
 
     /**
+     * Whether a target of `$type` must be loaded to be checked before `$relation`'s linkage
+     * renders it on `$parent`, whatever its provider's scope: the relation declares its own
+     * read check, or the type a `view` check that can refuse a row.
+     */
+    public function gatesRows(RelationInterface $relation, string $type, object $parent): bool
+    {
+        return $this->rows->declaresReadCheck($parent, $relation) || $this->guarded->gatesRows($this->serverName, $type);
+    }
+
+    /**
      * Loads the targets `$relation` identifies on each of `$parents` not loaded yet, one read per
      * type, and returns the targets loaded by type. With `$types`, only pairs of those types load;
      * the others stay unloaded and render as their pair.
@@ -106,7 +118,7 @@ final class IdentifiedMorphTargets
      */
     public function load(iterable $parents, MorphTo $relation, JsonApiRequestInterface $request, ?array $types = null): array
     {
-        if ($this->server === null || $types === []) {
+        if ($this->server === null) {
             return [];
         }
 
@@ -118,29 +130,87 @@ final class IdentifiedMorphTargets
             }
         }
 
+        // A pair holding the primary key of a type whose Id reads an alternate key renders
+        // the wire id it translates to, loaded or not.
+        $translated = [];
         $rows = [];
         $targets = [];
         foreach ($relation->storedIdentifiers($pending, $request) as $type => $keys) {
-            if ($types === null || \in_array($type, $types, true)) {
-                $rows[$type] = $this->fetch($this->server, $type, $keys);
+            $wireIds = StoredKeyTranslation::wireIds($this->providers, $relation, $type, $keys, $this->server);
+            if ($wireIds !== null) {
+                $translated[$type] = $wireIds;
+            }
+            if ($types === null || \in_array($type, $types, true) || ($wireIds !== null && $this->rendersMeta($type))) {
+                $rows[$type] = $this->fetch($this->server, $type, $wireIds !== null ? \array_values($wireIds) : $keys, $wireIds !== null);
                 $targets[$type] = \array_values($rows[$type]);
             }
+        }
+        if ($rows === [] && $translated === []) {
+            return [];
         }
 
         foreach ($pending as $parent) {
             $pair = $relation->storedIdentifier($parent, $request);
-            if ($pair !== null && !isset($rows[$pair[0]])) {
+            if ($pair !== null && !isset($rows[$pair[0]]) && !isset($translated[$pair[0]])) {
                 continue;
             }
 
-            $target = $pair === null ? null : ($rows[$pair[0]][StoredIds::wireId($this->server, $pair[0], $pair[1])] ?? null);
-
             $entry = $this->loaded[$parent] ?? [];
-            $entry[$name] = $target === null ? ToOneRelationshipLinkage::none() : ToOneRelationshipLinkage::to($target);
+            $entry[$name] = $this->linkageOf($pair, $rows, $translated);
             $this->loaded[$parent] = $entry;
         }
 
         return \array_filter($targets, static fn(array $loaded): bool => $loaded !== []);
+    }
+
+    /**
+     * The linkage `$pair` renders: its loaded target, none when its type loaded and the row
+     * isn't there, and for a pair holding a primary key the wire id it translates to, or
+     * none when no row holds the key.
+     *
+     * @param array{0: string, 1: string|int}|null      $pair
+     * @param array<string, array<string, object>>      $rows       the loaded rows by type and wire id
+     * @param array<string, array<string, string>>      $translated the translated wire ids by type and stored key
+     */
+    private function linkageOf(?array $pair, array $rows, array $translated): ToOneRelationshipLinkage
+    {
+        \assert($this->server !== null);
+        if ($pair === null) {
+            return ToOneRelationshipLinkage::none();
+        }
+
+        [$type, $key] = $pair;
+        $wireId = isset($translated[$type]) ? $translated[$type][StoredKeyTranslation::keyOf($key)] ?? null : StoredIds::wireId($this->server, $type, $key);
+        if ($wireId === null) {
+            return ToOneRelationshipLinkage::none();
+        }
+        if (!isset($rows[$type])) {
+            return ToOneRelationshipLinkage::identified(new IdentifiedMember($type, $wireId));
+        }
+
+        $target = $rows[$type][StoredIds::canonical($wireId)] ?? null;
+
+        return match (true) {
+            $target === null => ToOneRelationshipLinkage::none(),
+            isset($translated[$type]) => ToOneRelationshipLinkage::identified(new IdentifiedMember($type, $wireId, $target)),
+            default => ToOneRelationshipLinkage::to($target),
+        };
+    }
+
+    /**
+     * Whether `$type`'s serializer renders meta of its own, which a translated pair can't
+     * carry without its row, so the row loads.
+     */
+    private function rendersMeta(string $type): bool
+    {
+        if ($this->server === null || !$this->server->hasSerializerFor($type)) {
+            return false;
+        }
+
+        $serializer = $this->server->serializerFor($type);
+
+        return !$serializer instanceof AbstractResource
+            || (new \ReflectionMethod($serializer, 'getMeta'))->getDeclaringClass()->getName() !== AbstractResource::class;
     }
 
     /**
@@ -164,18 +234,18 @@ final class IdentifiedMorphTargets
     /**
      * The rows of `$type` among the stored `$keys` its provider serves, keyed by wire id.
      *
-     * @param non-empty-list<string|int> $keys
+     * @param list<string|int> $keys the stored keys, or wire ids with `$wire`
      *
      * @return array<string, object>
      */
-    private function fetch(Server $server, string $type, array $keys): array
+    private function fetch(Server $server, string $type, array $keys, bool $wire = false): array
     {
-        if (!$this->providers->supportsType($type) || !$server->hasSerializerFor($type)) {
+        if ($keys === [] || !$this->providers->supportsType($type) || !$server->hasSerializerFor($type)) {
             return [];
         }
 
         $provider = $this->providers->forType($type);
-        $ids = \array_map(fn(string|int $key): string => StoredIds::wireId($server, $type, $key), $keys);
+        $ids = $wire ? \array_map('strval', $keys) : \array_map(fn(string|int $key): string => StoredIds::wireId($server, $type, $key), $keys);
 
         if ($provider instanceof FetchesManyInterface) {
             $found = $provider->fetchMany($type, $ids);

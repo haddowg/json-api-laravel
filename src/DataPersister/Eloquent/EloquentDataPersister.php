@@ -11,6 +11,7 @@ use haddowg\JsonApi\Exception\RemovalProhibited;
 use haddowg\JsonApi\Exception\ResourceNotFound;
 use haddowg\JsonApi\Hydrator\Relationship\ToManyRelationship;
 use haddowg\JsonApi\Hydrator\Relationship\ToOneRelationship;
+use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\AbstractFieldValue;
 use haddowg\JsonApi\Resource\Field\BelongsToMany as PivotRelation;
 use haddowg\JsonApi\Resource\Field\Date;
@@ -38,6 +39,7 @@ use haddowg\JsonApiLaravel\DataPersister\SoftDeleteCapable;
 use haddowg\JsonApiLaravel\DataPersister\TransactionalDataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
 use haddowg\JsonApiLaravel\DataPersister\WritesLinkRowsInterface;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\AlternateKeys;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\NaiveDateTimeStorage;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\StoredKey;
@@ -137,6 +139,8 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
 
     private bool $idEncodersResolved;
 
+    private readonly AlternateKeys $keys;
+
     /**
      * @param array<string, class-string<Model>> $modelByType a `type → Eloquent model FQCN` map (the SAME map the read provider uses)
      * @param string|null                        $connection  the connection name the batch transaction controls run on (null = the default connection); the per-op writes use each model's own connection
@@ -147,6 +151,11 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         $this->modelByType = $modelByType;
         $this->idEncoders = $idEncoders;
         $this->idEncodersResolved = $idEncoders !== null;
+        $this->keys = new AlternateKeys(
+            $modelByType,
+            fn(string $type): ?AbstractResource => $this->idEncoders()?->resourceFor($type),
+            $this->encoderFor(...),
+        );
     }
 
     public function supports(string $type): bool
@@ -175,8 +184,10 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         // server-generated create carries no key yet (`getKey()` is null), so it never
         // trips this — matching the in-memory witness's existence check. A model a before
         // hook already saved exists under its own key, so its row is no conflict.
-        $key = $entity->getKey();
-        if ($key !== null && !$entity->exists && $entity->newQueryWithoutScopes()->whereKey($key)->exists()) {
+        // A type whose Id reads an alternate key takes its client id there.
+        $alternate = $this->keys->column($type);
+        $key = $alternate !== null ? $entity->getAttribute($alternate) : $entity->getKey();
+        if ($key !== null && !$entity->exists && $this->keyIsTaken($entity, $key, $alternate, false)) {
             throw new ClientGeneratedIdAlreadyExists(\is_scalar($key) ? (string) $key : '');
         }
 
@@ -189,7 +200,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
         } catch (UniqueConstraintViolationException $exception) {
             // A concurrent create can take the key between the check above and the insert. An
             // entity that exists was inserted, so the violation came from a later save.
-            if ($key !== null && !$entity->exists && $this->keyIsTaken($entity, $key)) {
+            if ($key !== null && !$entity->exists && $this->keyIsTaken($entity, $key, $alternate)) {
                 throw new ClientGeneratedIdAlreadyExists(\is_scalar($key) ? (string) $key : '');
             }
 
@@ -200,14 +211,26 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     }
 
     /**
-     * Whether a row holds `$key`, after an insert under it violated a unique constraint.
-     * Inside a transaction a database such as PostgreSQL refuses the lookup, and then the
-     * violation stands as it is.
+     * Whether a row holds `$key` in its primary key, or in `$alternate` when the type's `Id`
+     * reads that alternate key. After an insert under it violated a unique constraint, inside
+     * a transaction a database such as PostgreSQL refuses the lookup, and then the violation
+     * stands as it is.
      */
-    private function keyIsTaken(Model $entity, mixed $key): bool
+    private function keyIsTaken(Model $entity, mixed $key, ?string $alternate, bool $afterViolation = true): bool
     {
+        $query = $entity->newQueryWithoutScopes();
+        if ($alternate !== null) {
+            // An alternate key matches a uuid-shaped value in either case.
+            $query->whereIn($entity->qualifyColumn($alternate), StoredIdForms::forms(null, [StoredKey::of($entity, $alternate, $key)]));
+        } else {
+            $query->whereKey($key);
+        }
+        if (!$afterViolation) {
+            return $query->exists();
+        }
+
         try {
-            return $entity->newQueryWithoutScopes()->whereKey($key)->exists();
+            return $query->exists();
         } catch (QueryException) {
             return false;
         }
@@ -396,10 +419,30 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             if ($belongsTo !== null && $parent instanceof Model) {
                 $belongsTo->associate($parent);
             } else {
-                $row->setAttribute($column, $parentKey);
+                $row->setAttribute($column, $this->foreignKeyOf($parent, $parentKey));
             }
             $row->save();
         }
+    }
+
+    /**
+     * The key a foreign key holds for `$parent`: its primary key when it is a model whose
+     * type's `Id` reads an alternate key, since `$parentKey` arrives as the value that `Id`
+     * reads, and `$parentKey` otherwise.
+     */
+    private function foreignKeyOf(object $parent, mixed $parentKey): mixed
+    {
+        if (!$parent instanceof Model) {
+            return $parentKey;
+        }
+
+        foreach (\array_keys($this->modelByType, $parent::class, true) as $type) {
+            if ($this->keys->column((string) $type) !== null) {
+                return StoredKey::keyOf($parent);
+            }
+        }
+
+        return $parentKey;
     }
 
     /**
@@ -501,7 +544,8 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
 
     /**
      * Whether linkage naming a related resource can be refused with a `404`: a related
-     * type whose ids pass an encoder, or whose key is an integer, can be sent one that names
+     * type whose ids pass an encoder, are read from an alternate key, or whose key is an
+     * integer, can be sent one that names
      * no row ({@see decodeLinkageId()}), and one whose model has global scopes may hide the
      * row ({@see assertUnscoped()}).
      *
@@ -521,7 +565,7 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
 
         foreach ($relation->relatedTypes() as $relatedType) {
             $class = $this->modelByType[$relatedType] ?? null;
-            if ($class === null || $this->encoderFor($relatedType) !== null || $this->hasIntegerKey($relatedType) || (new $class())->getGlobalScopes() !== []) {
+            if ($class === null || $this->encoderFor($relatedType) !== null || $this->keys->column($relatedType) !== null || $this->hasIntegerKey($relatedType) || (new $class())->getGlobalScopes() !== []) {
                 return true;
             }
         }
@@ -762,7 +806,14 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             $target = $this->findRelated($relation, $identifier) ?? throw new ResourceNotFound();
             $parent->setAttribute($columns->type, $columns->storedValueFor($relatedType));
             $encoder = $this->encoderFor($relatedType);
-            $parent->setAttribute($columns->id, $encoder !== null ? $encoder->encode(StoredKey::keyOf($target)) : StoredKey::keyOf($target));
+            $alternate = $this->keys->column($relatedType);
+            $parent->setAttribute($columns->id, match (true) {
+                // The pair holds the primary key unless the relation stores alternate keys.
+                $alternate !== null && $relation instanceof MorphToField && $relation->storesAlternateKeys() => StoredKey::on($target, $alternate),
+                $alternate !== null => StoredKey::keyOf($target),
+                $encoder !== null => $encoder->encode(StoredKey::keyOf($target)),
+                default => StoredKey::keyOf($target),
+            });
         }
 
     }
@@ -1555,6 +1606,15 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             return null;
         }
 
+        $alternate = $this->keys->column($relatedType);
+        if ($alternate !== null) {
+            $query = $class::query();
+            $forms = $this->keys->storedForms($relatedType, $query->getModel(), $alternate, [$identifier->id]);
+            $found = $forms === [] ? null : $query->whereIn($query->getModel()->qualifyColumn($alternate), $forms)->first();
+
+            return $found instanceof Model ? $found : null;
+        }
+
         $key = $this->storedLinkageKey($relatedType, $identifier->id);
         $forms = StoredIdForms::forms(null, [$key]);
         $found = \count($forms) > 1 ? $class::query()->whereKey($forms)->first() : $class::query()->find($key);
@@ -1574,9 +1634,16 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
     private function findAllRelated(RelationInterface $relation, array $identifiers): array
     {
         $keysByType = [];
+        $alternateIds = [];
         foreach ($identifiers as $identifier) {
             $relatedType = $this->relatedType($relation, $identifier);
             if ($identifier->id === null || !isset($this->modelByType[$relatedType])) {
+                continue;
+            }
+            // An alternate key is read by its own column, in one query per type below.
+            if ($this->keys->column($relatedType) !== null) {
+                $alternateIds[$relatedType][] = $identifier->id;
+
                 continue;
             }
 
@@ -1601,10 +1668,36 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
             }
         }
 
+        $byAlternate = [];
+        foreach ($alternateIds as $relatedType => $ids) {
+            $alternate = $this->keys->column($relatedType);
+            \assert($alternate !== null);
+            $query = $this->modelByType[$relatedType]::query();
+            $forms = $this->keys->storedForms($relatedType, $query->getModel(), $alternate, $ids);
+            foreach ($forms === [] ? [] : $query->whereIn($query->getModel()->qualifyColumn($alternate), $forms)->get() as $model) {
+                $valueKey = AlternateKeys::matchKey(StoredKey::on($model, $alternate));
+                if ($valueKey !== null) {
+                    $byAlternate[$relatedType][$valueKey] = $model;
+                }
+            }
+        }
+
         $found = [];
         foreach ($identifiers as $index => $identifier) {
             $relatedType = $this->relatedType($relation, $identifier);
             if ($identifier->id === null || !isset($this->modelByType[$relatedType])) {
+                continue;
+            }
+
+            if (isset($alternateIds[$relatedType])) {
+                $model = null;
+                foreach ($this->keys->storedForms($relatedType, new ($this->modelByType[$relatedType])(), (string) $this->keys->column($relatedType), [$identifier->id]) as $form) {
+                    $model ??= $byAlternate[$relatedType][AlternateKeys::matchKey($form) ?? ''] ?? null;
+                }
+                if ($model !== null) {
+                    $found[$index] = $model;
+                }
+
                 continue;
             }
 
@@ -1711,6 +1804,13 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      */
     private function decodeLinkageId(string $relatedType, string $id): mixed
     {
+        // An alternate key resolves to the primary key of the row holding it.
+        $alternate = $this->keys->column($relatedType);
+        $class = $this->modelByType[$relatedType] ?? null;
+        if ($alternate !== null && $class !== null) {
+            return $this->keys->keysOfWireIds($relatedType, $class::query(), $alternate, [$id])[$id] ?? throw new ResourceNotFound();
+        }
+
         $encoder = $this->encoderFor($relatedType);
         if ($encoder !== null) {
             return $encoder->decode($id) ?? throw new ResourceNotFound();
@@ -1727,10 +1827,20 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
 
     /**
      * A linkage member's wire id as the related model stores its key: decoded, then set through
-     * the key's value-object cast when it declares one.
+     * the key's value-object cast when it declares one. A type whose `Id` reads an alternate
+     * key resolves it to the primary key of the row holding it, from `$resolved` when given.
+     *
+     * @param array<string, array<string, mixed>>|null $resolved primary keys by type and wire id
+     *
+     * @throws ResourceNotFound when no row holds an alternate key
      */
-    private function storedLinkageKey(string $relatedType, string $id): mixed
+    private function storedLinkageKey(string $relatedType, string $id, ?array $resolved = null): mixed
     {
+        // An alternate key resolves to the primary key as its row stores it.
+        if ($this->keys->column($relatedType) !== null) {
+            return $resolved !== null ? ($resolved[$relatedType][$id] ?? throw new ResourceNotFound()) : $this->decodeLinkageId($relatedType, $id);
+        }
+
         $decoded = $this->decodeLinkageId($relatedType, $id);
         $class = $this->modelByType[$relatedType] ?? null;
         if ($class === null) {
@@ -1754,13 +1864,27 @@ class EloquentDataPersister extends AbstractDataPersister implements DeclaresWri
      */
     private function joinKeys(BelongsToMany $eloquentRelation, RelationInterface $relation, array $identifiers, Mode $mode): array
     {
+        // The alternate keys of each type resolve to primary keys in one query.
+        $alternateIds = [];
+        foreach ($identifiers as $identifier) {
+            $relatedType = $this->relatedType($relation, $identifier);
+            if ($identifier->id !== null && $this->keys->column($relatedType) !== null) {
+                $alternateIds[$relatedType][] = $identifier->id;
+            }
+        }
+        // A join row holds the related key the relation names, which may be the alternate key.
+        $resolved = [];
+        foreach ($alternateIds as $relatedType => $ids) {
+            $resolved[$relatedType] = $this->keys->keysOfWireIds($relatedType, $this->modelByType[$relatedType]::query(), (string) $this->keys->column($relatedType), $ids, $eloquentRelation->getRelatedKeyName());
+        }
+
         $keys = [];
         $caseless = [];
         foreach ($identifiers as $index => $identifier) {
             if ($identifier->id === null) {
                 continue;
             }
-            $keys[$index] = $this->storedLinkageKey($this->relatedType($relation, $identifier), $identifier->id);
+            $keys[$index] = $this->storedLinkageKey($this->relatedType($relation, $identifier), $identifier->id, $resolved);
             if (\is_string($keys[$index]) && StoredIdForms::isUuidLike($keys[$index])) {
                 $caseless[] = $keys[$index];
             }

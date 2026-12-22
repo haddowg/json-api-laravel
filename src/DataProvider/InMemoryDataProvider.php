@@ -27,6 +27,9 @@ use haddowg\JsonApi\Resource\Sort\InMemory\ArraySortArmInterface;
 use haddowg\JsonApi\Resource\Sort\InMemory\ArraySortHandler;
 use haddowg\JsonApi\Resource\Sort\SortByField;
 use haddowg\JsonApi\Resource\Sort\SortDirective;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\AlternateKeys;
+use haddowg\JsonApiLaravel\Server\IdEncoderResolver;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -95,8 +98,9 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
      * @param (\Closure(TModel, string): void)|null $assignId    writes a minted id onto an item; pass it to make
      *                                                            the shared store assign store-provided
      *                                                            (auto-increment) ids on an id-less create
-     * @param string                                $idColumn    the model member the cursor (keyset) page reads as the
-     *                                                            primary-key tiebreaker (via core's `Accessor`); defaults to `id`
+     * @param string|null                           $idColumn    the model member the cursor (keyset) page reads as the
+     *                                                            primary-key tiebreaker (via core's `Accessor`); defaults to the
+     *                                                            column the type's `Id` reads, `id` unless it names another
      * @param iterable<ArrayFilterArmInterface>     $filterArms  author arms for custom `FilterInterface` types (this provider
      *                                                            is hand-constructed, so arms are passed here rather than tagged)
      * @param iterable<ArraySortArmInterface>       $sortArms    author arms for custom `SortInterface` types
@@ -110,7 +114,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         iterable $items,
         ?\Closure $identify = null,
         ?\Closure $assignId = null,
-        private readonly string $idColumn = 'id',
+        private readonly ?string $idColumn = null,
         iterable $filterArms = [],
         iterable $sortArms = [],
         ?InMemorySnapshotCoordinator $coordinator = null,
@@ -123,6 +127,37 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         $this->keysetResolver = new KeysetResolver();
         $this->keyset = new InMemoryKeyset();
         $this->minter = new CursorTokenMinter(new CursorCodec());
+    }
+
+    /**
+     * The tiebreak column resolved for each resource serving the type, by object id.
+     *
+     * @var array<int, string>
+     */
+    private array $resolvedIdColumns = [];
+
+    /**
+     * The member a row's keyset tiebreak reads: the one given, else the column the type's
+     * `Id` reads, such as `identifier` for `Id::make('identifier')`, so a row with no `id`
+     * member still pages by a value unique to it. A computed id, and a type no resource
+     * declares, read `id`.
+     */
+    private function idColumn(): string
+    {
+        if ($this->idColumn !== null) {
+            return $this->idColumn;
+        }
+
+        $container = Container::getInstance();
+        $resource = $container->bound(IdEncoderResolver::class) ? $container->make(IdEncoderResolver::class)->resourceFor($this->type) : null;
+        // Resolved once per resource, since a cursor page compares rows many times.
+        $key = $resource === null ? 0 : \spl_object_id($resource);
+        if (!isset($this->resolvedIdColumns[$key])) {
+            $id = AlternateKeys::idOf($resource);
+            $this->resolvedIdColumns[$key] = $id === null || $id->column() === null || $id->rendersThroughSerializeHook() ? 'id' : $id->lookupColumn();
+        }
+
+        return $this->resolvedIdColumns[$key];
     }
 
     /**
@@ -190,7 +225,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         $rows = $this->applier->applyFilters($criteria, $this->store->all(), $this->filterHandler);
 
         // Id order, as the Eloquent provider's keyset batches read.
-        \usort($rows, fn(object $a, object $b): int => Accessor::get($a, $this->idColumn) <=> Accessor::get($b, $this->idColumn));
+        \usort($rows, fn(object $a, object $b): int => Accessor::get($a, $this->idColumn()) <=> Accessor::get($b, $this->idColumn()));
 
         // The rows are already in memory, so the batch size changes nothing here.
         yield from $rows;
@@ -598,7 +633,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
      */
     private function withPkTiebreak(CollectionCriteria $criteria): CollectionCriteria
     {
-        $tiebreak = new SortByField('__jsonapi_pk_tiebreak', $this->idColumn);
+        $tiebreak = new SortByField('__jsonapi_pk_tiebreak', $this->idColumn());
         foreach ($criteria->sorts as $sort) {
             if ($sort->key() === $tiebreak->key()) {
                 return $criteria;
@@ -696,7 +731,7 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             $criteria->queryParameters->sort,
             $criteria->sorts,
             $criteria->defaultSort,
-            $this->idColumn,
+            $this->idColumn(),
             request: $criteria->request,
         ), admitting: true);
 

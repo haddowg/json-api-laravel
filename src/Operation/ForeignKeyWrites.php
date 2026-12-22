@@ -20,10 +20,12 @@ use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterInterface;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
+use haddowg\JsonApiLaravel\DataProvider\DanglingStoredPair;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\FetchesManyInterface;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
 use haddowg\JsonApiLaravel\DataProvider\StoredIds;
+use haddowg\JsonApiLaravel\DataProvider\StoredKeyTranslation;
 
 /**
  * Writes a relation declared with a foreign key on its related rows, never the parent: the
@@ -189,6 +191,45 @@ final class ForeignKeyWrites
     {
         $relatedType = $relation->relatedTypes()[0] ?? '';
         $morph = $foreignKey->morphColumns();
+
+        // The keys owners are stored under, by type, translated to wire ids in one lookup
+        // per type whose Id reads an alternate key.
+        $stored = [];
+        foreach ($rows as $row) {
+            if ($morph !== null) {
+                try {
+                    $pair = $morph->pair($row);
+                } catch (\LogicException) {
+                    $pair = null;
+                }
+                if ($pair !== null) {
+                    $stored[$pair[0]][] = $pair[1];
+                }
+            } elseif ($foreignKey->toOne === null) {
+                $from = Accessor::get($row, $foreignKey->column);
+                if (\is_int($from) || \is_string($from) || $from instanceof \Stringable) {
+                    $stored[$type][] = $from instanceof \Stringable ? (string) $from : $from;
+                }
+            }
+        }
+        $translated = [];
+        foreach ($stored as $storedType => $keys) {
+            $translator = $this->providers->supportsType($storedType) ? $this->providers->storedKeyTranslatorFor($storedType) : null;
+            if ($translator !== null) {
+                $wireIds = [];
+                foreach ($translator->wireIdsOfStoredKeys($storedType, \array_values(\array_unique($keys))) as $key => $wireId) {
+                    $wireIds[StoredKeyTranslation::keyOf($key)] = $wireId;
+                }
+                // The lookup ignores scope, so a key it misses names no row at all.
+                foreach ($keys as $key) {
+                    if (!isset($wireIds[StoredKeyTranslation::keyOf($key)])) {
+                        throw DanglingStoredPair::for($type, $foreignKey->name, $storedType, $key);
+                    }
+                }
+                $translated[$storedType] = $wireIds;
+            }
+        }
+
         $moves = [];
         foreach ($rows as $row) {
             // A polymorphic foreign key names its owner's type and id, either form of the id.
@@ -199,7 +240,7 @@ final class ForeignKeyWrites
                     $pair = null;
                 }
                 $owner = $pair !== null && $this->providers->supportsType($pair[0])
-                    ? $this->providers->forType($pair[0])->fetchOne($pair[0], StoredIds::wireId($server, $pair[0], $pair[1]))
+                    ? $this->ownerOf($server, $pair[0], $pair[1], $translated)
                     : null;
                 $moves[] = ['memberType' => $relatedType, 'member' => $row, 'ownerType' => $owner !== null ? $pair[0] ?? null : null, 'owner' => $owner];
 
@@ -213,7 +254,7 @@ final class ForeignKeyWrites
                 $ownerType = $this->typeOf($server, $foreignKey->toOne, $from);
             } elseif ($from !== null) {
                 // A field holds a key, a value object included.
-                $from = $this->parentByKey($server, $type, $from);
+                $from = $this->parentByKey($server, $type, $from, $translated);
             }
 
             $moves[] = ['memberType' => $relatedType, 'member' => $row, 'ownerType' => \is_object($from) ? $ownerType : null, 'owner' => \is_object($from) && $ownerType !== null ? $from : null];
@@ -341,13 +382,34 @@ final class ForeignKeyWrites
 
     /**
      * The parent of `$type` stored under `$key`, the storage key or the wire id.
+     *
+     * @param array<string, array<string, string>> $translated the wire ids of stored primary keys, by type and key
      */
-    private function parentByKey(Server $server, string $type, mixed $key): ?object
+    private function parentByKey(Server $server, string $type, mixed $key, array $translated = []): ?object
     {
         if ((!\is_int($key) && !\is_string($key) && !$key instanceof \Stringable) || !$this->providers->supportsType($type)) {
             return null;
         }
 
-        return $this->providers->forType($type)->fetchOne($type, StoredIds::wireId($server, $type, $key));
+        return $this->ownerOf($server, $type, $key instanceof \Stringable ? (string) $key : $key, $translated);
+    }
+
+    /**
+     * The row of `$type` a foreign key names by `$key`, the storage key or the wire id. A type
+     * whose `Id` reads an alternate key is named by its primary key, whose wire id
+     * `$translated` holds.
+     *
+     * @param array<string, array<string, string>> $translated the wire ids of stored primary keys, by type and key
+     */
+    private function ownerOf(Server $server, string $type, string|int $key, array $translated): ?object
+    {
+        $provider = $this->providers->forType($type);
+        if (isset($translated[$type])) {
+            $wireId = $translated[$type][StoredKeyTranslation::keyOf($key)] ?? null;
+
+            return $wireId === null ? null : $provider->fetchOne($type, $wireId);
+        }
+
+        return $provider->fetchOne($type, StoredIds::wireId($server, $type, $key));
     }
 }
