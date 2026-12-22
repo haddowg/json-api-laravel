@@ -7,7 +7,6 @@ namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 use haddowg\JsonApi\Collection\Keyset\KeysetColumn;
 use haddowg\JsonApi\Pagination\CursorBoundary;
 use haddowg\JsonApi\Resource\DateTimeParser;
-use haddowg\JsonApi\Resource\Sort\KeysetSortInterface;
 use haddowg\JsonApi\Resource\Sort\UnsupportedSort;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -38,8 +37,9 @@ use Illuminate\Database\Eloquent\Model;
  * Eloquent's connection format it to the stored form — the Eloquent analogue of
  * Doctrine's DBAL-typed bind.
  *
- * A level ordered by a custom sort has no column. Its expression comes from the sort's
- * {@see EloquentKeysetSortArmInterface} and takes the column's place in both the order
+ * A level ordered by a custom sort has no column. Its expression comes from the sort itself
+ * when it is an {@see OrdersEloquentQueryBuilder}, or else from its
+ * {@see EloquentKeysetSortArmInterface}, and takes the column's place in both the order
  * and the `WHERE`, its boundary bound as {@see EloquentKeysetExpression::boundary()} says.
  */
 final class EloquentKeyset
@@ -293,7 +293,7 @@ final class EloquentKeyset
 
         $sort = $column->sort;
         \assert($sort !== null);
-        if ($this->sorts === null || !$sort instanceof KeysetSortInterface) {
+        if ($this->sorts === null) {
             throw new UnsupportedSort($sort);
         }
 

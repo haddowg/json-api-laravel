@@ -25,11 +25,17 @@ use Illuminate\Database\Eloquent\Model;
  * also document a non-scalar `filter[<key>]` parameter, and a filter becomes wholly
  * self-contained — value schema, OpenAPI shape, and execution — in one class.
  *
- * **Eloquent-only, and not portable.** It runs only on the Eloquent provider; the same
- * `filter[<key>]` key is undeclared on the in-memory provider, so a request there is a
- * clean `400` (the unrecognised-filter boundary) — never a silent non-match. A filter
- * that must run on both providers ships a portable {@see FilterInterface} plus an arm per
- * store instead.
+ * **Eloquent-only, and not portable.** It runs only on the Eloquent provider. A type served
+ * by another provider, such as the in-memory one, that declares it answers a request using it
+ * with a `500` `UnsupportedFilter`, never a silent non-match, and `jsonapi:optimize` logs a
+ * warning naming the filter and the type. A filter that must run on both providers ships a
+ * portable {@see FilterInterface} plus an arm per store instead.
+ *
+ * As a child of a {@see \haddowg\JsonApi\Resource\Filter\WhereMatches} it must need no
+ * value, so it also implements core's
+ * {@see \haddowg\JsonApi\Resource\Filter\PresenceTriggeredFilter}. The toggle reads its
+ * condition from a nested `where`, which drops any join the filter adds, so read another
+ * table through `whereHas` instead.
  *
  * Always bind the request value as a query parameter — Eloquent's `where()`/`whereIn()`
  * do this for you; only ever interpolate a validated, server-declared column into a

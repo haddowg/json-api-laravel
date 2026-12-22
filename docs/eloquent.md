@@ -523,6 +523,47 @@ applies `column = <literal>` and its value is ignored. It needs no arm of its ow
 pinned value rides core's existing value-deserializer seam, so the `Where` push-down above
 runs it unchanged.
 
+### Toggles and column comparisons: `WhereMatches` and `WhereColumn`
+
+A condition the server composes, rather than one column, is a
+[`WhereMatches`](https://github.com/haddowg/json-api/blob/main/docs/filters.md) toggle, and
+`WhereColumn` compares two columns:
+
+```php
+WhereMatches::make('remixed', [WhereColumn::make('mix', '<>', 'master')]),
+WhereMatches::make('orphaned', [WhereNull::make('album_id')]),
+WhereColumn::make('title', '>', 'name', 'afterLabel')->through('album.label'),
+```
+
+`filter[remixed]=true` keeps the rows every child matches and `filter[remixed]=false`
+every other row, so the two are always the whole collection. The provider ANDs the children
+in a nested `where` for `true`, and for `false` adds
+`CASE WHEN (<children>) THEN 1 ELSE 0 END = 0` rather than `NOT (…)`, so a row SQL can't
+decide, such as one with a null take under the comparison above, falls under `false`. The
+value is one boolean, and `true,false` is a `400`. Each child needs no value: `WhereNull`,
+`WhereNotNull`, `WhereHas`, `WhereColumn`, a filter pinned with `fixed()`, or a group of
+those, and a child may reach `->through()` a relation, which negates as its whole `EXISTS`.
+A child sits in a nested `where`, which keeps its conditions and drops any join it adds, so
+a [self-applying](#self-applying-filters-no-arm-to-register) child keeps its condition in
+the `WHERE`, through `whereHas` when it reads another table.
+
+`WhereColumn` compares two columns of the row with `whereColumn`, both named as the
+model's columns. A column naming a `belongsTo` compares its foreign key, so
+`WhereColumn::make('author', '<>', 'editor')` keeps the rows whose author and editor are
+different people, as the in-memory provider compares the related rows. With `->through()`
+the second column is read on the row a path of to-one relations reaches, the field the
+reached type declares, under the column it's stored in. The provider wraps the path in an
+`EXISTS` over the row itself, aliased `jsonapi_column_<n>`, with one `whereHas` per relation
+inside it, so each related model's global scopes apply, and the innermost query compares the
+reached column with the aliased row's. The alias keeps a path that comes back to the row's
+own table, such as `->through('album.lead')` on tracks, comparing the row it started from. A row whose
+related row a scope hides doesn't match, and a path through a relation the caller may not
+read is the `403` any filter reaching through it gets. Route registration and
+`jsonapi:optimize` refuse a path crossing a to-many or a pivot, and `jsonapi:optimize`
+refuses a compared column that isn't on the model's table, at any depth of a group. Both
+filters run on the in-memory provider too, which negates the children plainly and gives
+the same rows.
+
 Need an operator or a sort the built-ins don't cover? Author a custom `FilterInterface` /
 `SortInterface` and teach the provider to push it down via the
 [**arm seam**](#custom-filters-and-sorts-the-arm-seam) — no need to replace the whole
@@ -622,6 +663,9 @@ custom sort that does not implement `KeysetSortInterface`, or whose arm does not
 the fix. That covers the type's own collection and every to-many whose related collection pages
 by cursor. A [sort family](#sort-families) resolves its sorts per request, so a family that
 resolves to such a sort is still a `500` `UnsupportedSort` when a request uses it.
+
+A sort that builds its own expression needs no arm at all; see
+[self-applying sorts](#self-applying-sorts-orderseloquentquerybuilder).
 
 A to-many's first page that renders with its parent, through `?include` or `withData()`,
 orders by a custom sort too. A cursor-paged relation cuts it with the sort's expression,
@@ -748,6 +792,65 @@ the same text form. Register the arm like any other sort arm. The in-memory prov
 only an `ArraySortArmInterface` for page ordering, since its cursor pages read `keysetValue()`.
 The workbench's `sortCampaigns` type runs this example on both providers.
 
+### Self-applying sorts: `OrdersEloquentQueryBuilder`
+
+A sort whose order exists only in the query, such as a count from a correlated subquery or a
+`CASE` over dates, implements
+[`OrdersEloquentQueryBuilder`](https://github.com/haddowg/json-api-laravel/blob/main/src/DataProvider/Eloquent/OrdersEloquentQueryBuilder.php)
+and needs no arm. It has one method, which builds the expression from the query and a name
+unique within it:
+
+```php
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentKeysetExpression;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\OrdersEloquentQueryBuilder;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+/** @implements OrdersEloquentQueryBuilder<Model> */
+final readonly class TrackCount implements OrdersEloquentQueryBuilder
+{
+    public function key(): string { return 'trackCount'; }
+
+    public function orderExpression(Builder $query, string $name): EloquentKeysetExpression
+    {
+        return EloquentKeysetExpression::make(\sprintf(
+            'select count(*) from tracks as %1$s where %1$s.album_id = %2$s.id',
+            $name,
+            $query->getModel()->getTable(),
+        ));
+    }
+}
+```
+
+Declare it in `sorts()` like any sort. The handler checks for it before the arm registry and
+orders every kind of page by the one expression, so offset and cursor pages can't disagree:
+
+- An offset page orders by `CASE WHEN (expr) IS NULL THEN 1 ELSE 0 END` and then the
+  expression, so a null is the largest value in both directions, as on a cursor page. A sort
+  arm's offset order keeps the database's own null placement.
+- A cursor page builds the level through the keyset as it does for an arm's expression,
+  selecting it and reading each boundary row's value back from the query. A cursor-paged
+  collection declaring one passes `jsonapi:optimize`.
+- A to-many's first page, rendered through `?include` or `withData()`, selects the expression
+  in its one window query, on a numbered page as on a first cursor page, through a foreign
+  key or a pivot table.
+
+Two rules keep the expression right wherever the provider puts it. Qualify the outer row's
+columns with `$query->getModel()->getTable()`: a pivot or window query joins other tables, where
+a bare column can be ambiguous. And alias every table a subquery reads with `$name`, which is
+`jsonapi_sortexpr_<n>`: a count over the model's own table, such as how many teams a team
+mentors, would otherwise bind the outer table's name to the inner row and compare each row with
+itself, ordering every row as zero without an error. Pass values through the expression's
+bindings, never into the SQL. The provider wraps the expression in parentheses, so a subquery
+needs none of its own. `asDateTime()`, `asNaiveDateTime()` and `castUsing()` bind a cursor's
+boundary value as they do for an arm, and the value is always read from the query.
+
+It is Eloquent-only. On a type the in-memory provider serves, a request ordering by it is a
+`500` `UnsupportedSort` from core, and `jsonapi:optimize` logs a warning naming the sort and
+the type. An identified `MorphToMany` sorts its link rows in memory unless the Eloquent
+provider queries them, and the numbered first page that renders with a parent always, so
+`jsonapi:optimize` warns about such a sort in its default order too.
+
 ### Self-applying filters: no arm to register
 
 For a one-off, dependency-free Eloquent filter, skip the separate arm and put the query
@@ -771,11 +874,19 @@ The handler consults it **before** the arm registry, so it runs with no
 `EloquentFilterArmInterface` registered — the self-applying twin of the arm seam, and the
 query counterpart of the [`LaravelRules`](validation.md#native-laravel-rules-without-a-translator-laravelrules)
 validation carrier. Reach for an arm instead when the application needs injected services
-(a repository, an auth guard). Like a raw scope it is Eloquent-only — the key is undeclared
-on the in-memory provider, so a request there is a clean `400`. Bind the request value with
+(a repository, an auth guard). Like a raw scope it is Eloquent-only. On a type another
+provider serves, such as the in-memory one, a request using it is a `500`
+`UnsupportedFilter`, since nothing there can run an Eloquent query fragment, and
+`jsonapi:optimize` logs a warning naming the filter and the type. It's a warning rather than
+a failure because a custom provider may apply the filter itself. Bind the request value with
 `where(...)` (never interpolate it); only ever interpolate a validated, server-declared
 column into a `whereRaw()`. The shipped `WithTrashed`/`OnlyTrashed`
 [soft-delete filters](soft-deletes.md) are self-applying filters of exactly this shape.
+
+As a child of a [`WhereMatches`](#toggles-and-column-comparisons-wherematches-and-wherecolumn)
+it must need no value, and report itself presence-triggered through core's
+`PresenceTriggeredFilter`. The toggle reads its condition from a nested `where`, so a join it
+adds is dropped there: read another table through `whereHas` instead.
 
 > **Describe a custom filter in the OpenAPI document.** A custom `FilterInterface` with no
 > value constraints projects a plain `string` `filter[…]` parameter with a generic

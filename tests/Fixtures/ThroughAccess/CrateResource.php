@@ -12,8 +12,10 @@ use haddowg\JsonApi\Resource\Field\MorphTo;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Filter\Where;
 use haddowg\JsonApi\Resource\Filter\WhereAny;
+use haddowg\JsonApi\Resource\Filter\WhereColumn;
 use haddowg\JsonApi\Resource\Filter\WhereHas;
 use haddowg\JsonApi\Resource\Filter\WhereIdIn;
+use haddowg\JsonApi\Resource\Filter\WhereMatches;
 use haddowg\JsonApi\Resource\Filter\WhereMorph;
 use haddowg\JsonApi\Resource\Filter\WhereThrough;
 use haddowg\JsonApi\Resource\Filter\WhereThroughIn;
@@ -75,6 +77,9 @@ final class CrateResource extends AbstractResource
             Where::make('throughLedgerCode', 'code')->through('ledger'),
             Where::make('throughAuditorCode', 'code')->through('auditor'),
             WhereIdIn::make('vault'),
+            // Column comparisons reaching through a relation, on their own and in a toggle.
+            WhereColumn::make('name', '=', 'code', 'namedAsVault')->through('vault'),
+            WhereMatches::make('namedAsLedger', [WhereColumn::make('name', '=', 'code')->through('ledger')]),
         ];
     }
 

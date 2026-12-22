@@ -19,6 +19,7 @@ return new class extends Migration {
             $table->integer('base')->nullable();
             $table->integer('bonus')->nullable();
             $table->unsignedInteger('score_division_id')->nullable();
+            $table->unsignedInteger('mentor_id')->nullable();
         });
 
         Schema::create('score_divisions', function (Blueprint $table): void {

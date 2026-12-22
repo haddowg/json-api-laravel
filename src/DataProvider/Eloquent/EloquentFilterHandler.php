@@ -24,11 +24,13 @@ use haddowg\JsonApi\Resource\Filter\UnsupportedFilter;
 use haddowg\JsonApi\Resource\Filter\Where;
 use haddowg\JsonApi\Resource\Filter\WhereAll;
 use haddowg\JsonApi\Resource\Filter\WhereAny;
+use haddowg\JsonApi\Resource\Filter\WhereColumn;
 use haddowg\JsonApi\Resource\Filter\WhereDoesntHave;
 use haddowg\JsonApi\Resource\Filter\WhereHas;
 use haddowg\JsonApi\Resource\Filter\WhereIdIn;
 use haddowg\JsonApi\Resource\Filter\WhereIdNotIn;
 use haddowg\JsonApi\Resource\Filter\WhereIn;
+use haddowg\JsonApi\Resource\Filter\WhereMatches;
 use haddowg\JsonApi\Resource\Filter\WhereMorph;
 use haddowg\JsonApi\Resource\Filter\WhereNotIn;
 use haddowg\JsonApi\Resource\Filter\WhereNotNull;
@@ -82,6 +84,15 @@ use Illuminate\Support\Str;
  *   fixed-child group a canned toggle, and groups nest (a group child re-enters this
  *   dispatch). A `->fixed()` {@see Where} needs no arm of its own: its pinned value
  *   rides the existing `deserialize` seam, so the {@see Where} arm runs it unchanged.
+ * - {@see WhereMatches} is a boolean toggle over its children: `true` ANDs them, `false`
+ *   keeps every other row as `CASE WHEN (<children>) THEN 1 ELSE 0 END = 0`, so a row whose
+ *   condition SQL can't decide (a null under a comparison) falls under `false` and the two
+ *   values together are always the whole collection.
+ * - {@see WhereColumn} compares two columns of the row with `whereColumn`. With `through()`
+ *   its second column is read on the row a path of to-one relations reaches: an `EXISTS` over
+ *   the row itself under the alias `jsonapi_column_<n>`, one `whereHas` per relation inside
+ *   it, the innermost comparing the reached column with the aliased row's, so a path that
+ *   comes back to the row's own table can't bind the row's name to the row it reached.
  * - {@see WhereHas}/{@see WhereDoesntHave}, {@see WhereThrough} and
  *   {@see WhereThroughIn} are relationship-existence filters: Eloquent's
  *   `whereHas`/`whereDoesntHave` compile to a correlated `EXISTS`/`NOT EXISTS`
@@ -167,12 +178,23 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
      */
     private static int $morphIdChunk = 2000;
 
+    /**
+     * How many {@see WhereColumn} row aliases enclose the one being built, which numbers the next.
+     */
+    private static int $columnRows = 0;
+
 
     /**
      * Whether the filter being applied is the leaf of a `->through()` path whose ids core has
      * decoded through the reached type's encoder already.
      */
     private bool $decodedLeaf = false;
+
+    /**
+     * The key of the filter being applied at the top, while it is, which a refusal of a
+     * group's child names.
+     */
+    private ?string $sentKey = null;
 
     /**
      * @param iterable<EloquentFilterArmInterface<Model>>                                  $arms       author arms for custom filter types, consulted in order
@@ -239,6 +261,15 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             ));
         }
 
+        if ($this->sentKey === null) {
+            $this->sentKey = $filter->key();
+            try {
+                return $this->apply($filter, $query, $value);
+            } finally {
+                $this->sentKey = null;
+            }
+        }
+
         if ($filter instanceof FiltersThrough && $filter->throughRelations() !== null) {
             $this->through($query, $filter, $value);
 
@@ -263,6 +294,8 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             $this->startsFromRow($filter) => $this->applyOnRow($query, $filter, $value),
             // Server-composed boolean groups: recurse each child into a nested
             // where()/orWhere() closure, fanning the group's value uniformly.
+            $filter instanceof WhereMatches => $this->whereMatches($query, $filter, $value),
+            $filter instanceof WhereColumn => $this->whereColumn($query, $filter),
             $filter instanceof WhereAll => $this->whereAll($query, $filter, $value),
             $filter instanceof WhereAny => $this->whereAny($query, $filter, $value),
             $filter instanceof Where => $this->where($filter, $query, $value),
@@ -608,6 +641,136 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 });
             }
         });
+    }
+
+    /**
+     * Toggle ({@see WhereMatches}): `true` keeps the rows every child matches, `false` every
+     * other row. The children need no value, so none is passed down. The `false` side is the
+     * `CASE` form rather than `NOT`, so a condition SQL evaluates as unknown counts as not
+     * matching and its row falls under `false`.
+     *
+     * @param Builder<Model> $query
+     */
+    private function whereMatches(Builder $query, WhereMatches $filter, mixed $value): void
+    {
+        $wanted = $filter->matches($value, $this->sentKey);
+
+        /** @var Builder<Model> $condition */
+        $condition = $query->getModel()->newQueryWithoutRelationships();
+        foreach ($filter->children as $child) {
+            $condition->where(function (Builder $inner) use ($child): void {
+                $this->apply($child, $inner, null);
+            });
+        }
+
+        $base = $condition->getQuery();
+        if ($wanted) {
+            $query->getQuery()->addNestedWhereQuery($base);
+
+            return;
+        }
+
+        $sql = (string) \preg_replace('/^where\s+/i', '', $base->getGrammar()->compileWheres($base));
+        $sql === ''
+            ? $query->whereRaw('1 = 0')
+            : $query->whereRaw(\sprintf('CASE WHEN (%s) THEN 1 ELSE 0 END = 0', $sql), $base->getRawBindings()['where']);
+    }
+
+    /**
+     * Column comparison ({@see WhereColumn}): the row's first column against its second, or
+     * with a path, a `whereHas` along the path whose innermost query compares the reached
+     * column with the row's first column. A relation the filter may match no row through
+     * admits none.
+     *
+     * The path starts from the row under an alias of its own ({@see aliasedRow()}), since a
+     * hop that reaches the row's table again would otherwise bind the innermost query's
+     * reference to the row to the row it reached.
+     *
+     * @param Builder<Model> $query
+     */
+    private function whereColumn(Builder $query, WhereColumn $filter): void
+    {
+        $column = self::foreignKeyOf($query->getModel(), $filter->column);
+        $own = $this->qualify($query, $column);
+        if ($filter->throughRelations() === null) {
+            $query->whereColumn($own, $filter->operator, $this->qualify($query, self::foreignKeyOf($query->getModel(), $filter->otherColumn)));
+
+            return;
+        }
+
+        $path = $filter->resolvedThrough();
+        \assert($path !== null);
+        $reached = $filter->atLeaf()->otherColumn;
+        $compare = static function (string $own) use ($filter, $reached): \Closure {
+            return static function (Builder $related) use ($own, $filter, $reached): void {
+                $related->whereColumn($own, $filter->operator, $related->getModel()->qualifyColumn(self::foreignKeyOf($related->getModel(), $reached)));
+            };
+        };
+
+        // A join table's column stays as qualified: no to-one hop reaches the join table.
+        $row = $own === $query->getModel()->qualifyColumn($this->rowColumn($column)) ? $this->aliasedRow($query) : null;
+        if ($row === null) {
+            $this->whereHasAlong($query, $path->hops, $compare($own));
+
+            return;
+        }
+
+        self::$columnRows++;
+
+        try {
+            $this->whereHasAlong($row, $path->hops, $compare($row->getModel()->qualifyColumn($this->rowColumn($column))));
+        } finally {
+            self::$columnRows--;
+        }
+        $query->addWhereExistsQuery($row->toBase());
+    }
+
+    /**
+     * The column a {@see WhereColumn} compares for `$column` on `$model`: the foreign key of
+     * the `belongsTo` it names, so two relations compare the related rows' keys, else the
+     * column itself.
+     *
+     * @internal shared with the build-time column check
+     */
+    public static function foreignKeyOf(Model $model, string $column): string
+    {
+        return !\str_contains($column, '.') ? BelongsToLeaf::of($model, $column)?->getForeignKeyName() ?? $column : $column;
+    }
+
+    /**
+     * A query over `$query`'s row alone, its table aliased `jsonapi_column_<n>` and its model
+     * named after the alias, so the relations built from it correlate to the alias. It reads
+     * the row by its key, without the model's global scopes, which `$query` applies already.
+     * `null` when the table or the key can't be read.
+     *
+     * @param Builder<Model> $query
+     *
+     * @return Builder<Model>|null
+     */
+    private function aliasedRow(Builder $query): ?Builder
+    {
+        $outer = $query->getModel();
+        $from = $query->getQuery()->from;
+        // A model a self-relation's whereHas aliased names its alias, not its table.
+        $table = \is_string($from) ? \preg_split('/\s+as\s+/i', \trim($from))[0] ?? '' : '';
+        $key = $outer->getKeyName();
+        if ($table === '' || $key === '') {
+            return null;
+        }
+
+        $alias = 'jsonapi_column_' . self::$columnRows;
+        $model = $outer->newInstance();
+        $model->setTable($alias);
+        if ($model->getTable() !== $alias) {
+            return null;
+        }
+
+        /** @var Builder<Model> $row */
+        $row = $model->newQueryWithoutScopes();
+        $row->getQuery()->from($table, $alias);
+        $row->whereColumn($model->qualifyColumn($key), '=', $outer->getQualifiedKeyName());
+
+        return $row;
     }
 
     /**
