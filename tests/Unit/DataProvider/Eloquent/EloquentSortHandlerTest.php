@@ -39,13 +39,22 @@ final class EloquentSortHandlerTest extends EloquentTestCase
     public function itAppliesAscendingAndDescendingQualifiedColumns(): void
     {
         self::assertStringContainsString(
-            'order by "artists"."name" asc',
+            'order by CASE WHEN "artists"."name" IS NULL THEN 1 ELSE 0 END asc, "artists"."name" asc',
             $this->sql([new SortDirective(SortByField::make('name'), descending: false)]),
         );
 
         self::assertStringContainsString(
-            'order by "artists"."name" desc',
+            'order by CASE WHEN "artists"."name" IS NULL THEN 1 ELSE 0 END desc, "artists"."name" desc',
             $this->sql([new SortDirective(SortByField::make('name'), descending: true)]),
+        );
+    }
+
+    #[Test]
+    public function itOrdersTheKeyWithoutANullTest(): void
+    {
+        self::assertStringContainsString(
+            'order by "artists"."id" desc',
+            $this->sql([new SortDirective(SortByField::make('id'), descending: true)]),
         );
     }
 
@@ -54,7 +63,7 @@ final class EloquentSortHandlerTest extends EloquentTestCase
     {
         // The sort key (`createdAt`) differs from the storage column (`created_at`).
         self::assertStringContainsString(
-            'order by "artists"."created_at" asc',
+            'order by CASE WHEN "artists"."created_at" IS NULL THEN 1 ELSE 0 END asc, "artists"."created_at" asc',
             $this->sql([new SortDirective(SortByField::make('createdAt', 'created_at'), descending: false)]),
         );
     }
@@ -68,7 +77,7 @@ final class EloquentSortHandlerTest extends EloquentTestCase
         ]);
 
         self::assertStringContainsString(
-            'order by "artists"."status" asc, "artists"."name" desc',
+            'order by CASE WHEN "artists"."status" IS NULL THEN 1 ELSE 0 END asc, "artists"."status" asc, CASE WHEN "artists"."name" IS NULL THEN 1 ELSE 0 END desc, "artists"."name" desc',
             $sql,
         );
     }

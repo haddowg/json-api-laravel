@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 use haddowg\JsonApi\Collection\Keyset\KeysetColumn;
 use haddowg\JsonApi\Pagination\CursorBoundary;
 use haddowg\JsonApi\Resource\DateTimeParser;
+use haddowg\JsonApi\Resource\Sort\KeysetSortInterface;
 use haddowg\JsonApi\Resource\Sort\UnsupportedSort;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -292,7 +293,7 @@ final class EloquentKeyset
 
         $sort = $column->sort;
         \assert($sort !== null);
-        if ($this->sorts === null) {
+        if ($this->sorts === null || !$sort instanceof KeysetSortInterface) {
             throw new UnsupportedSort($sort);
         }
 

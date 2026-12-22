@@ -173,10 +173,10 @@ abstract class RelationshipQueriesConformanceTestCase extends Orchestra
         // Radiohead(1)'s albums by the NULLABLE `available_from`: album 6 (`in rainbows`) has a
         // NULL, the others 1997/2000/2001. A NULL must land in the SAME position on both
         // providers (a divergence here is exactly the null-handling impedance the referee
-        // exists to catch): asc → the NULL sorts first [6,1,3,7]; desc reverses → NULL last
-        // [7,3,1,6]. Refereed over the windowed related endpoint.
-        self::assertSame(['6', '1', '3', '7'], $this->ids($this->fetch('/api/artists/1/albums?sort=availableFrom')));
-        self::assertSame(['7', '3', '1', '6'], $this->ids($this->fetch('/api/artists/1/albums?sort=-availableFrom')));
+        // exists to catch): NULL is the largest value, so asc → the NULL sorts last [1,3,7,6];
+        // desc reverses → NULL first [6,7,3,1]. Refereed over the windowed related endpoint.
+        self::assertSame(['1', '3', '7', '6'], $this->ids($this->fetch('/api/artists/1/albums?sort=availableFrom')));
+        self::assertSame(['6', '7', '3', '1'], $this->ids($this->fetch('/api/artists/1/albums?sort=-availableFrom')));
     }
 
     // --- windowed include (relatedQuery) under the negotiated profile ----------

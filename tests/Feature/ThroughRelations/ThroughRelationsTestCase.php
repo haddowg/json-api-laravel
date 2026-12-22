@@ -246,10 +246,11 @@ abstract class ThroughRelationsTestCase extends Orchestra
     public function anOffsetPageSortsByTheReachedFieldAndNullWhereThereIsNone(): void
     {
         // Hedy's advertiser is hidden, Katherine has no campaign and Lin's has no advertiser.
-        self::assertSame(['3', '5', '6', '1', '4', '2'], $this->ids('/api/thrLeads?sort=advertiserName,name'), 'ascending');
-        self::assertSame(['2', '1', '4', '3', '5', '6'], $this->ids('/api/thrLeads?sort=-advertiserName,name'), 'descending');
-        self::assertSame(['5', '1', '4', '2', '3', '6'], $this->ids('/api/thrLeads?sort=campaignStart,name'), 'one hop');
-        self::assertSame(['1', '4', '3', '2', '6', '5'], $this->ids('/api/thrLeads?sort=-by.budget,name'), 'from a family');
+        // Null is the largest value, as on a cursor page.
+        self::assertSame(['1', '4', '2', '3', '5', '6'], $this->ids('/api/thrLeads?sort=advertiserName,name'), 'ascending');
+        self::assertSame(['3', '5', '6', '2', '1', '4'], $this->ids('/api/thrLeads?sort=-advertiserName,name'), 'descending');
+        self::assertSame(['1', '4', '2', '3', '6', '5'], $this->ids('/api/thrLeads?sort=campaignStart,name'), 'one hop');
+        self::assertSame(['5', '1', '4', '3', '2', '6'], $this->ids('/api/thrLeads?sort=-by.budget,name'), 'from a family');
     }
 
     #[Test]
@@ -266,7 +267,7 @@ abstract class ThroughRelationsTestCase extends Orchestra
     public function aSortThroughASelfReferencingRelationReadsTheOtherRow(): void
     {
         // Hedy was referred by Ada and Joan by Grace; nobody referred the others.
-        self::assertSame(['1', '2', '5', '6', '3', '4'], $this->ids('/api/thrLeads?sort=referrerName,name'), 'offset');
+        self::assertSame(['3', '4', '1', '2', '5', '6'], $this->ids('/api/thrLeads?sort=referrerName,name'), 'offset');
         self::assertSame(['3', '4', '1', '2', '5', '6'], $this->walkCursor('referrerName,name'), 'cursor');
     }
 

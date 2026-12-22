@@ -77,11 +77,11 @@ abstract class KeysetSortConformanceTestCase extends Orchestra
      * The first two pages of each relation whose first page renders with its parent: by
      * top score descending through the plain join, a pivot carrying fields and the foreign
      * key, by tier ascending through the foreign key, and by points descending on numbered
-     * pages, where a missing value comes last as both stores order it.
+     * pages, where a missing value, the largest, comes first.
      */
     private const array RENDERED_PAGES = [
         '/api/scoreLeagues/1' => ['rankedTeams' => [['5', '2'], ['4', '1']], 'rankedSlots' => [['5', '2'], ['4', '1']]],
-        '/api/scoreDivisions/1' => ['rankedTeams' => [['5', '2'], ['4', '1']], 'tieredTeams' => [['1', '6'], ['2', '5']], 'pointedTeams' => [['5', '4'], ['1', '2']]],
+        '/api/scoreDivisions/1' => ['rankedTeams' => [['5', '2'], ['4', '1']], 'tieredTeams' => [['1', '6'], ['2', '5']], 'pointedTeams' => [['3', '5'], ['4', '1']]],
     ];
 
     #[Test]

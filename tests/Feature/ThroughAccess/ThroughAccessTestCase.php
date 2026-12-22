@@ -249,13 +249,14 @@ abstract class ThroughAccessTestCase extends Orchestra
     public function aSortThroughARelationTheCallerMayNotReadIsForbidden(): void
     {
         $this->assertForbidden('ada', '/api/crates?sort=byLedgerCode');
-        self::assertSame(['2', '3', '1'], $this->orderedCrateIds('admin', 'sort=byLedgerCode,name'));
+        // A crate without a ledger code sorts last, null being the largest value.
+        self::assertSame(['1', '2', '3'], $this->orderedCrateIds('admin', 'sort=byLedgerCode,name'));
     }
 
     #[Test]
     public function aDefaultOrderReadsNullThroughAHopTheCallerMayNotRead(): void
     {
-        self::assertSame(['2', '3', '1'], $this->orderedCrateIds('admin', ''));
+        self::assertSame(['1', '2', '3'], $this->orderedCrateIds('admin', ''));
         self::assertSame(['1', '2', '3'], $this->orderedCrateIds('ada', ''));
     }
 
