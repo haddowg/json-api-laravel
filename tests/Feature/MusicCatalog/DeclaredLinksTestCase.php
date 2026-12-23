@@ -114,9 +114,9 @@ abstract class DeclaredLinksTestCase extends Orchestra
 
         // The related-only `reissues` type, the deprecated `devices` type and its opt-out of
         // the `self` link, the `accounts` singleton, the albums collection's typed meta, the
-        // albums' credits with their nested fieldset and the tracks' always-rendered playlists
-        // each carry a tier above the baseline.
-        self::assertSame(\max(GeneratorContract::BASELINE, GeneratorContract::DEPRECATION, GeneratorContract::RELATED_ONLY, GeneratorContract::SINGLETONS, GeneratorContract::TYPED_DOCUMENT_META, GeneratorContract::NESTED_FIELDSETS, GeneratorContract::RENDERED_LINKAGE, GeneratorContract::SELF_LINK_OPT_OUT), $this->at($doc, 'info', 'x-generator', 'contract'));
+        // albums' credits with their nested fieldset, the tracks' always-rendered playlists and the
+        // playlists' default `public` each carry a tier above the baseline.
+        self::assertSame(\max(GeneratorContract::BASELINE, GeneratorContract::DEPRECATION, GeneratorContract::RELATED_ONLY, GeneratorContract::SINGLETONS, GeneratorContract::TYPED_DOCUMENT_META, GeneratorContract::NESTED_FIELDSETS, GeneratorContract::RENDERED_LINKAGE, GeneratorContract::SELF_LINK_OPT_OUT, GeneratorContract::FIELD_DEFAULTS), $this->at($doc, 'info', 'x-generator', 'contract'));
 
         foreach (['AlbumsResourceLinks', 'TracksResourceLinks'] as $name) {
             self::assertSame(['$ref' => '#/components/schemas/ResourceLinks'], $this->at($doc, 'components', 'schemas', $name, 'allOf', 0), $name);

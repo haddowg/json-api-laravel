@@ -276,6 +276,23 @@ required `title` on every write, is one:
 Slug::make('slug')->readOnly()->guaranteed(),
 ```
 
+## Defaults on create
+
+`default()` declares what a create stores for an attribute the request leaves out. The
+example's playlists are private unless the client says otherwise:
+
+```php
+Boolean::make('public')->default(false),
+```
+
+The value is in the request before validation, so its rules, your `Before*` listeners and the
+model all see it, and a date goes through the same storage-zone conversion as a sent one. An
+atomic `add` and an action's document input take it too. It is `default` in the create schema
+only, and a `PATCH` never applies it. Declaring it here means the model's `$attributes` and
+the column needn't agree with the document, since every API create sends a value. Core's
+[fields](https://github.com/haddowg/json-api/blob/main/docs/fields.md#default-on-create-default)
+covers which fields take one.
+
 ## Sparse-by-default fields
 
 For a field that *is* part of the type but is **too expensive to render every time**, mark it

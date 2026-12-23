@@ -408,7 +408,7 @@ final readonly class ActionInvoker
             ? $handler->newInput($body)
             : $this->persisters->forType($inputType)->instantiate($inputType);
 
-        $this->validate($server, $inputType, $body, $instance);
+        $body = $this->validate($server, $inputType, $body, $instance);
 
         if ($handler instanceof ActionInputFactoryInterface) {
             [$instance, $body] = $this->fillUnguarded($server, $inputType, $instance, $body);
@@ -661,17 +661,21 @@ final readonly class ActionInvoker
      * A bare serializer/hydrator pair declares none, so there is nothing to validate —
      * exactly the CrudOperationHandler idiom. A `PATCH` validates in the update context and
      * anything else in the create context, as the hydrator picks.
+     *
+     * Returns the document with the input type's create defaults filled in: the input is a
+     * fresh instance whatever the method, and its schema is the create one.
      */
-    private function validate(Server $server, string $inputType, JsonApiRequestInterface $body, object $instance): void
+    private function validate(Server $server, string $inputType, JsonApiRequestInterface $body, object $instance): JsonApiRequestInterface
     {
         $resource = $this->types->resourceFor($server, $inputType);
         if ($resource === null) {
-            return;
+            return $body;
         }
 
         $creating = $body->getMethod() !== 'PATCH';
         ReadOnlyAttributes::reject($server, $resource, $body, $creating);
         ReadOnlyRelationships::reject($server, $resource, $body, $creating);
+        $body = $resource->withCreateDefaults($body);
         $this->validator->validate($resource, $body, $creating, subject: $instance);
 
         // Each relationship the input carries is checked as a resource write checks it: its
@@ -692,6 +696,8 @@ final readonly class ActionInvoker
             }
             $this->validator->validateRelationshipLinkage($relation, $linkage, Mode::Replace, [], $body, embeddedRelationName: $name, resolveResource: $resolveResource);
         }
+
+        return $body;
     }
 
     /**
