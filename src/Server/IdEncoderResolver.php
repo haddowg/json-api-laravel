@@ -7,6 +7,9 @@ namespace haddowg\JsonApiLaravel\Server;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\IdEncoderInterface;
+use haddowg\JsonApi\Resource\Field\RelationInterface;
+use haddowg\JsonApi\Server\Server;
+use haddowg\JsonApiLaravel\DataProvider\InverseRelations;
 use haddowg\JsonApiLaravel\Discovery\Discovery;
 use haddowg\JsonApiLaravel\Discovery\ResourceDescriptor;
 
@@ -52,12 +55,22 @@ final class IdEncoderResolver
     private string $server = ServerRegistry::DEFAULT_SERVER;
 
     /**
-     * @param \Closure(class-string): object $resolver the container resolver resources are constructed through
+     * @param \Closure(class-string): object        $resolver the container resolver resources are constructed through
+     * @param (\Closure(string): Server)|null      $servers  the configured server of a name
      */
     public function __construct(
         private readonly Discovery $discovery,
         private readonly \Closure $resolver,
+        private readonly ?\Closure $servers = null,
     ) {}
+
+    /**
+     * The server later lookups read, or `null` when none can be built here.
+     */
+    public function boundServer(): ?Server
+    {
+        return $this->servers !== null ? ($this->servers)($this->server) : null;
+    }
 
     /**
      * Sets the server whose resource classes later lookups read; null is `default`.
@@ -107,6 +120,27 @@ final class IdEncoderResolver
         return null;
     }
 
+    /**
+     * `$resource`, or when it declares a relation with `inverseOf()` the instance `$server`
+     * serves its type through, whose relations are bound to their forward relations there.
+     */
+    private function bound(AbstractResource $resource, string $server): AbstractResource
+    {
+        if ($this->servers === null) {
+            return $resource;
+        }
+
+        foreach ($resource->allFields() as $field) {
+            if ($field instanceof RelationInterface && InverseRelations::reads($field)) {
+                $serving = ($this->servers)($server);
+
+                return $serving->hasResourceFor($resource::$type) ? $serving->resourceFor($resource::$type) : $resource;
+            }
+        }
+
+        return $resource;
+    }
+
     private function resolveResource(string $type, string $server): ?AbstractResource
     {
         $candidates = \array_filter($this->discovery->resources(), static fn(ResourceDescriptor $descriptor): bool => $descriptor->type === $type);
@@ -115,7 +149,7 @@ final class IdEncoderResolver
         foreach ($own !== [] ? $own : $candidates as $descriptor) {
             $resource = ($this->resolver)($descriptor->class);
 
-            return $resource instanceof AbstractResource ? $resource : null;
+            return $resource instanceof AbstractResource ? $this->bound($resource, $server) : null;
         }
 
         return null;

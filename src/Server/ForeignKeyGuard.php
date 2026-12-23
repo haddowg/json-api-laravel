@@ -17,6 +17,7 @@ use haddowg\JsonApiLaravel\DataPersister\WritesForeignKeysInterface;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
+use haddowg\JsonApiLaravel\DataProvider\InverseRelations;
 use haddowg\JsonApiLaravel\DataProvider\ReadsByForeignKeyInterface;
 use haddowg\JsonApiLaravel\Operation\ForeignKeyWrites;
 use Illuminate\Database\Eloquent\Model;
@@ -155,7 +156,8 @@ final class ForeignKeyGuard
      */
     private function checkUnkeyed(DataProviderRegistry $providers, string $type, RelationInterface $relation, string $relatedType, ?\Closure $unread): void
     {
-        if (!$relation instanceof HasMany || self::servedByModel($providers, $type)) {
+        // An inverse is read from its link rows, which InverseRelationGuard checks.
+        if (!$relation instanceof HasMany || InverseRelations::reads($relation) || self::servedByModel($providers, $type)) {
             return;
         }
 

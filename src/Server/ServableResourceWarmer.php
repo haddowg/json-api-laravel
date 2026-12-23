@@ -36,6 +36,7 @@ use haddowg\JsonApi\Serializer\RelationFilterDefaultsValidator;
 use haddowg\JsonApi\Serializer\RelationOrderValidator;
 use haddowg\JsonApiLaravel\Action\ActionRegistry;
 use haddowg\JsonApiLaravel\Action\ActionScope;
+use haddowg\JsonApiLaravel\Authorization\Authorizer;
 use haddowg\JsonApiLaravel\DataPersister\DataPersisterRegistry;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\AlternateKeys;
@@ -43,6 +44,7 @@ use haddowg\JsonApiLaravel\DataProvider\Eloquent\AppliesToEloquentQueryBuilder;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentFilterHandler;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\OrdersEloquentQueryBuilder;
+use haddowg\JsonApiLaravel\DataProvider\InverseRelations;
 use haddowg\JsonApiLaravel\DataProvider\KeysCursorSortsInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotRowRelationRouter;
 use haddowg\JsonApiLaravel\DataProvider\Polymorphism;
@@ -51,6 +53,7 @@ use haddowg\JsonApiLaravel\OpenApi\Metadata\MetadataSource;
 use haddowg\JsonApiLaravel\Operation\DocumentMetaResolver;
 use haddowg\JsonApiLaravel\Operation\Operation;
 use haddowg\JsonApiLaravel\Operation\RequestMetaResolver;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Psr\Log\LoggerInterface;
 
@@ -121,6 +124,10 @@ use Psr\Log\LoggerInterface;
  *  - **A relation must reach its rows.** A foreign key holds the parent's id and its related
  *    type's provider and persister use it, and a to-many of a parent no model serves into a
  *    type with global scopes declares a foreign key or `extractUsing()` ({@see ForeignKeyGuard}).
+ *  - **An inverse relation must have link rows to read.** One declared with `inverseOf()` names
+ *    a relation with declared link-row fields on the same server, Eloquent can join its owners,
+ *    and it declares a read rule of its own when that relation has one
+ *    ({@see InverseRelationGuard}). A type that fails this is checked no further.
  *  - **A filter's traversal path must resolve.** A `WhereThrough` or `WhereThroughIn`
  *    path ending on a polymorphic relation has no single id to compare
  *    ({@see FilterPathGuard}), a relation's scoped filters included.
@@ -168,6 +175,7 @@ final class ServableResourceWarmer
         private readonly array $serverNames,
         private readonly ?ActionRegistry $actions = null,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?Authorizer $authorizer = null,
     ) {}
 
     /**
@@ -195,6 +203,10 @@ final class ServableResourceWarmer
                     continue;
                 }
 
+                // The checks below read the rows an inverse relation is bound to.
+                if (!$this->guardInverseRelations($serverName, $type, $problems)) {
+                    continue;
+                }
                 $this->guardServability($type, $descriptor->operations, $problems);
                 $this->guardExactlyOneId($serverName, $type, $problems);
                 $this->guardPolymorphicDiscrimination($serverName, $type, $problems);
@@ -385,6 +397,37 @@ final class ServableResourceWarmer
         }
 
         return false;
+    }
+
+    /**
+     * Reports a relation declared with `inverseOf()` that can't be read, or that shows what its
+     * forward relation restricts without saying so ({@see InverseRelationGuard}), and says
+     * whether there was none. Route registration makes the same check, but a cached route table
+     * skips it.
+     *
+     * @param list<string> $problems
+     */
+    private function guardInverseRelations(string $serverName, string $type, array &$problems): bool
+    {
+        $server = $this->servers->get($serverName);
+        $resource = $this->types->resourceFor($server, $type);
+        if ($resource === null) {
+            return true;
+        }
+
+        try {
+            (new InverseRelationGuard(
+                fn(): DataProviderRegistry => $this->providers,
+                fn(): DataPersisterRegistry => $this->persisters,
+                fn(): Authorizer => $this->authorizer ?? Container::getInstance()->make(Authorizer::class),
+            ))->check($server, $serverName, $type, $resource);
+        } catch (\LogicException $e) {
+            $problems[] = $e->getMessage();
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -1088,6 +1131,11 @@ final class ServableResourceWarmer
 
             // A queried relation's closure reads its members; the model never holds them.
             if ($relation instanceof MorphToMany && $relation->isQueried()) {
+                continue;
+            }
+
+            // An inverse is read from another type's link rows, whatever methods the model has.
+            if (InverseRelations::reads($relation)) {
                 continue;
             }
 

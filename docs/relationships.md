@@ -1168,8 +1168,10 @@ MorphToMany::make('items', ['notes', 'photos'])
 parent, or an attribute holding the parent's key, and `type` and `id` the attributes holding
 each member's stored type and key. A `belongsTo` or an attribute identifies exactly one owning
 type, so the rows of one table can't be shared by several owner types that way. A link table
-several owner types share needs Eloquent's own `morphToMany` or `morphedByMany` instead. `storedAs()` names the parent's relation core reads the rows
-from in memory.
+several owner types share needs Eloquent's own `morphToMany` or `morphedByMany` instead.
+`storedAs()` names the parent's relation core reads the rows from in memory. To read the rows
+from the member's end, declare the relation back with
+[`inverseOf()`](#listing-the-owners-of-link-rows-with-inverseof).
 
 Each identifier renders its readable fields as `meta.pivot`, in the relationship document, in
 the linkage of a resource document and on each resource of the related page. Both endpoints
@@ -1228,6 +1230,60 @@ served in memory on every provider: each read loads all of a parent's rows throu
 sorts, a default order or a count, or is paged. Its writes still go through `fillUsing()`, and
 once the hook has run, each member's `meta.pivot` values are written onto its row: an Eloquent
 row is saved, and any other row is set in place.
+
+#### Listing the owners of link rows with `inverseOf()`
+
+`inverseOf()` reads the rows of an `identifiedByRows()` relation from the other end: the
+playlists that hold a track, where `items` lists what a playlist holds.
+
+```php
+// PlaylistResource
+MorphToMany::make('items', ['tracks', 'episodes'])
+    ->through(PlaylistItem::class)
+    ->identifiedByRows(owner: 'playlist', type: 'item_type', id: 'item_id')
+    ->fields(Integer::make('position'), DateTime::make('addedAt')->storedAs('added_at')->readOnly())
+    ->positionedBy('position'),
+
+// TrackResource
+BelongsToMany::make('playlists', 'playlists')->inverseOf('items'),
+```
+
+`GET /tracks/7/playlists` and `GET /tracks/7/relationships/playlists` list those playlists. The
+relation can be included, counted, paged by offset or cursor, queried with `relatedQuery` and
+crossed by `WhereHas`, `WhereDoesntHave` and `->through()`. Each member carries the `meta.pivot`
+that `/playlists/{id}/items` shows for the same row. Core's
+[relations guide](https://github.com/haddowg/json-api/blob/main/docs/relations.md#listing-the-owners-of-link-rows-with-inverseof)
+lists what the relation takes from `items`, which rows count and what is refused. In Laravel:
+
+- **Model.** The `Track` model needs no method. One named `playlists()` is ignored. The row
+  model's `owner` must be a `belongsTo`; an attribute holding the owner's key, or a `morphTo`,
+  is enough for `items` but not for the inverse.
+- **Scope.** The global scopes of the playlist model, soft deletes included, or the playlists'
+  own provider narrow the members before the page is cut and the total counted. A playlist the
+  caller can't see is missing from linkage, includes, counts and filter matches alike. Global
+  scopes on the row model apply too.
+- **Permission.** The track's gates and the playlists' `viewAny` apply, as for any to-many. A
+  `security(read:)` on the inverse, or a `viewPlaylists` method on the track's policy, replaces
+  `viewAny` and is checked against the track. When `items` has a read permission, by
+  `security(read:)`, a `viewItems` method on the playlist's policy or a Gate ability of that
+  name, boot and `jsonapi:optimize` fail until the inverse declares `security(read:)` itself. A
+  `viewPlaylists` method alone doesn't satisfy that check, so name it with
+  `->security(read: 'viewPlaylists')`.
+- **Writes.** It is read-only. The relationship endpoint and an atomic operation answer `403`,
+  and a create or update that sends it is handled as for any other read-only relation.
+- **Loading.** The track never holds the members, so the relation renders links only until it is
+  included or declared `withData()`.
+- **Providers.** The provider of the owner type, `playlists` here, reads the rows. The in-memory
+  provider scans the owners' rows, and answers a pivot filter or sort with a `400`.
+
+[eloquent.md](eloquent.md#the-owners-of-link-rows-inverseof) has the queries.
+
+**Or a native `morphToMany`.** A model can still declare `morphToMany()` and serve it as a plain
+`BelongsToMany`. Prefer that when one link table is shared by several owner types, when clients
+must write the relation from both ends, or when the forward side isn't declared with
+`identifiedByRows()`. It repeats the table and columns on the model, matches the alias the morph
+map gives and the key exactly as stored, and lists an owner once per row. Prefer `inverseOf()`
+when `identifiedByRows()` already describes the rows and reading back is enough.
 
 #### Members a closure queries with `queriedBy()`
 

@@ -35,7 +35,8 @@ final class PivotSideGuard
     {
         $providers = null;
         foreach ($resource->allFields() as $relation) {
-            if (!$relation instanceof BelongsToMany || ($relation->pivotParentSide() === null && $relation->pivotRelatedSide() === null)) {
+            // An inverse reads its sides from the link-row fields, which InverseRelationGuard checks.
+            if (!$relation instanceof BelongsToMany || $relation->isInverse() || ($relation->pivotParentSide() === null && $relation->pivotRelatedSide() === null)) {
                 continue;
             }
 

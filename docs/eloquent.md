@@ -148,6 +148,7 @@ declare, and the provider translates:
 | `Range::make('rating', 'average_rating')` | a `>=`/`<=` bound pair |
 | `DateRange::make('releasedAt', 'released_at')` | a datetime bound pair, in the app timezone (see [below](#date-times-and-the-app-timezone)) |
 | `WhereHas::make('tracks')` | `whereHas('tracks')` (relationship existence) |
+| `WhereHas::make('inPlaylist', 'playlists')` on a relation declared with `inverseOf()` | one `EXISTS` over the owners joined to their link rows, whose type column holds a stored value of the outer type and whose id column its key (see [below](#the-owners-of-link-rows-inverseof)) |
 | any of these with `->through('campaign.advertiser')` | one nested `whereHas` per relation of the path, with the filter's own translation on the innermost (see [below](#filters-reaching-through-relations-through)) |
 | `WhereThrough::make('artist.name')` (deprecated) | a dotted-path correlated `EXISTS` |
 | `WhereThroughIn::make('label', 'artist.label')` (deprecated) | one correlated `EXISTS` over the path with a `whereIn` at the leaf |
@@ -323,7 +324,7 @@ The rest of the path goes on from the pivot row.
 
 `jsonapi:optimize` refuses a `pivot` after any relation the provider reads no pivot rows of: one
 that isn't a `belongsToMany` with stored pivot fields, a `morphToMany` included, since its link
-rows aren't walked by a path yet. It also refuses a mid-path `pivot` whose members a provider
+rows aren't walked by a path yet, and any relation declared with `inverseOf()`. It also refuses a mid-path `pivot` whose members a provider
 other than Eloquent scopes, and a leaf after `pivot` that is no column of the join table.
 
 A sort takes only a leading `pivot`. Ending there, it orders by the join table's column; going
@@ -1317,6 +1318,40 @@ standard window functions. Every first-party Laravel driver has window functions
 portability rationale does not transfer. The in-memory witness runs core's `WindowExecutor`
 with the same id tiebreak, so the conformance suite referees SQL vs PHP windowing on every
 run.
+
+## The owners of link rows (`inverseOf()`)
+
+A `BelongsToMany` declared with
+[`inverseOf()`](relationships.md#listing-the-owners-of-link-rows-with-inverseof) runs the same
+queries as a native `belongsToMany`, with the link-row table as the join table. For the tracks
+of one page the keys come from
+
+```sql
+select playlists.id, playlist_items.* from playlists
+inner join playlist_items on playlists.id = playlist_items.playlist_id
+where playlist_items.id in (
+    select min(playlist_items.id) from playlist_items
+    where playlist_items.item_type in ('track') and playlist_items.item_id in ('1', '2', '3')
+    group by playlist_items.playlist_id, playlist_items.item_id
+)
+```
+
+with the playlist model's global scopes, the filters, the sorts and the page in the same
+statement, however many tracks the page holds. A second query loads the playlists. The subquery
+keeps the row with the least key of each pair, so a playlist linking a track twice is listed and
+counted once, and pivot filters and sorts read only that row. An index on the type and id
+columns serves it, and one starting with the owner column serves the join.
+
+The type column is compared with every stored value the `typeMap` gives the member's type. The
+[morph map](#polymorphic-relations-and-the-morph-map) plays no part. The id column is compared
+with every form of the member's key: the key, either case of a UUID, and the wire id of a type
+with an encoder, or the alternate key when the forward relation declares `storesAlternateKeys()`.
+
+A filter crossing the relation is one correlated `EXISTS` over the same join. For a member type
+with a custom id encoder or a [value-object key](#keys-behind-casts), one query first reads the
+distinct ids the rows hold, and the filter also matches those stored in another form. If a table
+holds mostly wire ids, every distinct one adds a comparison to the filter, so store the key in a
+table you filter through.
 
 ## Polymorphic relations and the morph map
 

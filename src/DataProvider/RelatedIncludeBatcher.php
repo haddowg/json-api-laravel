@@ -405,9 +405,9 @@ final class RelatedIncludeBatcher
                     continue;
                 }
 
-                // The model never holds a relation read through a foreign key, so one whose
-                // linkage doesn't render has nothing to load.
-                if ($this->foreignKeys->reads($relation)) {
+                // The model never holds a relation read through a foreign key or another type's
+                // link rows, so one whose linkage doesn't render has nothing to load.
+                if ($this->foreignKeys->reads($relation) || InverseRelations::reads($relation)) {
                     continue;
                 }
             }
@@ -846,6 +846,7 @@ final class RelatedIncludeBatcher
                     || (($relation->isToMany() || ($this->toOne !== null && Polymorphism::isMonomorphic($relation)))
                         && $this->providers->relatesToScopedType($type, $relation))
                     || $this->foreignKeys->reads($relation)
+                    || InverseRelations::reads($relation)
                     || IdentifiedMorphTargets::identifies($relation)
                     || IdentifiedMorphMembers::identifies($relation);
                 foreach ($relation->relatedTypes() as $relatedType) {

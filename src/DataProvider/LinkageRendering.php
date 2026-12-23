@@ -26,6 +26,11 @@ final class LinkageRendering
             return true;
         }
 
+        // No parent holds an inverse relation, so a lazy one waits for an include.
+        if (InverseRelations::reads($relation)) {
+            return false;
+        }
+
         $loadState = $server->relationshipLoadState();
         if ($loadState instanceof ProviderReadLoadState) {
             return $loadState->isLoadedOnModel($entity, $relation);

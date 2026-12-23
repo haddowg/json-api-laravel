@@ -8,6 +8,7 @@ use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\Field\BelongsToMany;
 use haddowg\JsonApi\Resource\Field\IdEncoderInterface;
 use haddowg\JsonApi\Resource\ResourceMeta;
+use haddowg\JsonApi\Schema\Relationship\IdentifiedMember;
 use haddowg\JsonApi\Serializer\RendersResourceMetaInterface;
 use haddowg\JsonApi\Serializer\SerializerInterface;
 
@@ -33,8 +34,9 @@ use haddowg\JsonApi\Serializer\SerializerInterface;
  * the inner meta unchanged, so `meta.pivot` is Eloquent-only.
  *
  * A member's `meta.pivot` carries exactly core's
- * {@see BelongsToMany::readablePivotFieldsFor()} for the request and that member: a field
- * hidden or write-only for it (its `hidden(when:)` predicate receives the member) stays out,
+ * {@see BelongsToMany::readablePivotFieldsBetween()} for the request, the parent and that member: a
+ * field hidden or write-only for it (its `hidden(when:)` predicate receives the member, or on an
+ * inverse relation the parent, which is the forward relation's member) stays out,
  * and every other field renders, `null` when the join row holds no value, which is what the
  * response pivot schema's `required` promises. The map itself keeps write-only values,
  * because the validator reads them when it merges a partial pivot update.
@@ -127,11 +129,24 @@ final class PivotMetaSerializer extends AbstractPivotParentSerializer
             return $meta;
         }
 
+        // An inverse relation renders the values the forward one renders for the same row.
+        if ($this->relation->isInverse()) {
+            $row = [];
+            foreach ($this->relation->storedPivotFields() as $field) {
+                $row[$field->column() ?? $field->name()] = $pivot[$field->name()] ?? null;
+            }
+            $member = new IdentifiedMember($this->relation->relatedTypes()[0], $id, \is_object($object) ? $object : null, $row);
+            $values = $this->relation->pivotValues($member, $this->parent, $request, $this->outputTimezone);
+            $meta['pivot'] = $values === [] ? new \stdClass() : $values;
+
+            return $meta;
+        }
+
         $values = $this->parent !== null
             ? [...($pivot ?? []), ...$this->relation->hookedPivotValues($this->parent, $object, $pivot ?? [], $request, $this->outputTimezone)]
             : ($pivot ?? []);
         $readable = [];
-        foreach ($this->relation->readablePivotFieldsFor($request, $object) as $field) {
+        foreach ($this->relation->readablePivotFieldsBetween($request, $this->parent, $object) as $field) {
             if ($stored || BelongsToMany::isComputedPivotField($field)) {
                 $readable[$field->name()] = $values[$field->name()] ?? null;
             }

@@ -197,6 +197,18 @@ final class DataProviderRegistry
     }
 
     /**
+     * The provider that batches and counts `$relation` for `$parentType` parents when no
+     * scoping provider does: the parents' own, which reads the relation off them, or the owner
+     * type's for a relation declared with `inverseOf()`, which no parent holds.
+     *
+     * @return DataProviderInterface<object>
+     */
+    public function relationProviderFor(string $parentType, RelationInterface $relation): DataProviderInterface
+    {
+        return $this->forType(InverseRelations::reads($relation) ? $relation->relatedTypes()[0] : $parentType);
+    }
+
+    /**
      * Whether any type `$relation` can relate to is served by a {@see scopedRelatedProvider()}
      * for a `$parentType` parent.
      */
@@ -222,7 +234,7 @@ final class DataProviderRegistry
     public function readsOffModel(string $parentType, RelationInterface $relation): bool
     {
         $relatedTypes = $relation->relatedTypes();
-        if (!$relation->isToMany() || \count($relatedTypes) !== 1 || ForeignKey::nameOf($relation) !== null
+        if (!$relation->isToMany() || \count($relatedTypes) !== 1 || ForeignKey::nameOf($relation) !== null || InverseRelations::reads($relation)
             || !$this->supportsType($relatedTypes[0])) {
             return false;
         }
@@ -264,7 +276,7 @@ final class DataProviderRegistry
         \Closure $wireIdOf,
     ): RelatedBatch {
         $relatedType = $relation->relatedTypes()[0] ?? $parentType;
-        $reader = $this->scopedRelatedProvider($parentType, $relatedType) ?? $this->forType($parentType);
+        $reader = $this->scopedRelatedProvider($parentType, $relatedType) ?? $this->relationProviderFor($parentType, $relation);
         $batch = $reader->fetchRelatedCollectionBatch($parentType, $parents, $relation, $criteria, $request);
 
         // A parent the batch leaves out is read as its related endpoint reads it: by the related

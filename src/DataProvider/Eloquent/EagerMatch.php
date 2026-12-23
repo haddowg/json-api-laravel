@@ -54,6 +54,11 @@ final class EagerMatch
      */
     private static function align(Relation $eager, array $models, EloquentCollection $results): void
     {
+        if ($eager instanceof InverseLinkRowRelation) {
+            // It matches every form of a key itself.
+            return;
+        }
+
         if ($eager instanceof BelongsToMany) {
             $parentKey = $eager->getParentKeyName();
             $held = $eager->getForeignPivotKeyName();

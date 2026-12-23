@@ -14,7 +14,9 @@ use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Resource\Filter\FilterInterface;
 use haddowg\JsonApi\Resource\Filter\RelationHop;
 use haddowg\JsonApi\Resource\Filter\ThroughPathResolver;
+use haddowg\JsonApi\Resource\Filter\WhereDoesntHave;
 use haddowg\JsonApi\Resource\Filter\WhereGroup;
+use haddowg\JsonApi\Resource\Filter\WhereHas;
 use haddowg\JsonApi\Resource\Filter\WhereIdIn;
 use haddowg\JsonApi\Resource\Filter\WhereIdNotIn;
 use haddowg\JsonApi\Resource\SerializerResolverInterface;
@@ -132,6 +134,21 @@ final class ThroughPathGuard
                 continue;
             }
 
+            $inverse = $item instanceof WhereHas || $item instanceof WhereDoesntHave ? self::inverseStoredAs($item->relationship, $paths) : null;
+            $why = $inverse !== null && (!$item instanceof ReachesThrough || $item->throughRelations() === null) ? $this->whyNotInverse($runsOn, $inverse) : null;
+            if ($why !== null) {
+                $problems[] = \sprintf(
+                    'The JSON:API resource for type "%s" on server "%s" declares the filter "%s" over the inverse relation "%s", which the Eloquent provider cannot run: %s',
+                    $type,
+                    $serverName,
+                    $item->key(),
+                    $inverse->name(),
+                    $why,
+                );
+
+                continue;
+            }
+
             // An id filter keyed by a relation reaches through it once resolved.
             if (!$item instanceof ReachesThrough || ($item->throughRelations() === null && !$item instanceof WhereIdIn && !$item instanceof WhereIdNotIn)) {
                 continue;
@@ -203,6 +220,21 @@ final class ThroughPathGuard
                 continue;
             }
 
+            // An inverse relation is an EXISTS over its link rows, and no method of the model. Core
+            // refuses a sort through one.
+            if ($hop->relation instanceof BelongsToMany && $hop->relation->isInverse()) {
+                $why = $this->whyNotInverse($parentType, $hop->relation);
+                if ($why !== null) {
+                    return $why;
+                }
+                $parentType = $hop->relatedType();
+                $ownerModel = $this->modelFor($parentType);
+                \assert($ownerModel !== null);
+                $model = new $ownerModel();
+
+                continue;
+            }
+
             $method = $hop->storage();
             $relation = \method_exists($model, $method) ? $model->{$method}() : null;
             if (!$relation instanceof Relation) {
@@ -227,6 +259,9 @@ final class ThroughPathGuard
         $leafRelation = $path->leafRelation();
         if ($leafRelation !== null && ForeignKey::nameOf($leafRelation) !== null) {
             return $sort ? \sprintf('"%s" is read through a foreign key, which an Eloquent sort cannot join to read a row by.', $leafRelation->name()) : null;
+        }
+        if ($leafRelation instanceof BelongsToMany && $leafRelation->isInverse()) {
+            return $this->whyNotInverse($parentType, $leafRelation);
         }
         if ($leafRelation !== null) {
             $method = $leafRelation->column() ?? $leafRelation->name();
@@ -254,6 +289,37 @@ final class ThroughPathGuard
         return $row !== null
             ? \sprintf('"%s" is not a column of the pivot table "%s" that "%s" joins through.', $column, $model->getTable(), $path->hops[\count($path->hops) - 1]->relation->name())
             : \sprintf('"%s" is not a column of %s\'s table "%s".', $column, $model::class, $model->getTable());
+    }
+
+    /**
+     * The inverse relation a relationship filter names by its storage name, or `null`.
+     */
+    private static function inverseStoredAs(string $relationship, FilterPaths $paths): ?BelongsToMany
+    {
+        foreach ($paths->fields() as $field) {
+            if ($field instanceof RelationInterface && ($field->column() ?? $field->name()) === $relationship) {
+                return $field instanceof BelongsToMany && $field->isInverse() ? $field : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Why the Eloquent provider can't test the owners an inverse `$relation` of `$parentType`
+     * lists, or null when it can: they must be ones an Eloquent model serves and no other
+     * provider scopes, since the `EXISTS` applies only that model's global scopes.
+     */
+    private function whyNotInverse(string $parentType, BelongsToMany $relation): ?string
+    {
+        $ownerType = $relation->relatedTypes()[0];
+        if ($this->providers->scopedRelatedProvider($parentType, $ownerType) !== null) {
+            return \sprintf('the type "%s" is scoped by a provider other than Eloquent, whose scope an Eloquent query cannot apply to the rows it reaches.', $ownerType);
+        }
+
+        return $this->modelFor($ownerType) === null
+            ? \sprintf('the relation "%s" reaches the type "%s", which no Eloquent model serves.', $relation->name(), $ownerType)
+            : null;
     }
 
     /**
