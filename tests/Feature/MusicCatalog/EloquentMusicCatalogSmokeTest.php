@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\Tests\Feature\MusicCatalog;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Tests\Support\PinsCatalogClock;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Workbench\App\MusicCatalog\Providers\MusicCatalogEloquentServiceProvider;
 use Workbench\App\MusicCatalog\Support\Fixtures;
 use Workbench\Database\Seeders\McCatalogSeeder;
@@ -81,5 +82,38 @@ final class EloquentMusicCatalogSmokeTest extends MusicCatalogSmokeTestCase
             ['Accept' => self::MEDIA_TYPE . ';profile="https://haddowg.github.io/json-api/profiles/relationship-queries/"'],
         )->assertOk();
         self::assertSame(['2'], \array_column((array) $included->json('data.relationships.orderedTracks.data'), 'id'));
+    }
+
+    /**
+     * Each writable type's smallest valid create, with the stored defaults it answers with.
+     *
+     * @return iterable<string, array{string, array<string, mixed>, array<string, mixed>}>
+     */
+    public static function minimalCreates(): iterable
+    {
+        yield 'tracks' => ['/api/tracks', ['type' => 'tracks', 'attributes' => ['title' => 'Minimal', 'trackNumber' => 1, 'genres' => ['rock']]], ['durationSeconds' => 0, 'explicit' => false, 'previewOffset' => null]];
+        yield 'albums' => ['/api/albums', ['type' => 'albums', 'attributes' => ['title' => 'Minimal']], ['releasedAt' => null, 'explicit' => false, 'status' => 'released', 'releaseInfo' => null]];
+        yield 'artists' => ['/api/artists', ['type' => 'artists', 'attributes' => ['name' => 'Minimal']], ['slug' => 'minimal', 'trackCount' => 0, 'website' => null]];
+        yield 'playlists' => ['/api/playlists', ['type' => 'playlists', 'attributes' => ['title' => 'Minimal']], ['slug' => 'minimal', 'public' => false]];
+        yield 'products' => ['/api/products', ['type' => 'products', 'attributes' => ['name' => 'Minimal']], []];
+        yield 'favorites' => ['/api/favorites', ['type' => 'favorites'], ['favoritedAt' => null]];
+        yield 'releases' => ['/api/releases', ['type' => 'releases', 'attributes' => ['catalogNumber' => 'MIN-1']], ['format' => null, 'dimensions' => null]];
+        yield 'devices' => ['/api/devices', ['type' => 'devices', 'attributes' => ['label' => 'Minimal']], []];
+        yield 'genres' => ['/api/genres', ['type' => 'genres', 'id' => 'minimal', 'attributes' => ['name' => 'Minimal']], []];
+        yield 'users' => ['/admin/users', ['type' => 'users', 'attributes' => ['email' => 'minimal@example.com', 'displayName' => 'Minimal', 'password' => 'longpassword1']], ['preferences' => [], 'birthDate' => null]];
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @param array<string, mixed> $defaults
+     */
+    #[DataProvider('minimalCreates')]
+    public function test_a_create_with_only_the_required_members_stores_the_defaults(string $uri, array $data, array $defaults): void
+    {
+        $response = $this->write('POST', $uri, ['data' => $data])->assertStatus(201);
+
+        foreach ($defaults as $name => $value) {
+            $response->assertJsonPath('data.attributes.' . $name, $value);
+        }
     }
 }

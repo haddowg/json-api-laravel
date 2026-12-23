@@ -20,7 +20,7 @@ final class Playlist
         public string $id = '',
         public string $title = '',
         public string $slug = '',
-        public bool $public = true,
+        public bool $public = false,
         public ?string $external_id = null,
         public ?User $owner = null,
         public array $tracks = [],

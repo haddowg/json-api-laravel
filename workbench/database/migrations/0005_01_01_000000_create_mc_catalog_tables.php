@@ -37,7 +37,7 @@ return new class extends Migration {
             $table->string('title');
             $table->decimal('average_rating', 4, 2)->nullable();
             $table->string('artwork')->nullable();
-            $table->dateTime('released_at');
+            $table->dateTime('released_at')->nullable();
             $table->boolean('explicit')->default(false);
             $table->string('status')->default('released');
             $table->date('available_from')->nullable();
@@ -95,7 +95,7 @@ return new class extends Migration {
             $table->unsignedInteger('owner_id')->nullable();
             $table->string('title');
             $table->string('slug')->default('');
-            $table->boolean('public')->default(true);
+            $table->boolean('public')->default(false);
             $table->string('external_id')->nullable();
         });
 
