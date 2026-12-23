@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.34.1](https://github.com/haddowg/json-api-laravel/compare/v2.34.0...v2.34.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* leave a computed relation's data out until something asks for it ([#409](https://github.com/haddowg/json-api-laravel/issues/409)) ([bc832b6](https://github.com/haddowg/json-api-laravel/commit/bc832b68f2485fd118ee7f3efe93d910aa7de7a3))
+
 ## [2.34.0](https://github.com/haddowg/json-api-laravel/compare/v2.33.0...v2.34.0) (2026-12-22)
 
 
