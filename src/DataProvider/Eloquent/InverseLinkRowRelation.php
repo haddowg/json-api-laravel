@@ -455,13 +455,15 @@ final class InverseLinkRowRelation extends BelongsToMany
             return;
         }
 
+        $text = $postgres ? 'CAST(' . $key . ' AS TEXT)' : $key;
+        $heldText = $postgres && $family !== 'text' ? 'CAST(' . $id . ' AS TEXT)' : $id;
         $bindings = [];
         foreach ($pairs as $form => $memberKey) {
             \array_push($bindings, (string) $form, $memberKey);
         }
-        $text = $postgres ? 'CAST(' . $key . ' AS TEXT)' : $key;
-        $heldText = $postgres && $family !== 'text' ? 'CAST(' . $id . ' AS TEXT)' : $id;
-        $query->whereRaw(\sprintf('(%s or %s = CASE %s%s END)', $same, $text, $heldText, \str_repeat(' WHEN ? THEN ?', \count($pairs))), $bindings);
+        // An id held in another form names its own key alone: MySQL compares a text column with
+        // an integer key by the text's leading digits, so `12-abc` would also match key 12.
+        $query->whereRaw(\sprintf('CASE %s%s ELSE %s END', $heldText, \str_repeat(\sprintf(' WHEN ? THEN %s = ?', $text), \count($pairs)), $same), $bindings);
     }
 
     /**
