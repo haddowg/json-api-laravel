@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.34.2](https://github.com/haddowg/json-api-laravel/compare/v2.34.1...v2.34.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* render a relation its fill hook wrote in the write's response ([#411](https://github.com/haddowg/json-api-laravel/issues/411)) ([0144d49](https://github.com/haddowg/json-api-laravel/commit/0144d49405554da7224bc660ab24af6761585845))
+
 ## [2.34.1](https://github.com/haddowg/json-api-laravel/compare/v2.34.0...v2.34.1) (2026-12-23)
 
 
