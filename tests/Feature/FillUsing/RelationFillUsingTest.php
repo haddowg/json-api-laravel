@@ -150,6 +150,25 @@ final class RelationFillUsingTest extends Orchestra
         $this->assertPin($this->intId($response->json('atomic:results.2.data.id')), 'board', 2, null);
     }
 
+    #[Test]
+    public function aWritesResponseRendersTheLazyRelationItsHookWrote(): void
+    {
+        $tags = static fn(string $id): array => ['tags' => ['data' => [['type' => 'tags', 'id' => $id]]]];
+
+        $this->write('POST', '/api/pins', ['data' => ['type' => 'pins', 'attributes' => ['label' => 'Spec'], 'relationships' => $tags('3')]])
+            ->assertCreated()
+            ->assertJsonPath('data.relationships.tags.data', $tags('3')['tags']['data']);
+        $this->write('PATCH', '/api/pins/1', ['data' => ['type' => 'pins', 'id' => '1', 'relationships' => $tags('2')]])
+            ->assertOk()
+            ->assertJsonPath('data.relationships.tags.data', $tags('2')['tags']['data']);
+        $this->write('POST', '/api/pins/-actions/draft', ['data' => ['type' => 'pins', 'attributes' => ['label' => 'Draft'], 'relationships' => $tags('1')]])
+            ->assertOk()
+            ->assertJsonPath('data.relationships.tags.data', $tags('1')['tags']['data']);
+
+        // A later read asks for nothing, so it renders links only.
+        $this->getJson('/api/pins/1', ['Accept' => self::MEDIA_TYPE])->assertOk()->assertJsonMissingPath('data.relationships.tags.data');
+    }
+
     private function intId(mixed $id): int
     {
         self::assertIsString($id);

@@ -112,11 +112,24 @@ That covers a pivot `BelongsToMany` as well. Its `meta.pivot` comes with its `da
 nothing reads the pivot rows otherwise. A relation read through a foreign key is lazy in the
 same way whatever serves its parent.
 
-Three kinds of relation render their linkage with no include and no `withData()`:
+So is a computed to-many or `HasOne`, one declared with `extractUsing()` and no Eloquent
+relation method behind it. It renders links only, and its closure never runs, until it is
+included, declared `withData()` or written through its `fillUsing()` hook in the same request:
 
-- An owner-side to-one, `BelongsTo` or `MorphTo`. The key is already on the model.
-- A computed to-many, one declared with `extractUsing()` and no Eloquent relation method
-  behind it. The closure's result is the relation's value, and it runs once per parent.
+```php
+HasMany::make('similar', 'albums')
+    ->extractUsing(fn (Album $album): iterable => $this->recommender->similarTo($album))
+    ->readOnly()
+    ->withData(), // run the closure and render the linkage on every read
+```
+
+One with no links to render, declared `withoutLinks()` or exposing neither endpoint, always
+renders its `data`, since a relationship object can't be empty.
+
+Two kinds of relation render their linkage with no include and no `withData()`:
+
+- An owner-side to-one, `BelongsTo` or `MorphTo`. A stored key is already on the model, and a
+  computed one runs its closure once per parent.
 - An identified polymorphic relation, a `MorphTo` or `MorphToMany` declared with
   `identifiedBy()`, `identifiedByColumns()` or `identifiedByRows()`. The stored type and id
   pair is its value, so there is nothing to load later. `identifiedByRows()` reads the link
@@ -214,7 +227,8 @@ BelongsTo::make('creator', 'users')
 ```
 
 The closure runs once per parent, whether the relation is included or renders only its
-linkage, and a closure returning `null` renders `data: null`. When it reads an Eloquent
+linkage, and a closure returning `null` renders `data: null`. It never runs for a lazy
+to-many or `HasOne` that [renders links only](#linkage-links-and-load-state). When it reads an Eloquent
 relation as a property, the batcher turns on Eloquent's relationship autoloading for the
 parents first, so that read loads for the whole page in one query rather than once per
 parent. A read through the method, `$import->createdBy()->first()`, still queries per parent.

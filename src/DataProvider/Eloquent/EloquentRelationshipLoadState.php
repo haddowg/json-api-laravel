@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 
-use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
 use haddowg\JsonApi\Serializer\RelationshipLoadStateInterface;
 use haddowg\JsonApiLaravel\DataPersister\Eloquent\WrittenRelations;
@@ -36,7 +35,8 @@ use Illuminate\Database\Eloquent\Model;
  * relation as loaded.
  *
  * A relation computed by an `extractUsing()` closure, with no Eloquent relation method
- * behind it, is reported loaded too: the closure's result is all there is.
+ * behind it, leaves nothing on the model either way, so it is loaded only when the request
+ * wrote it ({@see WrittenRelations}).
  *
  * The service provider binds it as {@see RelationshipLoadStateInterface} unless the
  * application bound one, and it reaches each server through core's
@@ -52,13 +52,8 @@ final class EloquentRelationshipLoadState implements RelationshipLoadStateInterf
 
         $method = $relation->column() ?? $relation->name();
 
-        // A closure's result with no Eloquent relation behind it is the relation's whole
-        // value. Nothing loads it later, so it is as loaded as it gets.
-        if ($relation instanceof HookedRelationInterface && $relation->extractsValue() && !$model->isRelation($method)) {
-            return true;
-        }
-
-        // A write unsets the relation it stored, so its response reads the members back.
+        // A write unsets the relation it stored, or left nothing on the model when a hook made
+        // it, so its response reads the value back.
         return $model->relationLoaded($method) || WrittenRelations::has($model, $method);
     }
 }

@@ -469,6 +469,7 @@ final readonly class ActionInvoker
             $filled = $relation->hydrateRelationship($instance, $body->getToManyRelationship($relation->name()));
             \assert(\is_object($filled));
             $instance = $filled;
+            RelationFillHook::noteWritten($relation, $instance);
             unset($relationships[$name]);
         }
 

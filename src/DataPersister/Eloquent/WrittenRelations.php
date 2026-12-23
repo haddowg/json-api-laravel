@@ -7,13 +7,14 @@ namespace haddowg\JsonApiLaravel\DataPersister\Eloquent;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * The to-many relations a write set, by the model that holds them.
+ * The relations a write set, by the model that holds them.
  *
  * The persister unsets a relation once it is stored, so the next read takes it from
  * storage. That leaves nothing on the model to show the write set it, and the load state
  * would report it unloaded. The response to the write renders the linkage it set, so the
  * persister notes it here and {@see \haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState}
- * reads the note. A note lasts as long as its model does.
+ * reads the note. {@see \haddowg\JsonApiLaravel\Operation\RelationFillHook} notes a computed
+ * relation its hook wrote for the same reason. A note lasts as long as its model does.
  *
  * @internal
  */

@@ -204,4 +204,49 @@ final class EloquentComputedRelationsTest extends ComputedRelationsTestCase
             self::assertIsArray(\data_get($import, 'relationships.entries.links'));
         }
     }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function aLazyComputedRelationRendersLinksOnlyAndNeverRunsItsClosure(): void
+    {
+        $imports = $this->fetch('/api/imports')->assertOk()->json('data');
+        self::assertIsArray($imports);
+        self::assertNotSame([], $imports);
+        $imports[] = $this->fetch('/api/imports/1')->assertOk()->json('data');
+
+        foreach ($imports as $import) {
+            foreach (['recent', 'keeper'] as $relation) {
+                $relationship = \data_get($import, 'relationships.' . $relation);
+                self::assertIsArray($relationship);
+                self::assertArrayNotHasKey('data', $relationship, $relation);
+                self::assertArrayHasKey('links', $relationship, $relation);
+            }
+        }
+        self::assertSame(0, self::calls('recent'));
+        self::assertSame(0, self::calls('keeper'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function anIncludeOrARelatedReadRunsALazyComputedRelation(): void
+    {
+        $included = $this->fetch('/api/imports/1?include=recent,keeper')->assertOk();
+        self::assertIsArray($included->json('data.relationships.recent.data'));
+        self::assertNotSame([], $included->json('data.relationships.recent.data'));
+        self::assertSame('accounts', $included->json('data.relationships.keeper.data.type'));
+        self::assertSame(1, self::calls('recent'));
+        self::assertSame(1, self::calls('keeper'));
+
+        self::assertNotSame([], $this->fetch('/api/imports/1/recent')->assertOk()->json('data'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function aComputedRelationWithNoLinksAlwaysRendersItsData(): void
+    {
+        $unlinked = $this->fetch('/api/imports/1')->assertOk()->json('data.relationships.unlinked');
+
+        self::assertIsArray($unlinked);
+        self::assertArrayNotHasKey('links', $unlinked);
+        self::assertIsArray($unlinked['data'] ?? null);
+        self::assertNotSame([], $unlinked['data']);
+        self::assertSame(1, self::calls('unlinked'));
+    }
 }

@@ -7,6 +7,7 @@ namespace haddowg\JsonApiLaravel\Tests\Fixtures\ComputedRelations;
 use haddowg\JsonApi\Resource\AbstractResource;
 use haddowg\JsonApi\Resource\Field\BelongsTo;
 use haddowg\JsonApi\Resource\Field\HasMany;
+use haddowg\JsonApi\Resource\Field\HasOne;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\Str;
 use haddowg\JsonApi\Resource\Sort\SortByField;
@@ -44,10 +45,35 @@ final class ImportResource extends AbstractResource
                     fields: [Str::make('name')],
                 ),
             HasMany::make('entries', 'entries')
+                ->withData()
                 ->withoutPagination()
                 ->countable()
                 ->extractUsing(static function (Import|ImportRecord $import): iterable {
                     self::count('entries');
+
+                    return $import->lines;
+                }),
+            // Computed and lazy: its closure runs only when a document asks for the value.
+            HasMany::make('recent', 'entries')
+                ->withoutRelationshipEndpoint()
+                ->extractUsing(static function (Import|ImportRecord $import): iterable {
+                    self::count('recent');
+
+                    return $import->lines;
+                }),
+            HasOne::make('keeper', 'accounts')
+                ->extractUsing(static function (Import|ImportRecord $import): Account|AccountRecord|null {
+                    self::count('keeper');
+
+                    return $import->createdBy;
+                }),
+            // No endpoint, so no link: its data is all there is to render.
+            HasMany::make('unlinked', 'entries')
+                ->withoutPagination()
+                ->withoutRelatedEndpoint()
+                ->withoutRelationshipEndpoint()
+                ->extractUsing(static function (Import|ImportRecord $import): iterable {
+                    self::count('unlinked');
 
                     return $import->lines;
                 }),
