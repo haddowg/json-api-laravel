@@ -9,6 +9,8 @@ use haddowg\JsonApi\Hydrator\Relationship\ToOneRelationship;
 use haddowg\JsonApi\Resource\Field\HookedRelationInterface;
 use haddowg\JsonApi\Resource\Field\Mode;
 use haddowg\JsonApi\Resource\Field\RelationInterface;
+use haddowg\JsonApiLaravel\DataPersister\Eloquent\WrittenRelations;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Runs a relation's `fillUsing()` hook for a relationship write. A relation that declares one
@@ -36,6 +38,22 @@ final class RelationFillHook
             ? $relation->applyToMany($entity, $linkage, $mode)
             : $relation->hydrateRelationship($entity, $linkage);
 
-        return \is_object($result) ? $result : $entity;
+        $entity = \is_object($result) ? $result : $entity;
+
+        self::noteWritten($relation, $entity);
+
+        return $entity;
+    }
+
+    /**
+     * Notes that the hook wrote a computed `$relation`, since nothing on the model shows it
+     * and the write's response renders the linkage it set.
+     */
+    public static function noteWritten(RelationInterface $relation, object $entity): void
+    {
+        $method = $relation->column() ?? $relation->name();
+        if ($entity instanceof Model && $relation instanceof HookedRelationInterface && $relation->fillsValue() && $relation->extractsValue() && !$entity->isRelation($method)) {
+            WrittenRelations::mark($entity, $method);
+        }
     }
 }

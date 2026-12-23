@@ -16,7 +16,7 @@ final class FillUsingServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        JsonApi::register([PinResource::class, BoardResource::class, CardResource::class, TagResource::class]);
+        JsonApi::register([PinResource::class, BoardResource::class, CardResource::class, TagResource::class, DraftPinAction::class]);
 
         $models = ['pins' => Pin::class, 'boards' => Board::class, 'cards' => Card::class, 'tags' => Tag::class];
         JsonApi::provider(new EloquentDataProvider($models), priority: -128);
