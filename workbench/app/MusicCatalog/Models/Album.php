@@ -20,7 +20,7 @@ use Workbench\App\MusicCatalog\Model\AlbumStatus;
  * @property string                          $title
  * @property float|null                      $average_rating
  * @property string|null                     $artwork
- * @property \Illuminate\Support\Carbon      $released_at
+ * @property \Illuminate\Support\Carbon|null $released_at
  * @property bool                            $explicit
  * @property AlbumStatus                     $status
  * @property \Illuminate\Support\Carbon|null $available_from

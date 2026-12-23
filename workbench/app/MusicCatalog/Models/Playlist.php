@@ -38,7 +38,7 @@ final class Playlist extends Model
      */
     protected $attributes = [
         'slug' => '',
-        'public' => true,
+        'public' => false,
     ];
 
     /**

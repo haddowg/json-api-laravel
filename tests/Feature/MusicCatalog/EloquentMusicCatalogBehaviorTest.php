@@ -400,7 +400,7 @@ final class EloquentMusicCatalogBehaviorTest extends Orchestra
             'type' => 'playlists',
             'attributes' => ['title' => 'Fresh Mix'],
         ]])->assertCreated();
-        $playlist->assertJsonPath('data.attributes.public', true);
+        $playlist->assertJsonPath('data.attributes.public', false);
         $playlist->assertJsonPath('data.attributes.slug', 'fresh-mix');
 
         // A member attached over the API leaves `addedAt` out (it is read-only), so the
