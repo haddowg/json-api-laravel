@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.35.0](https://github.com/haddowg/json-api-laravel/compare/v2.34.2...v2.35.0) (2026-12-23)
+
+
+### Features
+
+* apply a field's default before a create is validated ([#415](https://github.com/haddowg/json-api-laravel/issues/415)) ([3b5d496](https://github.com/haddowg/json-api-laravel/commit/3b5d496f59d93bd9f50e9be13703f706def694bb))
+
+
+### Miscellaneous Chores
+
+* match the bundle example's create defaults in the workbench ([#413](https://github.com/haddowg/json-api-laravel/issues/413)) ([9b4af3d](https://github.com/haddowg/json-api-laravel/commit/9b4af3db5edce6a27a8b311b36f1ff9edf88a747))
+
 ## [2.34.2](https://github.com/haddowg/json-api-laravel/compare/v2.34.1...v2.34.2) (2026-12-23)
 
 
