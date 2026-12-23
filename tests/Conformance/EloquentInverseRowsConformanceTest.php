@@ -83,10 +83,11 @@ final class EloquentInverseRowsConformanceTest extends InverseRowsConformanceTes
     public function aFilterThroughTheInverseIsOneCorrelatedExists(): void
     {
         $statements = $this->statements('/api/tracks?filter[playlistName]=Party', '"ir_playlist_items"');
+        $key = DB::connection()->getDriverName() === 'mysql' ? '"ir_tracks"."id"' : 'CAST("ir_tracks"."id" AS TEXT)';
 
         self::assertCount(1, $statements);
         self::assertStringContainsString(
-            'where exists (select * from "ir_playlists" inner join "ir_playlist_items" on "ir_playlists"."id" = "ir_playlist_items"."playlist_id" where "ir_playlist_items"."item_type" in (?, ?) and "ir_playlist_items"."item_id" = "ir_tracks"."id" and "ir_playlists"."name" = ?',
+            'where exists (select * from "ir_playlists" inner join "ir_playlist_items" on "ir_playlists"."id" = "ir_playlist_items"."playlist_id" where "ir_playlist_items"."item_type" in (?, ?) and "ir_playlist_items"."item_id" = ' . $key . ' and "ir_playlists"."name" = ?',
             $statements[0],
         );
     }

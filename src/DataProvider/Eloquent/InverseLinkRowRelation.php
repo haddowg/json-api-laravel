@@ -438,7 +438,9 @@ final class InverseLinkRowRelation extends BelongsToMany
             : \in_array($this->parent->getCasts()[$this->parentKey] ?? null, ['int', 'integer'], true);
         $sameNative = $postgres && $family !== 'text' && $family === StoredKey::columnFamily($this->parent, $this->parentKey, $this->parent->getTable());
         // PostgreSQL compares only columns of one kind, so two of differing kinds compare as text.
-        $read = $postgres && !$sameNative ? 'CAST(' . $key . ' AS TEXT)' : $key;
+        // SQLite compares them as numbers, which leaves an index on the id column unused.
+        $asText = ($postgres && !$sameNative) || ($connection->getDriverName() === 'sqlite' && $integer && $family === 'text');
+        $read = $asText ? 'CAST(' . $key . ' AS TEXT)' : $key;
         $held = $postgres && !$sameNative && $family !== 'text' ? 'CAST(' . $id . ' AS TEXT)' : $id;
         $forms = [$read];
         if (!$integer && !$sameNative && !isset(\class_uses_recursive($this->parent)[HasUlids::class])) {

@@ -1349,9 +1349,10 @@ with an encoder, or the alternate key when the forward relation declares `stores
 
 A filter crossing the relation is one correlated `EXISTS` over the same join. For a member type
 with a custom id encoder or a [value-object key](#keys-behind-casts), one query first reads the
-distinct ids the rows hold, and the filter also matches those stored in another form. If a table
-holds mostly wire ids, every distinct one adds a comparison to the filter, so store the key in a
-table you filter through.
+distinct ids the rows hold, and the filter also matches those stored in another form. That suits a
+table with a few such ids. The filter compares every row with every one of them, so it slows
+quickly as they grow, to about a second for 1,000 on SQLite. Store the key in a table you filter
+through.
 
 ## Polymorphic relations and the morph map
 

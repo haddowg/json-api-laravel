@@ -15,6 +15,7 @@ use haddowg\JsonApi\Resource\Filter\WhereHas;
 use haddowg\JsonApi\Resource\Filter\WhereThrough;
 use haddowg\JsonApi\Resource\Filter\WhereThroughIn;
 use haddowg\JsonApi\Resource\Sort\SortByField;
+use haddowg\JsonApi\Resource\Sort\SortDirective;
 use haddowg\JsonApi\Resource\Sort\SortInterface;
 use haddowg\JsonApiLaravel\JsonApiServiceProvider;
 use haddowg\JsonApiLaravel\Server\ServableResourceWarmer;
@@ -163,6 +164,16 @@ final class InverseRowsGuardTest extends Orchestra
             $this->settings['store'] = $store;
             self::assertStringContainsString($problem, $this->optimizeProblems(), $store);
         }
+    }
+
+    #[Test]
+    public function aDefaultOrderByAPivotFieldNeedsAProviderThatQueriesTheRows(): void
+    {
+        self::tracks(InverseCatalog::playlists()->defaultSort(new SortDirective(SortByField::make('position'), descending: true)));
+        self::assertSame('', $this->optimizeProblems());
+
+        $this->settings['store'] = 'memory';
+        self::assertStringContainsString('Relation "playlists" on resource type "tracks" is ordered by the pivot field "position"', $this->optimizeProblems());
     }
 
     #[Test]
