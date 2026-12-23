@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Model;
  * storage. That leaves nothing on the model to show the write set it, and the load state
  * would report it unloaded. The response to the write renders the linkage it set, so the
  * persister notes it here and {@see \haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentRelationshipLoadState}
- * reads the note. {@see \haddowg\JsonApiLaravel\Operation\RelationFillHook} notes a computed
+ * reads the note. {@see \haddowg\JsonApiLaravel\Operation\RelationFillHook} notes a
  * relation its hook wrote for the same reason. A note lasts as long as its model does.
  *
  * @internal

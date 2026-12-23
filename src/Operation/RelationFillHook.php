@@ -46,14 +46,14 @@ final class RelationFillHook
     }
 
     /**
-     * Notes that the hook wrote a computed `$relation`, since nothing on the model shows it
-     * and the write's response renders the linkage it set.
+     * Notes that the hook wrote `$relation`. A computed relation leaves nothing on the model to
+     * show it, nor does a hook that writes an Eloquent relation in storage, and the write's
+     * response renders the linkage it set.
      */
     public static function noteWritten(RelationInterface $relation, object $entity): void
     {
-        $method = $relation->column() ?? $relation->name();
-        if ($entity instanceof Model && $relation instanceof HookedRelationInterface && $relation->fillsValue() && $relation->extractsValue() && !$entity->isRelation($method)) {
-            WrittenRelations::mark($entity, $method);
+        if ($entity instanceof Model && self::declaredBy($relation)) {
+            WrittenRelations::mark($entity, $relation->column() ?? $relation->name());
         }
     }
 }

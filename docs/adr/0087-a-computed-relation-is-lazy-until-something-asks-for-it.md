@@ -5,4 +5,4 @@ A to-many or `HasOne` declared with `extractUsing()` and no Eloquent relation me
 ## Consequences
 
 - An application that relied on the linkage rendering unasked declares the relation `withData()`. The generated document already leaves `data` optional on a relation without it.
-- A computed relation with no links to render still renders its data, which is core's rule. One named after an Eloquent relation still follows `relationLoaded()`.
+- A computed relation with no links to render still renders its data, which is core's rule. One named after an Eloquent relation still follows `relationLoaded()`, except in the response to a write its hook made, which renders the linkage.

@@ -61,6 +61,7 @@ final class RelationFillUsingTest extends Orchestra
                 $table->string('name');
             });
         }
+        Schema::table('fu_cards', static fn(Blueprint $table) => $table->unsignedInteger('pin_id')->nullable());
         Schema::create('fu_pins', static function (Blueprint $table): void {
             $table->increments('id');
             $table->string('label');
@@ -167,6 +168,20 @@ final class RelationFillUsingTest extends Orchestra
 
         // A later read asks for nothing, so it renders links only.
         $this->getJson('/api/pins/1', ['Accept' => self::MEDIA_TYPE])->assertOk()->assertJsonMissingPath('data.relationships.tags.data');
+    }
+
+    #[Test]
+    public function aWritesResponseRendersTheLazyEloquentRelationItsHookWrote(): void
+    {
+        DB::table('fu_cards')->insert(['id' => 2, 'name' => 'Logout', 'pin_id' => 1]);
+        $cards = static fn(string $id): array => ['cards' => ['data' => [['type' => 'cards', 'id' => $id]]]];
+
+        $this->write('PATCH', '/api/pins/1', ['data' => ['type' => 'pins', 'id' => '1', 'relationships' => $cards('1')]])
+            ->assertOk()
+            ->assertJsonPath('data.relationships.cards.data', $cards('1')['cards']['data']);
+
+        // A later read asks for nothing, so it renders links only.
+        $this->getJson('/api/pins/1', ['Accept' => self::MEDIA_TYPE])->assertOk()->assertJsonMissingPath('data.relationships.cards.data');
     }
 
     private function intId(mixed $id): int

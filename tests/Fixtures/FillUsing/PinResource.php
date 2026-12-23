@@ -61,6 +61,15 @@ final class PinResource extends AbstractResource
 
                     return $pin;
                 }),
+            // An Eloquent relation its hook writes in storage, leaving nothing loaded on the pin.
+            HasMany::make('cards', 'cards')
+                ->fillUsing(static function (mixed $pin, mixed $linkage): Pin {
+                    \assert($pin instanceof Pin && $linkage instanceof ToManyRelationship);
+                    Card::query()->where('pin_id', $pin->id)->update(['pin_id' => null]);
+                    Card::query()->whereKey($linkage->getResourceIdentifierIds())->update(['pin_id' => $pin->id]);
+
+                    return $pin;
+                }),
         ];
     }
 }

@@ -916,7 +916,8 @@ MorphTo::make('target', ['boards', 'cards'])
 The hook gets wire ids, so a type with an id encoder decodes them itself. Validation, the
 `cannot*` prohibitions, the policy gates and the related-id check above still run first, so an
 id no row holds is a `404` before the hook runs. A hooked relation in a `POST` applies
-before the insert, like an attribute.
+before the insert, like an attribute. The response to a create, an update or an action renders
+the linkage of each relation a hook wrote, lazy ones included, read after the write is stored.
 
 ### Where a refusal points
 
