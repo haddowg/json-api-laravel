@@ -2240,6 +2240,9 @@ final class CrudOperationHandler implements OperationHandlerInterface
         if ($resource !== null) {
             ReadOnlyAttributes::reject($server, $resource, $request, true);
             ReadOnlyRelationships::reject($server, $resource, $request, true);
+            // The hydrator reads the body and the hooks the request, so both carry the defaults.
+            $body = $resource->withCreateDefaults($body);
+            $request = $resource->withCreateDefaults($request);
             $this->validator->validate($resource, $request, true, subject: $entity);
         }
 
