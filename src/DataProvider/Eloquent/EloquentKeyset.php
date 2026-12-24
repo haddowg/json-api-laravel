@@ -62,14 +62,12 @@ final class EloquentKeyset
      * @param ?EloquentSortHandler $sorts      the handler whose arms supply a custom sort's expression
      * @param ?string              $pivotTable the join table a `pivot.` column names, on a pivot relation's query
      * @param bool                 $selectsExpressions whether every custom level selects its expression, for a cursor minted from the query's rows
-     * @param ?Model               $pivotRow   a row of the join table, whose casts and timestamps flag its date columns
      */
     public function __construct(
         private readonly Model $model,
         private readonly ?EloquentSortHandler $sorts = null,
         private readonly ?string $pivotTable = null,
         private readonly bool $selectsExpressions = false,
-        private readonly ?Model $pivotRow = null,
     ) {}
 
     /**
@@ -338,8 +336,8 @@ final class EloquentKeyset
     }
 
     /**
-     * Whether `$column` carries a date/datetime cast on the model, or on the join row for a
-     * `pivot.` column, or is one of its timestamps — its keyset boundary must bind as a `\DateTimeInterface` rather than a raw wire string.
+     * Whether `$column` carries a date/datetime cast on the model — its keyset
+     * boundary must bind as a `\DateTimeInterface` rather than a raw wire string.
      * Resolved through Eloquent's own {@see Model::hasCast()} against the date-family
      * cast types (it strips any `:format` parameter via `getCastType()`, so
      * `datetime:Y-m-d` and `timestamp` are covered) rather than a substring match on
@@ -348,16 +346,7 @@ final class EloquentKeyset
      */
     private function isDateColumn(string $column): bool
     {
-        $model = $this->model;
-        if ($this->pivotTable !== null && \str_starts_with($column, RelationCriteriaFactory::PIVOT_PREFIX)) {
-            if ($this->pivotRow === null) {
-                return false;
-            }
-            $model = $this->pivotRow;
-            $column = \substr($column, \strlen(RelationCriteriaFactory::PIVOT_PREFIX));
-        }
-
-        return \in_array($column, $model->getDates(), true) || $model->hasCast($column, [
+        return $this->model->hasCast($column, [
             'date',
             'datetime',
             'immutable_date',

@@ -977,7 +977,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         [$filterHandler, $sortHandler] = $this->handlersFor($eager, $models[0], $relation);
         $pivot = $eager instanceof EloquentBelongsToMany && $this->pivotRelation($models[0], $relation) !== null ? $eager : null;
         $this->applier->apply($this->filtersOnly($criteria), $eager->getQuery(), $filterHandler, $sortHandler);
-        $keyset = new EloquentKeyset($related, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true, pivotRow: self::emptyPivotRow($pivot));
+        $keyset = new EloquentKeyset($related, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true);
         $keyset->orderBy($eager->getQuery(), $columns);
 
         // A cursor page is count-free by definition (a CursorPaginator never counts), so the
@@ -2334,7 +2334,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $counter = $criteria->wantsCount ? clone $builder : null;
 
         $sortHandler ??= $this->sortHandler;
-        $keyset = new EloquentKeyset($model, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true, pivotRow: self::emptyPivotRow($pivot));
+        $keyset = new EloquentKeyset($model, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true);
         if ($boundary !== null) {
             $keyset->applyAfter($builder, $boundary, $orderColumns);
         }
@@ -2356,26 +2356,6 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             static fn(object $row, string $column): string|int|float|bool|null => CursorTokenMinter::coerce(self::keysetValue($row, $column, $pivot)),
             $keys->load($page),
         );
-    }
-
-    /**
-     * An unsaved row of `$pivot`'s join table, whose casts and timestamps say which of its
-     * columns hold dates.
-     *
-     * @param EloquentBelongsToMany<Model, Model, *, *>|null $pivot
-     */
-    private static function emptyPivotRow(?EloquentBelongsToMany $pivot): ?Model
-    {
-        if ($pivot === null) {
-            return null;
-        }
-
-        $row = $pivot->newPivot();
-        if ($pivot->withTimestamps) {
-            $row->timestamps = true;
-        }
-
-        return $row;
     }
 
     public function keysCursorSort(string $type, SortInterface $sort): bool
