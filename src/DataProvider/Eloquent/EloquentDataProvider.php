@@ -2349,13 +2349,16 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
     /**
      * An attribute as the database orders it: the column's own value where a cast reads it as a
-     * date, an interval or a Unix timestamp, whose other forms compare differently, and the
-     * attribute otherwise.
+     * date, an interval or a Unix timestamp, whose other forms compare differently, or as an
+     * object a cursor has no form for, and the attribute otherwise.
      */
     private static function orderedValue(Model $model, string $attribute): mixed
     {
         $value = $model->getAttribute($attribute);
-        if (!$value instanceof \DateTimeInterface && !$value instanceof \DateInterval && !$model->hasCast($attribute, 'timestamp')) {
+        $readsStored = $value instanceof \DateTimeInterface
+            || (\is_object($value) && CursorTokenMinter::coerce($value) === null)
+            || $model->hasCast($attribute, 'timestamp');
+        if (!$readsStored) {
             return $value;
         }
 
