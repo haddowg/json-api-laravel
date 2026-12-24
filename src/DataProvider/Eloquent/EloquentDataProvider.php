@@ -2348,23 +2348,18 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     }
 
     /**
-     * An attribute as the database orders it: the column's own value where a cast reads it as a
-     * date, an interval or a Unix timestamp, whose other forms compare differently, or as an
-     * object a cursor has no form for, and the attribute otherwise.
+     * An attribute as the database orders it: what its column holds, whatever a cast or an
+     * accessor reads it as. A cursor is JSON, so bytes that are no UTF-8 text stay as the
+     * attribute reads them, as does an attribute with no column.
      */
     private static function orderedValue(Model $model, string $attribute): mixed
     {
-        $value = $model->getAttribute($attribute);
-        $readsStored = $value instanceof \DateTimeInterface
-            || (\is_object($value) && CursorTokenMinter::coerce($value) === null)
-            || $model->hasCast($attribute, 'timestamp');
-        if (!$readsStored) {
-            return $value;
-        }
+        $columns = $model->getAttributes();
+        $stored = $columns[$attribute] ?? null;
+        $held = \array_key_exists($attribute, $columns)
+            && ($stored === null || (\is_scalar($stored) && (!\is_string($stored) || \mb_check_encoding($stored, 'UTF-8'))));
 
-        $stored = $model->getAttributes()[$attribute] ?? null;
-
-        return \is_scalar($stored) ? $stored : $value;
+        return $held ? $stored : $model->getAttribute($attribute);
     }
 
     /**
