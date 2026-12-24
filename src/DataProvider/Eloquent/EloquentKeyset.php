@@ -29,13 +29,10 @@ use Illuminate\Database\Eloquent\Model;
  * AFTER cases. The final (PK) level is the plain `id >/< :v` tiebreak (the PK is
  * never null), so two rows tied on every sort column are still totally ordered.
  *
- * A date/datetime boundary value arrives as its JSON wire form (an ISO-8601
- * string); binding it verbatim against a datetime column would compare lexically
- * (a `T`-separated ISO string against the connection's space-separated storage
- * format), diverging from the in-memory witness. So a boundary bound to a
- * cast-date column is coerced back to a `\DateTimeImmutable` first, letting
- * Eloquent's connection format it to the stored form — the Eloquent analogue of
- * Doctrine's DBAL-typed bind.
+ * A date, interval or timestamp column's boundary is the text the column holds, so it
+ * compares as the database orders. A boundary holding core's ISO-8601 form of a date would
+ * compare as text against the stored form, so on a cast-date column it is read back as a
+ * `\DateTimeImmutable` first.
  *
  * A level ordered by a custom sort has no column. Its expression comes from the sort itself
  * when it is an {@see OrdersEloquentQueryBuilder}, or else from its
@@ -325,15 +322,13 @@ final class EloquentKeyset
     }
 
     /**
-     * Coerces a boundary value for binding: a wire ISO-8601 string bound to a
-     * cast-date column becomes a `\DateTimeImmutable` (so the comparison is
-     * chronological, not lexical — Eloquent's connection formats it to the stored
-     * form); every other value binds as-is. A string that does not parse as a date
-     * binds verbatim (the lenient fallback).
+     * The boundary value to bind. A cursor holds a date column's own text, which binds as it
+     * is. One minted from a date object, in core's token form, becomes a `\DateTimeImmutable`,
+     * so Eloquent's connection formats it as the column stores it.
      */
     private function bindValue(string $column, mixed $value): mixed
     {
-        if (!\is_string($value) || !$this->isDateColumn($column)) {
+        if (!\is_string($value) || \preg_match('/T\d\d:\d\d:\d\d\.\d{6}[+-]\d\d:\d\d$/', $value) !== 1 || !$this->isDateColumn($column)) {
             return $value;
         }
 
