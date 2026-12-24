@@ -20,6 +20,7 @@ use haddowg\JsonApi\Pagination\CursorWindow;
 use haddowg\JsonApi\Pagination\OffsetWindow;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\Accessor;
 use haddowg\JsonApi\Resource\Field\BelongsToMany as PivotRelation;
 use haddowg\JsonApi\Resource\Field\DateTime;
 use haddowg\JsonApi\Resource\Field\FieldInterface;
@@ -668,6 +669,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             $this->applier->apply($criteria, $eager->getQuery(), $filterHandler, $sortHandler);
         }
 
+        // No model holds an inverse relation, so its owners are matched onto copies.
+        if (InverseLinkRowRelation::isFor($relation)) {
+            $models = \array_map(static fn(Model $model): Model => clone $model, $models);
+        }
+
         // Eloquent's own eager pipeline over the whole page, a to-many's keys first, then the
         // ORM-correct dictionary partition + setRelation per parent (Builder::eagerLoadRelation's
         // shape).
@@ -1105,6 +1111,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
             return $counts;
         }
 
+        if ($relation instanceof PivotRelation && $relation->isInverse()) {
+            return $this->countOwners($type, $models, $relation, $criteria);
+        }
+
         $method = $this->relationMethod($relation);
         $countAttribute = $method . '_count';
         $keys = \array_map(StoredKey::keyOf(...), $models);
@@ -1138,6 +1148,42 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         // returns every loaded parent, so withCount already zero-fills the empty ones).
         foreach ($models as $model) {
             $counts[$this->wireId($model, $type)] ??= 0;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Counts each of `$models`' owners through the inverse `$relation` surviving `$criteria`'s
+     * filters, in one grouped query. A parent with none counts `0`.
+     *
+     * @param non-empty-list<Model> $models
+     *
+     * @return array<string, int>
+     */
+    private function countOwners(string $type, array $models, PivotRelation $relation, CollectionCriteria $criteria): array
+    {
+        $eager = $this->eagerRelation($models[0], $relation);
+        \assert($eager instanceof InverseLinkRowRelation);
+        $eager->addEagerConstraints($models);
+        $this->applyCountCriteria($eager->getQuery(), $criteria, $this->pivotRelation($models[0], $relation) !== null ? $eager : null);
+
+        $base = $eager->getQuery()->toBase()->reorder();
+        $partition = $eager->partition();
+        $grammar = $base->getGrammar();
+        $rows = $base->select([])
+            ->selectSub($partition instanceof Expression ? (string) $partition->getValue($grammar) : $grammar->wrap($partition), 'jsonapi_parent')
+            ->selectSub('count(distinct ' . $grammar->wrap($eager->getRelated()->getQualifiedKeyName()) . ')', 'jsonapi_count')
+            ->groupBy($partition)
+            ->get();
+
+        $counts = \array_fill_keys(\array_map(fn(Model $model): string => $this->wireId($model, $type), $models), 0);
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $position = $eager->positionOfPartition($row['jsonapi_parent'] ?? null);
+            if ($position !== null && isset($models[$position])) {
+                $counts[$this->wireId($models[$position], $type)] = \is_numeric($row['jsonapi_count'] ?? null) ? (int) $row['jsonapi_count'] : 0;
+            }
         }
 
         return $counts;
@@ -1870,7 +1916,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
             $meta = [];
             foreach ($relation->storedPivotFields() as $field) {
-                $meta[$field->name()] = $this->pivotValue($pivot, $field);
+                // Core reads and casts a link row's values, from either end of the link.
+                $meta[$field->name()] = $relation->isInverse() ? Accessor::get($pivot, $field->column() ?? $field->name()) : $this->pivotValue($pivot, $field);
             }
 
             $pivots[$this->wireId($member, $typeOf($member))] = $meta;
@@ -1898,11 +1945,30 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
 
     /**
      * The Eloquent relation method backing a JSON:API relation: its `column()` override, else
-     * its name. Default: the relationship name IS the Eloquent relation method.
+     * its name. Default: the relationship name IS the Eloquent relation method. An inverse
+     * relation has none, so its owners are held on a parent copy under a name of their own.
      */
     private function relationMethod(RelationInterface $relation): string
     {
-        return $relation->column() ?? $relation->name();
+        return InverseLinkRowRelation::isFor($relation) ? InverseLinkRowRelation::loadedAs($relation) : $relation->column() ?? $relation->name();
+    }
+
+    /**
+     * The relation from `$member` to its owners for an inverse relation, built from the forward
+     * relation's link-row fields, or `null` for any other relation.
+     */
+    private function inverseRelation(Model $member, RelationInterface $relation): ?InverseLinkRowRelation
+    {
+        if (!$relation instanceof PivotRelation || !$relation->isInverse()) {
+            return null;
+        }
+
+        return InverseLinkRowRelation::of(
+            $relation,
+            $member,
+            $this->modelByType[$relation->relatedTypes()[0]] ?? null,
+            $this->resourceFor($relation->inverseLinkRows()->memberType ?? ''),
+        );
     }
 
     /**
@@ -1915,8 +1981,13 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     private function wireId(Model $model, ?string $type = null): string
     {
         // A type whose Id reads an alternate key renders that column.
-        $alternate = $type !== null ? $this->keys->column($type) : null;
-        if ($alternate !== null) {
+        // A parent another provider serves reads its Id's column off the resource alone.
+        $alternate = match (true) {
+            $type === null => null,
+            isset($this->modelByType[$type]) => $this->keys->column($type),
+            default => AlternateKeys::alternateColumn($model, AlternateKeys::idOf($this->resourceFor($type))),
+        };
+        if ($type !== null && $alternate !== null) {
             return $this->keys->wireIdOf($type, $model, $alternate) ?? '';
         }
 
@@ -2102,6 +2173,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     private function relationQuery(Model $parent, RelationInterface $relation): ?EloquentRelation
     {
+        $inverse = $this->inverseRelation($parent, $relation);
+        if ($inverse !== null) {
+            return $inverse;
+        }
+
         $method = $this->relationMethod($relation);
         if (!\method_exists($parent, $method)) {
             return null;
@@ -2123,6 +2199,11 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
      */
     private function eagerRelation(Model $parent, RelationInterface $relation): ?EloquentRelation
     {
+        $inverse = EloquentRelation::noConstraints(fn(): ?InverseLinkRowRelation => $this->inverseRelation($parent->newInstance(), $relation));
+        if ($inverse !== null) {
+            return $inverse;
+        }
+
         $method = $this->relationMethod($relation);
         if (!\method_exists($parent, $method)) {
             return null;

@@ -15,6 +15,7 @@ use haddowg\JsonApi\Operation\QueryParameters;
 use haddowg\JsonApi\Pagination\CursorCodec;
 use haddowg\JsonApi\Pagination\CursorWindow;
 use haddowg\JsonApi\Pagination\OffsetWindow;
+use haddowg\JsonApi\Request\JsonApiRequest;
 use haddowg\JsonApi\Request\JsonApiRequestInterface;
 use haddowg\JsonApi\Resource\Field\Accessor;
 use haddowg\JsonApi\Resource\Field\BelongsToMany;
@@ -27,10 +28,13 @@ use haddowg\JsonApi\Resource\Sort\InMemory\ArraySortArmInterface;
 use haddowg\JsonApi\Resource\Sort\InMemory\ArraySortHandler;
 use haddowg\JsonApi\Resource\Sort\SortByField;
 use haddowg\JsonApi\Resource\Sort\SortDirective;
+use haddowg\JsonApi\Schema\Relationship\IdentifiedMember;
+use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\AlternateKeys;
 use haddowg\JsonApiLaravel\Server\IdEncoderResolver;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
+use Nyholm\Psr7\ServerRequest;
 
 /**
  * An in-memory read provider: a test double and conformance witness. It reads from a
@@ -261,6 +265,10 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         CollectionCriteria $criteria,
         JsonApiRequestInterface $request,
     ): CollectionResult {
+        if (InverseRelations::reads($relation)) {
+            return $this->ownerPage($relation, $this->ownerMembers($relation, [$parent], $request)[0], $criteria);
+        }
+
         // Read the related objects off the parent via the relation's public accessor
         // (honours storedAs/extractUsing), then run the same criteria pipeline as a
         // primary collection fetch. Count-free by default: count the pre-window
@@ -273,6 +281,18 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
             ? \array_values($related)
             : \iterator_to_array($this->asIterator($related), false);
 
+        return $this->pageOf($items, $criteria);
+    }
+
+    /**
+     * `$criteria`'s page of a relation's members.
+     *
+     * @param list<mixed> $items
+     *
+     * @return CollectionResult<object>
+     */
+    private function pageOf(array $items, CollectionCriteria $criteria): CollectionResult
+    {
         // A cursor (keyset) window declared on the relation runs the SAME keyset
         // execution as the primary collection over the parent-scoped member set —
         // the ground truth the Eloquent parent-scoped push-down must match. A
@@ -283,6 +303,87 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         }
 
         return $this->applyAndWindow($criteria, $items, $criteria->wantsCount);
+    }
+
+    /**
+     * `$criteria`'s page of the owners among `$members`, carrying the stored pivot values of the
+     * row that lists each when the relation has any.
+     *
+     * @param list<IdentifiedMember> $members
+     *
+     * @return CollectionResult<object>
+     */
+    private function ownerPage(BelongsToMany $relation, array $members, CollectionCriteria $criteria): CollectionResult
+    {
+        $page = $this->pageOf(self::ownersOf($members), $criteria);
+        if ($relation->storedPivotFields() === []) {
+            return $page;
+        }
+
+        $items = \is_array($page->items) ? \array_values($page->items) : \iterator_to_array($page->items, false);
+        $pivots = self::ownerPivots($relation, $members);
+
+        return $page instanceof CursorCollectionResult
+            ? new PivotCursorCollectionResult($items, $pivots, $page->cursorBefore, $page->cursorAfter, $page->hasPrevious, $page->hasMore, $page->total)
+            : new PivotCollectionResult($items, $pivots, $page->total, $page->windowed, $page->hasMore);
+    }
+
+    /**
+     * @param list<IdentifiedMember> $members
+     *
+     * @return list<object>
+     */
+    private static function ownersOf(array $members): array
+    {
+        return \array_values(\array_filter(\array_map(static fn(IdentifiedMember $member): ?object => $member->target, $members)));
+    }
+
+    /**
+     * @param list<IdentifiedMember> $members
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function ownerPivots(BelongsToMany $relation, array $members): array
+    {
+        $pivots = [];
+        foreach ($members as $member) {
+            $pivots[(string) $member->id] = InverseRelations::storedPivot($relation, $member);
+        }
+
+        return $pivots;
+    }
+
+    /**
+     * The stored rows of this provider's type whose link rows point at each of `$parents`, by
+     * the parent's position, for a relation declared with `inverseOf()`.
+     *
+     * @param list<object> $parents
+     *
+     * @return array<int, list<IdentifiedMember>>
+     */
+    private function ownerMembers(BelongsToMany $relation, array $parents, JsonApiRequestInterface $request): array
+    {
+        return InverseRelations::members(self::server(), $relation, $parents, fn(string $type): array => $this->store->all(), $request);
+    }
+
+    /**
+     * A pivot map is asked for without a request, which only a hook reading the forward
+     * relation's rows would see.
+     */
+    private static function blankRequest(): JsonApiRequestInterface
+    {
+        return new JsonApiRequest(new ServerRequest('GET', '/'));
+    }
+
+    /**
+     * The server this operation runs on, whose serializers identify an inverse relation's ends.
+     */
+    private static function server(): Server
+    {
+        $container = Container::getInstance();
+        $server = $container->bound(IdEncoderResolver::class) ? $container->make(IdEncoderResolver::class)->boundServer() : null;
+
+        return $server ?? throw new \LogicException('The in-memory provider reads a relation declared with inverseOf() through the configured server, and none is bound.');
     }
 
     /**
@@ -309,6 +410,17 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         CollectionCriteria $criteria,
         JsonApiRequestInterface $request,
     ): RelatedBatch {
+        if (InverseRelations::reads($relation)) {
+            $serializer = self::server()->serializerFor($parentType);
+            $batchCriteria = $criteria->window instanceof OffsetWindow ? $this->withPkTiebreak($criteria) : $criteria;
+            $results = [];
+            foreach ($this->ownerMembers($relation, $parents, $request) as $position => $members) {
+                $results[$serializer->getId($parents[$position])] = $this->ownerPage($relation, $members, $batchCriteria);
+            }
+
+            return new RelatedBatch($results);
+        }
+
         $results = [];
         foreach ($parents as $parent) {
             $wireId = $this->store->idOf($parent);
@@ -454,6 +566,16 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
         CollectionCriteria $criteria,
         JsonApiRequestInterface $request,
     ): array {
+        if (InverseRelations::reads($relation)) {
+            $serializer = self::server()->serializerFor($type);
+            $counts = [];
+            foreach ($this->ownerMembers($relation, $parents, $request) as $position => $members) {
+                $counts[$serializer->getId($parents[$position])] = \count($this->applier->apply($criteria, self::ownersOf($members), $this->filterHandler, $this->sortHandler));
+            }
+
+            return $counts;
+        }
+
         $counts = [];
         foreach ($parents as $parent) {
             $id = $this->store->idOf($parent);
@@ -562,6 +684,10 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
 
     public function fetchRelatedPivotMap(string $parentType, string $relatedType, object $parent, RelationInterface $relation): array
     {
+        if (InverseRelations::reads($relation)) {
+            return self::ownerPivots($relation, $this->ownerMembers($relation, [$parent], self::blankRequest())[0]);
+        }
+
         return self::pivotValues($parent, $relation);
     }
 
@@ -572,6 +698,16 @@ final class InMemoryDataProvider extends AbstractDataProvider implements PivotAw
      */
     public function fetchRelatedPivotMapBatch(string $parentType, string $relatedType, array $parents, RelationInterface $relation): array
     {
+        if (InverseRelations::reads($relation)) {
+            $serializer = self::server()->serializerFor($parentType);
+            $maps = [];
+            foreach ($this->ownerMembers($relation, $parents, self::blankRequest()) as $position => $members) {
+                $maps[$serializer->getId($parents[$position])] = self::ownerPivots($relation, $members);
+            }
+
+            return $maps;
+        }
+
         $maps = [];
         foreach ($parents as $parent) {
             $id = InMemoryStore::holding($parent)?->idOf($parent);

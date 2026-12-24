@@ -45,7 +45,7 @@ final class PivotStorageGuard
 
             $provider = $providers->forType($relatedType);
             if ($provider instanceof PivotAwareProviderInterface) {
-                if ($provider->supportsPivot($relatedType, $relation)) {
+                if (!$relation->isInverse() && $provider->supportsPivot($relatedType, $relation)) {
                     self::checkEloquentJoin($providers, $type, $relation, $provider);
                 }
 

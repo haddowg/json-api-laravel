@@ -12,6 +12,7 @@ use haddowg\JsonApi\Server\Server;
 use haddowg\JsonApiLaravel\DataProvider\DataProviderRegistry;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\EloquentDataProvider;
 use haddowg\JsonApiLaravel\DataProvider\InMemoryDataProvider;
+use haddowg\JsonApiLaravel\DataProvider\InverseRelations;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -42,7 +43,7 @@ final class ProviderReadLoadState implements RelationshipLoadStateInterface
 
     public function isRelationshipLoaded(mixed $model, RelationInterface $relation): bool
     {
-        if (self::readsByForeignKey($relation) || !$this->inner->isRelationshipLoaded($model, $relation)) {
+        if (self::readsElsewhere($relation) || !$this->inner->isRelationshipLoaded($model, $relation)) {
             return false;
         }
 
@@ -51,20 +52,20 @@ final class ProviderReadLoadState implements RelationshipLoadStateInterface
 
     /**
      * Whether the model already holds the relation's value, as storage reports it. It never
-     * holds a relation read through a foreign key.
+     * holds a relation read through a foreign key or another type's link rows.
      */
     public function isLoadedOnModel(mixed $model, RelationInterface $relation): bool
     {
-        return !self::readsByForeignKey($relation) && $this->inner->isRelationshipLoaded($model, $relation);
+        return !self::readsElsewhere($relation) && $this->inner->isRelationshipLoaded($model, $relation);
     }
 
     /**
-     * Whether `$relation` is read through a foreign key, so the model never holds it and a lazy
-     * one renders links only until it is included.
+     * Whether `$relation` is read through a foreign key or another type's link rows, so the model
+     * never holds it and a lazy one renders links only until it is included.
      */
-    private static function readsByForeignKey(RelationInterface $relation): bool
+    private static function readsElsewhere(RelationInterface $relation): bool
     {
-        return ForeignKey::nameOf($relation) !== null && \count($relation->relatedTypes()) === 1;
+        return InverseRelations::reads($relation) || (ForeignKey::nameOf($relation) !== null && \count($relation->relatedTypes()) === 1);
     }
 
     private function readsThroughProvider(RelationInterface $relation): bool

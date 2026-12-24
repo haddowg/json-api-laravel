@@ -115,7 +115,7 @@ final readonly class ForeignKeyScope
      * Whether a column of `$family` can hold `$value`, which PostgreSQL refuses to compare
      * otherwise.
      */
-    private static function holds(string $family, int|string $value): bool
+    public static function holds(string $family, int|string $value): bool
     {
         return match ($family) {
             'int' => \is_int($value) || \preg_match('/^-?\d+$/', $value) === 1,

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\Server;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\BelongsToMany as BelongsToManyRelation;
 use haddowg\JsonApi\Resource\Field\FieldInterface;
 use haddowg\JsonApi\Resource\Field\Id;
 use haddowg\JsonApi\Resource\Field\IdEncoderInterface;
@@ -26,6 +27,7 @@ use haddowg\JsonApi\Resource\SerializerResolverInterface;
 use haddowg\JsonApi\Resource\Through\PivotRowRelations;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\AmbiguousModelEncoder;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\BelongsToLeaf;
+use haddowg\JsonApiLaravel\DataProvider\Eloquent\InverseLinkRowRelation;
 use haddowg\JsonApiLaravel\DataProvider\Eloquent\ModelEncoders;
 use haddowg\JsonApiLaravel\DataProvider\FilterPaths;
 use haddowg\JsonApiLaravel\DataProvider\RelationCriteriaFactory;
@@ -255,12 +257,16 @@ final class FilterPathGuard
 
     /**
      * The pivot model `$relation` joins through, from a fresh `$parent`, or null when the
-     * relation isn't a `belongsToMany` of that model.
+     * relation isn't a `belongsToMany` of that model. An inverse relation's is its link-row model.
      *
      * @param class-string<Model>|null $parent
      */
     private static function pivotModel(?string $parent, RelationInterface $relation): ?Model
     {
+        if ($relation instanceof BelongsToManyRelation && ($rows = $relation->inverseLinkRows()) !== null) {
+            return InverseLinkRowRelation::rowModel($rows);
+        }
+
         if ($parent === null) {
             return null;
         }

@@ -41,6 +41,14 @@ final class KeysFirst extends RelationWindow
      */
     public const int LOAD_CHUNK = 1000;
 
+    /**
+     * The aliases a read over a whole link row selects the model's key and the values read off
+     * a keys row under, since the row may have columns of the same names.
+     */
+    private const string ROW_KEY = 'jsonapi_owner_key';
+
+    private const string ROW_VALUE = 'jsonapi_owner_value_';
+
     private readonly Model $model;
 
     /**
@@ -159,13 +167,20 @@ final class KeysFirst extends RelationWindow
 
     /**
      * Selects a pivot relation's join row with each related row of `$builder`, under a
-     * `pivot_` alias, which {@see of()} given the relation hydrates onto the row.
+     * `pivot_` alias, which {@see of()} given the relation hydrates onto the row. An inverse
+     * relation's is its whole link row, which its model may read any column of.
      *
      * @param Builder<Model>                    $builder
      * @param BelongsToMany<Model, Model, *, *> $relation
      */
     public static function selectPivot(Builder $builder, BelongsToMany $relation): void
     {
+        if ($relation instanceof InverseLinkRowRelation) {
+            $builder->addSelect($relation->getTable() . '.*');
+
+            return;
+        }
+
         foreach (self::pivotColumns($relation) as $column) {
             $builder->addSelect($relation->getTable() . '.' . $column . ' as pivot_' . $column);
         }
@@ -387,6 +402,7 @@ final class KeysFirst extends RelationWindow
             $window = null;
             if ($rows !== null) {
                 $partition = match (true) {
+                    $eager instanceof InverseLinkRowRelation => $eager->partition(),
                     $eager instanceof HasOneOrMany => $eager->getQualifiedForeignKeyName(),
                     $eager instanceof HasOneOrManyThrough => $eager->getQualifiedFirstKeyName(),
                     $eager instanceof BelongsToMany => $eager->getQualifiedForeignPivotKeyName(),
@@ -510,9 +526,13 @@ final class KeysFirst extends RelationWindow
             }
         }
 
+        $wholeRow = $this->pivot instanceof InverseLinkRowRelation;
         $columns = [
-            $this->model->getQualifiedKeyName(),
-            ...\array_map(fn(string $column): string => $this->model->qualifyColumn($column), \array_values(\array_diff($this->values, [$this->model->getKeyName()]))),
+            $this->model->getQualifiedKeyName() . ($wholeRow ? ' as ' . self::ROW_KEY : ''),
+            ...\array_map(
+                fn(string $column): string => $this->model->qualifyColumn($column) . ($wholeRow ? ' as ' . self::ROW_VALUE . $column : ''),
+                \array_values(\array_diff($this->values, [$this->model->getKeyName()])),
+            ),
         ];
         $bindings = $query->getRawBindings()['select'];
         $kept = [];
@@ -749,6 +769,12 @@ final class KeysFirst extends RelationWindow
      */
     private function hydratePivot(Model $row, BelongsToMany $relation): void
     {
+        if ($relation instanceof InverseLinkRowRelation) {
+            $this->hydrateLinkRow($row, $relation);
+
+            return;
+        }
+
         [$columns, $accessor] = $this->pivotShape ??= [self::pivotColumns($relation), $relation->getPivotAccessor()];
         $raw = $row->getAttributes();
         $attributes = [];
@@ -759,6 +785,30 @@ final class KeysFirst extends RelationWindow
 
         $row->setRawAttributes($raw, true);
         $row->setRelation($accessor, $relation->newExistingPivot($attributes));
+    }
+
+    /**
+     * Moves the link row {@see selectPivot()} selected into `$relation`'s pivot, leaving `$row`
+     * the key, the values and the `jsonapi_` columns the read added.
+     */
+    private function hydrateLinkRow(Model $row, InverseLinkRowRelation $relation): void
+    {
+        $own = [];
+        $held = [];
+        foreach ($row->getAttributes() as $column => $value) {
+            if ($column === self::ROW_KEY) {
+                $own[$this->model->getKeyName()] = $value;
+            } elseif (\str_starts_with($column, self::ROW_VALUE)) {
+                $own[\substr($column, \strlen(self::ROW_VALUE))] = $value;
+            } elseif (\str_starts_with($column, 'jsonapi_') || \str_starts_with($column, 'laravel_')) {
+                $own[$column] = $value;
+            } else {
+                $held[$column] = $value;
+            }
+        }
+
+        $row->setRawAttributes($own, true);
+        $row->setRelation($relation->getPivotAccessor(), $relation->newExistingPivot($held));
     }
 
     /**

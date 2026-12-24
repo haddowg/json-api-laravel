@@ -86,7 +86,6 @@ final class RelationCountBatcher
             return null;
         }
 
-        $provider = $this->providers->forType($type);
         $serializer = $server->serializerFor($type);
 
         // Resolve each parent's wire id once (the provider keys its counts by it), and
@@ -108,6 +107,7 @@ final class RelationCountBatcher
                 continue;
             }
 
+            $provider = $this->providers->relationProviderFor($type, $relation);
             $criteria = $this->countCriteria($server, $type, $relation, $request, $provider instanceof PivotAwareProviderInterface && ($relation->relatedTypes()[0] ?? null) !== null && $provider->supportsPivot($relation->relatedTypes()[0], $relation));
 
             // An identified MorphToMany counts its pairs, with each scoped type admitted first.

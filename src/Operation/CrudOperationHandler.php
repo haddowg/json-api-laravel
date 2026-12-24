@@ -117,6 +117,7 @@ use haddowg\JsonApiLaravel\DataProvider\FilterPaths;
 use haddowg\JsonApiLaravel\DataProvider\ForeignKeyReads;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphMembers;
 use haddowg\JsonApiLaravel\DataProvider\IdentifiedMorphTargets;
+use haddowg\JsonApiLaravel\DataProvider\InverseRelations;
 use haddowg\JsonApiLaravel\DataProvider\PivotAwareProviderInterface;
 use haddowg\JsonApiLaravel\DataProvider\PivotCollectionResult;
 use haddowg\JsonApiLaravel\DataProvider\PivotCursorCollectionResult;
@@ -785,7 +786,7 @@ final class CrudOperationHandler implements OperationHandlerInterface
         $resource = $server->hasResourceFor($type) ? $server->resourceFor($type) : null;
 
         $filters = $resource?->allFilters() ?? [];
-        $paths = FilterPaths::of($server, $resource, admission: $this->polymorphicMembers()->admission($server), pivotRows: new PivotRowRelationRouter($this->providers), morphAdmission: $this->polymorphicMembers()->morphAdmission($server), relationReader: $request !== null ? $this->foreignKeys()->relationReader($server, $request) : null);
+        $paths = FilterPaths::of($server, $resource, admission: $this->polymorphicMembers()->admission($server), pivotRows: new PivotRowRelationRouter($this->providers), morphAdmission: $this->polymorphicMembers()->morphAdmission($server), relationReader: $request !== null ? InverseRelations::relationReader($this->providers, $server, $type, $request) : null);
 
         // The always-on filter-value gate: a client-supplied
         // `filter[<key>]` value is validated against the filter's declared value
@@ -2045,6 +2046,11 @@ final class CrudOperationHandler implements OperationHandlerInterface
      */
     private function formatPivotDates(Server $server, BelongsToMany $relation, array $pivots): array
     {
+        // Core casts an inverse relation's values as it does those of the forward relation.
+        if ($relation->isInverse()) {
+            return $pivots;
+        }
+
         $dates = [];
         foreach ($relation->pivotFields() as $field) {
             if ($server->outputTimezone() !== null && $field instanceof AcceptsDefaultOutputTimezoneInterface) {

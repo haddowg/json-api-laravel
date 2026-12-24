@@ -17,12 +17,23 @@ parameters:
         # A polymorphic foreign key partitions a window and groups a count by its id column in
         # lower case, an expression built from the qualified column alone. Laravel types
         # Expression's value as literal-string and groupLimit()'s column as a string, though its
-        # grammar wraps an Expression as it is. Scoped to the two files that build and pass it.
+        # grammar wraps an Expression as it is. Scoped to the files that build and pass it.
         -
             message: '#^Parameter \#1 \$value of class Illuminate\\Database\\Query\\Expression constructor expects TValue of float\|int\|literal-string, .+ given\.$#'
             paths:
                 - src/DataProvider/Eloquent/ForeignKeyScope.php
                 - src/DataProvider/Eloquent/EloquentDataProvider.php
+                - src/DataProvider/Eloquent/InverseLinkRowRelation.php
+        # An inverse relation's EXISTS compares its rows' id column with the outer key in the
+        # forms SQL can write, from qualified columns and bound values.
+        -
+            message: '#^Parameter \#1 \$sql of method Illuminate\\Database\\Query\\Builder::whereRaw\(\) expects .*literal-string.*$#'
+            path: src/DataProvider/Eloquent/InverseLinkRowRelation.php
+        # Its pivot is the link-row model, which need not be an Eloquent Pivot, so the relation
+        # returns a Model where Eloquent types a Pivot.
+        -
+            message: '#(::newPivot\(\) should return|::getPivotClass\(\) should return|::get\(\) should be compatible)#'
+            path: src/DataProvider/Eloquent/InverseLinkRowRelation.php
         -
             message: '#^Parameter \#2 \$column of method Illuminate\\Database\\Query\\Builder::groupLimit\(\) expects string, Illuminate\\Database\\Query\\Expression<.+>\|string given\.$#'
             path: src/DataProvider/Eloquent/KeysFirst.php

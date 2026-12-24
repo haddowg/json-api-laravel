@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace haddowg\JsonApiLaravel\DataProvider\Eloquent;
 
 use haddowg\JsonApi\Resource\AbstractResource;
+use haddowg\JsonApi\Resource\Field\BelongsToMany;
 use haddowg\JsonApi\Resource\Field\ForeignKey;
 use haddowg\JsonApi\Resource\Field\IdEncoderInterface;
 use haddowg\JsonApi\Resource\Field\MorphTo;
@@ -456,14 +457,16 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
 
             $hops === [] ? $leaf($related) : $this->whereHasAlong($related, $hops, $leaf);
         };
-        if (!$this->foreignKeyExists($query, $hop->relation, $hop->parentType, $inner, false)) {
+        if (!$this->foreignKeyExists($query, $hop->relation, $hop->parentType, $inner, false)
+            && !$this->ownerExists($query, $hop->relation, $inner, false)) {
             $query->whereHas($hop->storage(), $inner);
         }
     }
 
     /**
      * A `whereHas`, or with `$not` a `whereDoesntHave`, over the relation of `$type` stored as
-     * `$relationship`, through its foreign key when it declares one.
+     * `$relationship`, through its foreign key when it declares one, or its link rows when it is
+     * an inverse.
      *
      * @param Builder<Model>                       $query
      * @param (\Closure(Builder<Model>): mixed)|null $inner
@@ -478,7 +481,8 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
                 break;
             }
         }
-        if ($relation !== null && $type !== null && $this->foreignKeyExists($query, $relation, $type, $inner, $not)) {
+        if ($relation !== null && $type !== null
+            && ($this->foreignKeyExists($query, $relation, $type, $inner, $not) || $this->ownerExists($query, $relation, $inner, $not))) {
             return;
         }
 
@@ -534,6 +538,31 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             $inner($rows);
         }
         $query->addWhereExistsQuery($rows->toBase(), 'and', $not);
+
+        return true;
+    }
+
+    /**
+     * Keeps the rows that owners' link rows point at, or with `$not` the others, under the owner
+     * model's global scopes, for a relation declared with `inverseOf()`. `$inner` narrows the owners further. False for any other relation.
+     *
+     * @param Builder<Model>                       $query
+     * @param (\Closure(Builder<Model>): mixed)|null $inner
+     */
+    private function ownerExists(Builder $query, RelationInterface $relation, ?\Closure $inner, bool $not): bool
+    {
+        if (!$relation instanceof BelongsToMany || !$relation->isInverse()) {
+            return false;
+        }
+
+        $rows = $relation->inverseLinkRows();
+        $owners = EloquentRelation::noConstraints(fn(): InverseLinkRowRelation => InverseLinkRowRelation::of(
+            $relation,
+            $query->getModel(),
+            $this->encoders?->modelFor($relation->relatedTypes()[0]),
+            $rows !== null && $this->resourceOf !== null ? ($this->resourceOf)($rows->memberType) : null,
+        ));
+        $owners->whereLinked($query, $inner, $not);
 
         return true;
     }

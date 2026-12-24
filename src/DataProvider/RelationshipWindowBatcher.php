@@ -323,8 +323,9 @@ final class RelationshipWindowBatcher
 
         // No paginator and no relatedQuery: the relationship is neither sliced nor re-ordered or
         // narrowed from the primary request, so it renders its whole set. One read through a
-        // foreign key reads that set here too, since the parent model never holds it.
-        if ($paginator === null && $relatedQuery->isEmpty() && !$foreignKey) {
+        // foreign key or another type's link rows reads that set here too, since the parent
+        // model never holds it.
+        if ($paginator === null && $relatedQuery->isEmpty() && !$foreignKey && !InverseRelations::reads($relation)) {
             return null;
         }
 
@@ -434,7 +435,11 @@ final class RelationshipWindowBatcher
             $type,
             $relatedType,
             // Relations through one foreign key read the same rows, whatever their names.
-            ForeignKey::nameOf($relation) !== null ? "\0fk\0" . ForeignKey::nameOf($relation) : ($relation->column() ?? $relation->name()),
+            match (true) {
+                ForeignKey::nameOf($relation) !== null => "\0fk\0" . ForeignKey::nameOf($relation),
+                InverseRelations::reads($relation) => "\0inverse\0" . $relation->inverseOf(),
+                default => $relation->column() ?? $relation->name(),
+            },
             $pivot,
             $criteria->window,
             $criteria->wantsCount,
@@ -462,7 +467,7 @@ final class RelationshipWindowBatcher
             return \array_map(static fn(object $parent): CollectionResult => $batch->for($serializer->getId($parent)), $parents);
         }
 
-        if (!$this->providers->supportsType($type)) {
+        if (!$this->providers->supportsType($type) && !InverseRelations::reads($relation)) {
             $provider = $this->providers->forType($relatedType);
 
             return \array_map(
@@ -968,17 +973,18 @@ final class RelationshipWindowBatcher
     }
 
     /**
-     * Whether `$type`'s provider reads the relation's pivot columns, so a read order the
-     * relation declares over a pivot field windows as it orders the related endpoint.
+     * Whether the provider reading the relation for `$type` parents reads its pivot columns, so
+     * a read order the relation declares over a pivot field windows as it orders the related
+     * endpoint.
      */
     private function queriesPivotColumns(string $type, RelationInterface $relation): bool
     {
         $relatedType = $relation->relatedTypes()[0] ?? null;
-        if ($relatedType === null || !$this->providers->supportsType($type)) {
+        if ($relatedType === null || !$this->providers->supportsType(InverseRelations::reads($relation) ? $relatedType : $type)) {
             return false;
         }
 
-        $provider = $this->providers->forType($type);
+        $provider = $this->providers->relationProviderFor($type, $relation);
 
         return $provider instanceof PivotAwareProviderInterface && $provider->supportsPivot($relatedType, $relation);
     }

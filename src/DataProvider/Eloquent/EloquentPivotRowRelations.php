@@ -97,6 +97,13 @@ final class EloquentPivotRowRelations implements PivotRowRelations
      */
     private static function endType(RelationInterface $relation, string $parentType, ?string $parent, string $foreignKey): ?string
     {
+        if ($relation instanceof BelongsToMany && ($rows = $relation->inverseLinkRows()) !== null) {
+            $row = InverseLinkRowRelation::rowModel($rows);
+            $owner = $row !== null ? EloquentDataProvider::belongsToOf($row, $rows->ownerField()) : null;
+
+            return $foreignKey === $owner?->getForeignKeyName() ? $rows->ownerType : null;
+        }
+
         $eloquent = self::eloquentRelation($relation, $parent);
 
         return match (true) {
@@ -117,7 +124,7 @@ final class EloquentPivotRowRelations implements PivotRowRelations
      */
     private static function eloquentRelation(RelationInterface $relation, ?string $parent): ?EloquentBelongsToMany
     {
-        if (!$relation instanceof BelongsToMany || $parent === null) {
+        if (!$relation instanceof BelongsToMany || $relation->isInverse() || $parent === null) {
             return null;
         }
 
@@ -134,12 +141,17 @@ final class EloquentPivotRowRelations implements PivotRowRelations
 
     /**
      * A fresh pivot row of `$relation` declared on `$parent`, or `null` when it is no
-     * `belongsToMany` of that model. A `morphToMany` reads no pivot rows a path walks.
+     * `belongsToMany` of that model. A `morphToMany` reads no pivot rows a path walks. An
+     * inverse relation's is its link-row model, whatever model declares it.
      *
      * @param class-string<Model>|null $parent
      */
-    public static function pivotRow(RelationInterface $relation, ?string $parent): ?Pivot
+    public static function pivotRow(RelationInterface $relation, ?string $parent): ?Model
     {
+        if ($relation instanceof BelongsToMany && ($rows = $relation->inverseLinkRows()) !== null) {
+            return InverseLinkRowRelation::rowModel($rows);
+        }
+
         $eloquent = self::eloquentRelation($relation, $parent);
         if ($eloquent === null) {
             return null;
