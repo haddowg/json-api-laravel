@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.35.1](https://github.com/haddowg/json-api-laravel/compare/v2.35.0...v2.35.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* walk cursor pages sorted by any date, time or interval column ([#417](https://github.com/haddowg/json-api-laravel/issues/417)) ([47afc4e](https://github.com/haddowg/json-api-laravel/commit/47afc4ef02a5a8fd9364383952b04f1ca67e1818))
+
 ## [2.35.0](https://github.com/haddowg/json-api-laravel/compare/v2.34.2...v2.35.0) (2026-12-23)
 
 
