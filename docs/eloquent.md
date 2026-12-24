@@ -1347,12 +1347,25 @@ The type column is compared with every stored value the `typeMap` gives the memb
 with every form of the member's key: the key, either case of a UUID, and the wire id of a type
 with an encoder, or the alternate key when the forward relation declares `storesAlternateKeys()`.
 
-A filter crossing the relation is one correlated `EXISTS` over the same join. For a member type
-with a custom id encoder or a [value-object key](#keys-behind-casts), one query first reads the
-distinct ids the rows hold, and the filter also matches those stored in another form. That suits a
-table with a few such ids. The filter compares every row with every one of them, so it slows
-quickly as they grow, to about a second for 1,000 on SQLite. Store the key in a table you filter
-through.
+A filter crossing the relation is one correlated `EXISTS` over the same join, which compares the
+stored id with the member's key and runs no other query. SQL can't decode a wire id, so a member
+type with an id encoder takes one more. It reads the distinct ids that match no member's key from
+the rows of the owners the filter admits, under their global scopes, and decodes them in PHP. The
+members they name join the filter as `or clips.id in (...)`, or as `and clips.id not in (...)`
+for `WhereDoesntHave`. An id that decodes to nothing is ignored. `BinaryUuidEncoder` needs no
+extra query where SQL can write its text.
+
+That query returns nothing when the rows hold only keys, but the database still checks each of the
+type's rows. On SQLite with an index on the type and id columns, a million such rows took about
+130 ms per filter.
+
+The list binds one value per member linked by a wire id, two or three for a UUID. A database
+limits how many values one statement binds: 65,535 on MySQL and PostgreSQL, and 32,766 on SQLite
+by default. A filter whose owners link more members than that by wire id fails, so store the key
+in a table that large.
+
+A key behind a [value-object cast](#keys-behind-casts) with no encoder is compared as the column
+stores it.
 
 ## Polymorphic relations and the morph map
 

@@ -384,39 +384,176 @@ final class InverseLinkRowRelation extends BelongsToMany
     }
 
     /**
-     * The owners with a link row pointing at the row of `$parentQuery`, for an `EXISTS`: the
-     * joined query with the id column compared with the outer row's key and the type column
-     * with the stored values of its type. Several rows linking one pair need no choosing
-     * between, since nothing reads their pivot.
+     * Keeps the rows of `$members` that `$inner`'s owners link, or with `$not` the others: an
+     * `EXISTS` over the rows holding a member's key and, for a type whose ids are encoded, the
+     * members whose wire id a row holds. SQL can't decode one, so those ids are read first.
+     *
+     * @param Builder<Model>                         $members
+     * @param (\Closure(Builder<Model>): mixed)|null $inner narrows the owners, under their global scopes
+     */
+    public function whereLinked(Builder $members, ?\Closure $inner, bool $not): void
+    {
+        $owners = $this->linkingOwners($members);
+        if ($inner !== null) {
+            // Grouped as Eloquent groups a scope's conditions, and run once for both queries.
+            $owners->withGlobalScope('jsonapi_owner_filter', $inner);
+        }
+
+        $linking = $owners->toBase();
+        $encoded = $this->keysHeldEncoded($linking);
+        $this->compareMember($holding = clone $linking);
+
+        $key = $this->getQualifiedParentKeyName();
+        if ($encoded === []) {
+            $members->addWhereExistsQuery($holding, 'and', $not);
+        } elseif ($not) {
+            // A member without the alternate key is linked by nothing, and `NOT IN` drops a null.
+            $members->addWhereExistsQuery($holding, 'and', true)
+                ->where(static fn(Builder $query): Builder => $query->whereNotIn($key, $encoded)->orWhereNull($key));
+        } else {
+            $members->where(static fn(Builder $query): Builder => $query->addWhereExistsQuery($holding)->orWhereIn($key, $encoded));
+        }
+    }
+
+    /**
+     * The owners with a link row holding the outer row's key, which leaves out a row holding
+     * its wire id: {@see whereLinked()} finds both.
      *
      * @param Builder<Model> $query
      * @param Builder<Model> $parentQuery
      */
     public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
-        $query->select($columns);
-        if ($parentQuery->getQuery()->from == $query->getQuery()->from) {
+        $owners = $this->linkingOwners($parentQuery, $query)->select($columns);
+        $this->compareMember($owners->getQuery());
+
+        return $owners;
+    }
+
+    /**
+     * The owners joined to every link row of the member's type, whichever member it names.
+     * Several rows linking one pair need no choosing between, since nothing reads their pivot.
+     *
+     * @param Builder<Model>      $members the query of the members, whose table the owners' may share
+     * @param Builder<Model>|null $owners
+     *
+     * @return Builder<Model>
+     */
+    private function linkingOwners(Builder $members, ?Builder $owners = null): Builder
+    {
+        $owners ??= $this->related->newQueryWithoutRelationships();
+        if ($members->getQuery()->from == $owners->getQuery()->from) {
             $hash = $this->getRelationCountHash();
-            $query->from($this->related->getTable() . ' as ' . $hash);
+            $owners->from($this->related->getTable() . ' as ' . $hash);
             $this->related->setTable($hash);
         }
-        $this->performJoin($query);
+        $this->performJoin($owners);
 
-        $query->whereIn($this->row->qualifyColumn($this->rows->typeField()), $this->rows->storedTypes());
-        $this->compareMember($query->getQuery());
+        $owners->whereIn($this->row->qualifyColumn($this->rows->typeField()), $this->rows->storedTypes());
         if ($this->row->getGlobalScopes() !== []) {
             $key = $this->row->getQualifiedKeyName();
-            $query->whereIn($key, $this->row->newQuery()->select($key)->toBase());
+            $owners->whereIn($key, $this->row->newQuery()->select($key)->toBase());
         }
 
-        return $query;
+        return $owners;
+    }
+
+    /**
+     * The keys of the members whose wire id a row of `$linking` holds. A type with no encoder,
+     * or whose encoded form SQL writes itself, needs no query. An id equal to a member's key is
+     * that key, and one that decodes to nothing names no member.
+     *
+     * @return list<string|int>
+     */
+    private function keysHeldEncoded(QueryBuilder $linking): array
+    {
+        $connection = $this->row->getConnection();
+        $id = $this->getQualifiedForeignPivotKeyName();
+        if ($this->encoder === null || ($this->encoder instanceof BinaryUuidEncoder && BinaryUuidText::sql($connection, $connection->getQueryGrammar()->wrap($id)) !== null)) {
+            return [];
+        }
+
+        $held = (clone $linking)->select($id)->distinct()->whereNotNull($id)
+            ->whereNotExists(fn(QueryBuilder $query) => $this->memberHolding($query));
+
+        $keys = [];
+        foreach ($held->pluck($this->rows->idField()) as $wire) {
+            $decoded = \is_string($wire) || \is_int($wire) ? $this->encoder->decode((string) $wire) : null;
+            if ($decoded === null || \strcasecmp($this->encoder->encode($decoded), (string) $wire) !== 0) {
+                continue;
+            }
+            foreach (StoredIdForms::forms(null, [StoredKey::of($this->parent, $this->parentKey, $decoded)]) as $key) {
+                if ((\is_string($key) || \is_int($key)) && $this->canHoldKey($key)) {
+                    $keys[$key] = $key;
+                }
+            }
+        }
+
+        return \array_values($keys);
+    }
+
+    /**
+     * Selects the member whose key the outer link row holds, whatever scope hides it.
+     */
+    private function memberHolding(QueryBuilder $query): void
+    {
+        $alias = 'jsonapi_member';
+        $grammar = $query->getGrammar();
+        $driver = $this->row->getConnection()->getDriverName();
+        $id = $grammar->wrap($this->getQualifiedForeignPivotKeyName());
+        $key = $grammar->wrap($alias . '.' . $this->parentKey);
+        $query->selectRaw('1')->from($this->memberTable(), $alias);
+
+        if ($driver === 'pgsql') {
+            $native = $this->idFamily() === StoredKey::columnFamily($this->parent, $this->parentKey, $this->memberTable());
+            $query->whereRaw($native ? $key . ' = ' . $id : 'CAST(' . $key . ' AS TEXT) = CAST(' . $id . ' AS TEXT)');
+        } elseif (\in_array($driver, ['mysql', 'mariadb'], true) && $this->integerKey()) {
+            $query->whereRaw(self::digits($id))->whereRaw($key . ' = CAST(' . $id . ' AS SIGNED)');
+        } else {
+            $query->whereRaw($key . ' = ' . $id);
+        }
+    }
+
+    /**
+     * SQL testing that a text column holds an integer as MySQL writes one, which compares a
+     * text column with an integer key by its leading digits alone.
+     */
+    private static function digits(string $column): string
+    {
+        return $column . " REGEXP '^(0|-?[1-9][0-9]*)$'";
+    }
+
+    /**
+     * Whether the member's key column can hold `$key`, which PostgreSQL refuses to compare
+     * with a value of another kind.
+     */
+    private function canHoldKey(string|int $key): bool
+    {
+        if ($this->integerKey()) {
+            return \filter_var($key, \FILTER_VALIDATE_INT) !== false;
+        }
+
+        return StoredKey::columnFamily($this->parent, $this->parentKey, $this->memberTable()) !== 'uuid' || StoredIdForms::isUuidLike((string) $key);
+    }
+
+    /**
+     * The member model's own table, which a query of one type inside itself renames.
+     */
+    private function memberTable(): string
+    {
+        return (new ($this->parent::class)())->getTable();
+    }
+
+    private function integerKey(): bool
+    {
+        return $this->parentKey === $this->parent->getKeyName()
+            ? $this->parent->getKeyType() === 'int'
+            : \in_array($this->parent->getCasts()[$this->parentKey] ?? null, ['int', 'integer'], true);
     }
 
     /**
      * Compares the id column with the outer row's key in each form SQL can write: the key
-     * itself, and a uuid-shaped one in either case. A form only PHP can work out, an encoded
-     * key or one behind a value-object cast, is paired with its key from the distinct ids the
-     * rows hold, read first.
+     * itself, a uuid-shaped one in either case, and a binary uuid as text.
      */
     private function compareMember(QueryBuilder $query): void
     {
@@ -433,9 +570,7 @@ final class InverseLinkRowRelation extends BelongsToMany
             return;
         }
 
-        $integer = $this->parentKey === $this->parent->getKeyName()
-            ? $this->parent->getKeyType() === 'int'
-            : \in_array($this->parent->getCasts()[$this->parentKey] ?? null, ['int', 'integer'], true);
+        $integer = $this->integerKey();
         $sameNative = $postgres && $family !== 'text' && $family === StoredKey::columnFamily($this->parent, $this->parentKey, $this->parent->getTable());
         // PostgreSQL compares only columns of one kind, so two of differing kinds compare as text.
         // SQLite compares them as numbers, which leaves an index on the id column unused.
@@ -448,50 +583,10 @@ final class InverseLinkRowRelation extends BelongsToMany
                 $forms[] = \sprintf("CASE WHEN %1\$s LIKE '________-____-____-____-____________' THEN %2\$s(%1\$s) ELSE %1\$s END", $read, $case);
             }
         }
-        $same = \count($forms) === 1 ? $held . ' = ' . $read : \sprintf('%s in (%s)', $held, \implode(', ', $forms));
-
-        $pairs = $this->pairsHeldInOtherForms();
-        if ($pairs === []) {
-            $query->whereRaw($same);
-
-            return;
+        $query->whereRaw(\count($forms) === 1 ? $held . ' = ' . $read : \sprintf('%s in (%s)', $held, \implode(', ', $forms)));
+        // A wire id such as `12-abc` isn't key 12.
+        if ($this->encoder !== null && $integer && \in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $query->whereRaw(self::digits($id));
         }
-
-        $text = $postgres ? 'CAST(' . $key . ' AS TEXT)' : $key;
-        $heldText = $postgres && $family !== 'text' ? 'CAST(' . $id . ' AS TEXT)' : $id;
-        $bindings = [];
-        foreach ($pairs as $form => $memberKey) {
-            \array_push($bindings, (string) $form, $memberKey);
-        }
-        // An id held in another form names its own key alone: MySQL compares a text column with
-        // an integer key by the text's leading digits, so `12-abc` would also match key 12.
-        $query->whereRaw(\sprintf('CASE %s%s ELSE %s END', $heldText, \str_repeat(\sprintf(' WHEN ? THEN %s = ?', $text), \count($pairs)), $same), $bindings);
-    }
-
-    /**
-     * The key each stored id names when it isn't that key as stored, by the stored id.
-     *
-     * @return array<array-key, string>
-     */
-    private function pairsHeldInOtherForms(): array
-    {
-        if ($this->encoder === null && !StoredKey::castsValueObject($this->parent, $this->parentKey)) {
-            return [];
-        }
-
-        $id = $this->getQualifiedForeignPivotKeyName();
-        $pairs = [];
-        foreach ($this->row->getConnection()->table($this->table)->whereIn($this->row->qualifyColumn($this->rows->typeField()), $this->rows->storedTypes())->whereNotNull($id)->distinct()->pluck($id) as $held) {
-            if (!\is_string($held) && !\is_int($held)) {
-                continue;
-            }
-            $wire = StoredIdForms::wireId($this->encoder, $held);
-            $key = StoredKey::comparable($this->encoder !== null ? $this->encoder->decode($wire) : StoredKey::of($this->parent, $this->parentKey, $wire));
-            if ($key !== null && StoredIdForms::comparable($key) !== StoredIdForms::comparable($held)) {
-                $pairs[(string) $held] = $key;
-            }
-        }
-
-        return $pairs;
     }
 }

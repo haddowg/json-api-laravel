@@ -8,10 +8,12 @@ The owner type's provider always reads it, as with a foreign key, because only t
 
 - Several rows can link one owner to one member, so every query keeps the row with the least key of each pair, through a grouped subquery on the row table. A native `belongsToMany` still lists a duplicate once per row.
 - The stored key takes several forms: either case of a UUID, or a wire id. A page of members groups its rows by the id column, by its lower case, or by a `CASE` over each member's forms.
-- A filter compares columns, and SQL can't encode an id. For a member type with a custom id encoder or a value-object key, the filter first reads the distinct ids the rows hold and pairs those stored in another form with their keys.
+- A filter compares columns, and SQL can't decode a wire id. For a member type with an id encoder, the filter first reads the distinct ids that match no key from the rows of the owners it admits, decodes them in PHP and adds the members as one `IN` list. A type with no encoder runs no extra query.
+- That list binds a value per member linked by a wire id, so a filter matching more of them than the database's parameter limit, 65,535 on MySQL and PostgreSQL, fails. Splitting the list would not help, since every part is in the same statement. An application with that many stores the key.
 - The global scopes of the row model apply from both ends, so a soft-deleted link row is missing from both.
 
 ## Considered options
 
 - Asking for a native `morphToMany` on the model: it repeats the row class, the columns and the type map, resolves the alias through the morph map instead of the `typeMap`, and matches one form of the key.
+- Pairing each stored wire id with its key inside the `EXISTS`: every member is compared with every pair for every row, which took 12 seconds for 2,000 ids on SQLite.
 - Querying the link rows and loading their owners afterwards: a scope that hides an owner would leave pages short and counts wrong.

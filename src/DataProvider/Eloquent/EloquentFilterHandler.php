@@ -543,9 +543,8 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
     }
 
     /**
-     * An `EXISTS`, or with `$not` a `NOT EXISTS`, over the owners whose link rows point at the
-     * outer row, under the owner model's global scopes, for a relation declared with
-     * `inverseOf()`. `$inner` narrows the owners further. False for any other relation.
+     * Keeps the rows that owners' link rows point at, or with `$not` the others, under the owner
+     * model's global scopes, for a relation declared with `inverseOf()`. `$inner` narrows the owners further. False for any other relation.
      *
      * @param Builder<Model>                       $query
      * @param (\Closure(Builder<Model>): mixed)|null $inner
@@ -563,7 +562,7 @@ final class EloquentFilterHandler implements FilterHandlerInterface, TargetsType
             $this->encoders?->modelFor($relation->relatedTypes()[0]),
             $rows !== null && $this->resourceOf !== null ? ($this->resourceOf)($rows->memberType) : null,
         ));
-        $not ? $query->whereDoesntHave($owners, $inner) : $query->whereHas($owners, $inner);
+        $owners->whereLinked($query, $inner, $not);
 
         return true;
     }
