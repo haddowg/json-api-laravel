@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.35.2](https://github.com/haddowg/json-api-laravel/compare/v2.35.1...v2.35.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* answer 400 to a cursor value the database refuses ([#422](https://github.com/haddowg/json-api-laravel/issues/422)) ([06afc33](https://github.com/haddowg/json-api-laravel/commit/06afc33dd00c7f45b1d02b5ae602d6c202b9a95e))
+* carry a column's stored value in every cursor ([#419](https://github.com/haddowg/json-api-laravel/issues/419)) ([3e111f3](https://github.com/haddowg/json-api-laravel/commit/3e111f3f51f0a5d54b9b0db6b0e34e895d4aaae3))
+
 ## [2.35.1](https://github.com/haddowg/json-api-laravel/compare/v2.35.0...v2.35.1) (2026-12-28)
 
 
