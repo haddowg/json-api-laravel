@@ -15,6 +15,7 @@ use haddowg\JsonApi\Collection\LinkRows\LinkRowQuery;
 use haddowg\JsonApi\Collection\LinkRows\LinkRowQueryInterface;
 use haddowg\JsonApi\Collection\WindowExecutor;
 use haddowg\JsonApi\Operation\QueryParameters;
+use haddowg\JsonApi\Pagination\CursorBoundary;
 use haddowg\JsonApi\Pagination\CursorCodec;
 use haddowg\JsonApi\Pagination\CursorWindow;
 use haddowg\JsonApi\Pagination\OffsetWindow;
@@ -2247,6 +2248,7 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         if ($boundary !== null) {
             $parameter = $backward ? 'page[before]' : 'page[after]';
             $this->keysetResolver->assertFresh($boundary, $columns, $parameter);
+            $boundary = self::storedBoundary($boundary, $columns, $model, $pivot, $parameter);
         }
 
         // `?withCount=_self_` counts the filtered collection, before the keyset bound.
@@ -2280,6 +2282,34 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
     public function keysCursorSort(string $type, SortInterface $sort): bool
     {
         return $this->sortHandler->keysCursorSort($sort);
+    }
+
+    /**
+     * `$boundary` with what the column holds for each level's cursor value, a `pivot.` level's column
+     * being the join model's. A custom level's value is its expression's own.
+     *
+     * @param list<KeysetColumn>                             $columns
+     * @param EloquentBelongsToMany<Model, Model, *, *>|null $pivot
+     */
+    private static function storedBoundary(CursorBoundary $boundary, array $columns, Model $model, ?EloquentBelongsToMany $pivot, string $parameter): CursorBoundary
+    {
+        $values = $boundary->values;
+        foreach ($columns as $column) {
+            if ($column->sort !== null) {
+                continue;
+            }
+            $onPivot = $pivot !== null && \str_starts_with($column->column, RelationCriteriaFactory::PIVOT_PREFIX);
+            $stored = CursorValue::read(
+                $onPivot ? $pivot->newPivot() : $model,
+                $onPivot ? \substr($column->column, \strlen(RelationCriteriaFactory::PIVOT_PREFIX)) : $column->column,
+                $values[$column->column] ?? null,
+                $parameter,
+            );
+            \assert($stored === null || \is_scalar($stored));
+            $values[$column->column] = $stored;
+        }
+
+        return new CursorBoundary($values, $boundary->pointsToNextItems, $boundary->descending);
     }
 
     /**
@@ -2341,27 +2371,10 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         if ($pivot !== null && \str_starts_with($column, RelationCriteriaFactory::PIVOT_PREFIX)) {
             $join = $row->getRelation($pivot->getPivotAccessor());
 
-            return $join instanceof Model ? self::orderedValue($join, \substr($column, \strlen(RelationCriteriaFactory::PIVOT_PREFIX))) : null;
+            return $join instanceof Model ? CursorValue::mint($join, \substr($column, \strlen(RelationCriteriaFactory::PIVOT_PREFIX))) : null;
         }
 
-        return self::orderedValue($row, $column);
-    }
-
-    /**
-     * An attribute as the database orders it: the column's own value where a cast reads it as a
-     * date, an interval or a Unix timestamp, whose other forms compare differently, and the
-     * attribute otherwise.
-     */
-    private static function orderedValue(Model $model, string $attribute): mixed
-    {
-        $value = $model->getAttribute($attribute);
-        if (!$value instanceof \DateTimeInterface && !$value instanceof \DateInterval && !$model->hasCast($attribute, 'timestamp')) {
-            return $value;
-        }
-
-        $stored = $model->getAttributes()[$attribute] ?? null;
-
-        return \is_scalar($stored) ? $stored : $value;
+        return CursorValue::mint($row, $column);
     }
 
     /**
