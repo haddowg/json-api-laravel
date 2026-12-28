@@ -82,18 +82,31 @@ final class CursorCastsTest extends Orchestra
         self::assertSame([], $this->brokenWalks($paths));
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function byteKeys(): iterable
+    {
+        yield 'read as they are' => ['cc-records'];
+        yield 'read as an object' => ['cc-masters'];
+    }
+
     #[Test]
-    public function bytesStayOutOfTheCursor(): void
+    #[DataProvider('byteKeys')]
+    public function aWalkOverAKeyOfBytesVisitsEveryRowOnce(string $type): void
     {
         Schema::create('cc_masters', static function (Blueprint $table): void {
             $table->binary('id', 16, fixed: true)->primary();
             $table->integer('rank');
         });
-        $id = '90000001-c3c3-4d55-9a6e-1f2d3c4b5a61';
-        DB::table('cc_masters')->insert(['id' => Uuid::fromString($id)->getBytes(), 'rank' => 1]);
-        DB::table('cc_masters')->insert(['id' => Uuid::fromString('90000002-c3c3-4d55-9a6e-1f2d3c4b5a61')->getBytes(), 'rank' => 2]);
+        // The first key is valid UTF-8, the rest aren't, and one starts as a marked value does.
+        $ids = ['10000001-4343-4d55-1a6e-1f2d3c4b5a61', '01000001-4343-4d55-1a6e-1f2d3c4b5a61', 'f0000003-c3c3-4d55-9a6e-1f2d3c4b5a61', 'f0000001-c3c3-4d55-9a6e-1f2d3c4b5a61', 'f0000002-c3c3-4d55-9a6e-1f2d3c4b5a61'];
+        foreach ($ids as $id) {
+            DB::table('cc_masters')->insert(['id' => Uuid::fromString($id)->getBytes(), 'rank' => 1]);
+        }
+        \sort($ids);
 
-        self::assertSame(['rank' => 1, 'id' => $id], $this->boundary('/api/cc-masters?sort=rank&page[size]=1'));
+        self::assertSame([$ids, $ids], $this->walk('/api/' . $type . '?sort=rank&page[size]=2'));
     }
 
     #[Test]
@@ -103,33 +116,84 @@ final class CursorCastsTest extends Orchestra
 
         $note = $this->boundary('/api/cc-tracks?sort=note&page[size]=1')['note'];
         self::assertIsString($note);
-        self::assertSame(1, DB::table('cc_tracks')->where('note', $note)->count());
+        $stored = \json_decode(\substr($note, 1), true);
+        self::assertIsString($stored);
+        self::assertSame(1, DB::table('cc_tracks')->where('note', $stored)->count());
         self::assertStringNotContainsString('note', $note);
     }
 
     /**
-     * @return iterable<string, array{string, mixed}>
+     * @return iterable<string, array{string, scalar, list<string>}>
      */
-    public static function issuedForms(): iterable
+    public static function usableEarlierValues(): iterable
     {
-        yield 'a flag' => ['live', true];
+        yield 'a flag' => ['live', false, ['5', '6', '1', '3', '8']];
+        yield 'an amount the cast writes back' => ['fee', '10.00', ['5', '1', '3', '8']];
+    }
+
+    /**
+     * @param list<string> $after
+     */
+    #[Test]
+    #[DataProvider('usableEarlierValues')]
+    public function anEarlierCursorThatNamesAStoredValueStillReads(string $column, string|int|float|bool $value, array $after): void
+    {
+        $this->seedTracks();
+
+        [$ids] = $this->page($this->earlier($column, $value, $column === 'live' ? 9 : 6, false));
+        \sort($ids);
+        \sort($after);
+        self::assertSame($after, $ids);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function staleEarlierValues(): iterable
+    {
         yield 'an object\'s own text' => ['number', 'no. k2'];
         yield 'an array, which had none' => ['tags', null];
         yield 'a decrypted value' => ['note', 'note 2'];
         yield 'an accessor\'s value' => ['title', 'TRACK 2'];
+        yield 'a value that isn\'t a marked one\'s' => ['title', "\u{1}{"];
+        yield 'bytes that aren\'t base64' => ['title', "\u{2}*"];
     }
 
     #[Test]
-    #[DataProvider('issuedForms')]
-    public function aCursorHoldingTheAttributesFormStillReads(string $column, mixed $value): void
+    #[DataProvider('staleEarlierValues')]
+    public function anEarlierCursorThatNamesNoStoredValueIsStale(string $column, ?string $value): void
     {
         $this->seedTracks();
-        \assert($value === null || \is_scalar($value));
         foreach ([false, true] as $descending) {
-            $token = (new CursorCodec())->encode(new CursorBoundary([$column => $value, 'id' => 2], true, [$column => $descending, 'id' => $descending]));
-
-            $this->get('/api/cc-tracks?sort=' . ($descending ? '-' : '') . $column . '&page[after]=' . \rawurlencode($token), ['Accept' => 'application/vnd.api+json'])->assertOk();
+            $this->get($this->earlier($column, $value, 2, $descending), ['Accept' => 'application/vnd.api+json'])
+                ->assertStatus(400)
+                ->assertJsonPath('errors.0.code', 'CURSOR_STALE')
+                ->assertJsonPath('errors.0.source.parameter', 'page[after]');
         }
+    }
+
+    #[Test]
+    public function aStoredTextThatStartsAsAMarkedValueDoesIsWalkedPast(): void
+    {
+        $this->seedTracks();
+        Schema::table('cc_tracks', static fn(Blueprint $table) => $table->text('label')->nullable());
+        foreach ([1 => "\u{2}b", 2 => "\u{1}a", 3 => "\u{2}*"] as $id => $label) {
+            DB::table('cc_tracks')->where('id', $id)->update(['label' => $label]);
+        }
+
+        $path = '/api/cc-tracks?sort=label&page[size]=';
+        [$expected] = $this->page($path . '50');
+        self::assertSame([$expected, $expected], $this->walk($path . '1'));
+    }
+
+    /**
+     * The path of the page after a cursor holding `$value` as the attribute gave it.
+     */
+    private function earlier(string $column, string|int|float|bool|null $value, int $id, bool $descending): string
+    {
+        $token = (new CursorCodec())->encode(new CursorBoundary([$column => $value, 'id' => $id], true, [$column => $descending, 'id' => $descending]));
+
+        return '/api/cc-tracks?sort=' . ($descending ? '-' : '') . $column . '&page[after]=' . \rawurlencode($token);
     }
 
     /**

@@ -65,6 +65,24 @@ A sort implementing [`OrdersEloquentQueryBuilder`](eloquent.md#self-applying-sor
 needs neither: the cursor reads its value back from the query. Anything else is a `500` `UnsupportedSort`. The token stores each value under its sort key, so
 a cursor minted under `?sort=value.cap` is a `400` `CURSOR_STALE` under `?sort=value.reach`.
 
+A cursor carries what each sort column stores, because the database orders by the stored value
+whatever a cast or an accessor reads it as. A model can so be sorted by an enum, an `array` or an
+`encrypted` cast, a custom cast class, an accessor's column or a column of raw bytes, and a walk
+still visits every row once.
+
+The database has to be able to order the column. PostgreSQL can't order a `json` column, though it
+can a `jsonb` one, and MySQL gives the arrays and objects of a `json` column no reliable order, so
+don't make those sortable on any page.
+
+> [!WARNING]
+> A cursor is encoded, not encrypted, so a client can read the stored values it carries. If an
+> accessor or a cast masks or rewrites a value you don't want clients to see, don't make that
+> column sortable on a cursor page. An `encrypted` cast's cursor carries the ciphertext, never the
+> decrypted value.
+
+A cursor whose value names no stored one, such as an accessor's value in a cursor issued by an
+earlier version, is a `400` `CURSOR_STALE`. The client should start the walk again.
+
 ## Offering a menu of strategies (`page[kind]`)
 
 A resource can offer **several** pagination strategies and let the client pick one per

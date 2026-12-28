@@ -12,7 +12,7 @@ final class CursorCastsServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        JsonApi::register([CcTrackResource::class, CcSetResource::class, CcMasterResource::class]);
-        JsonApi::provider(new EloquentDataProvider(['cc-tracks' => CcTrack::class, 'cc-sets' => CcSet::class, 'cc-masters' => CcMaster::class]), priority: -128);
+        JsonApi::register([CcTrackResource::class, CcSetResource::class, CcMasterResource::class, CcRecordResource::class]);
+        JsonApi::provider(new EloquentDataProvider(['cc-tracks' => CcTrack::class, 'cc-sets' => CcSet::class, 'cc-masters' => CcMaster::class, 'cc-records' => CcRecord::class]), priority: -128);
     }
 }

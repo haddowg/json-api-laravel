@@ -21,7 +21,7 @@ final class CcTrackResource extends AbstractResource
 
     public function sorts(): array
     {
-        return \array_map(static fn(string $column): SortByField => SortByField::make($column), HoldsCasts::COLUMNS);
+        return \array_map(static fn(string $column): SortByField => SortByField::make($column), [...HoldsCasts::COLUMNS, 'label']);
     }
 
     public function pagination(?PaginatorInterface $serverDefault): PaginatorInterface
