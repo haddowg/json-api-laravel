@@ -2245,8 +2245,8 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $boundary = $backward ? $window->before : $window->after;
         $orderColumns = $backward ? $this->flip($columns) : $columns;
 
+        $parameter = $backward ? 'page[before]' : 'page[after]';
         if ($boundary !== null) {
-            $parameter = $backward ? 'page[before]' : 'page[after]';
             $this->keysetResolver->assertFresh($boundary, $columns, $parameter);
             $boundary = self::storedBoundary($boundary, $columns, $model, $pivot, $parameter);
         }
@@ -2255,18 +2255,25 @@ final class EloquentDataProvider extends AbstractDataProvider implements Fetches
         $counter = $criteria->wantsCount ? clone $builder : null;
 
         $sortHandler ??= $this->sortHandler;
-        $keyset = new EloquentKeyset($model, $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler, $pivot?->getTable(), selectsExpressions: true);
-        if ($boundary !== null) {
-            $keyset->applyAfter($builder, $boundary, $orderColumns);
-        }
-        $keyset->orderBy($builder, $orderColumns);
-        $keys = KeysFirst::of($builder, $pivot)->selecting(self::keysetValues($columns));
+        $sorts = $paths !== null ? $sortHandler->forPaths($paths) : $sortHandler;
+        $ordered = static function (Builder $builder, ?CursorBoundary $boundary) use ($model, $sorts, $pivot, $orderColumns, $columns): array {
+            $keyset = new EloquentKeyset($model, $sorts, $pivot?->getTable(), selectsExpressions: true);
+            if ($boundary !== null) {
+                $keyset->applyAfter($builder, $boundary, $orderColumns);
+            }
+            $keyset->orderBy($builder, $orderColumns);
+
+            return [$keyset, KeysFirst::of($builder, $pivot)->selecting(self::keysetValues($columns))];
+        };
+        $unbounded = clone $builder;
+        [$keyset, $keys] = $ordered($builder, $boundary);
 
         // Over-fetch limit+1 keys in the (possibly flipped) order; the surplus key proves a
         // further page and only the page's rows load. A backward page is re-oriented to natural
         // forward order after the slice, and the cursors mint from its keys rows.
         $total = $counter === null ? null : KeysFirst::of($counter, $pivot)->count();
-        [$rows, $hasMore] = $keys->probeKeys(null, $window->limit);
+        $read = static fn(): array => $keys->probeKeys(null, $window->limit);
+        [$rows, $hasMore] = $boundary === null ? $read() : CursorQuery::run($read, static fn(): array => $ordered($unbounded, null)[1]->probeKeys(null, 1), $parameter);
         $page = \array_values($backward ? \array_reverse($rows) : $rows);
 
         return $this->mintSelected(
