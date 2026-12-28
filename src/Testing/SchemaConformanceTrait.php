@@ -35,7 +35,8 @@ use PHPUnit\Framework\Assert;
  *
  * Validation runs over **`opis/json-schema`** (a package `require-dev` + `suggest`),
  * which implements the JSON Schema 2020-12 dialect the projection targets natively — so
- * no meta-schema needs registering and the helper is fully offline.
+ * no meta-schema needs registering and the helper is fully offline. Later assertions and
+ * tests reuse the parsed schemas for as long as the document stays the same.
  *
  * **Included resources.** The envelope's `included` is a `oneOf` over the `<Type>Resource`
  * of every type the document's `?include` paths reach, discriminated by `type`, so a
@@ -62,7 +63,7 @@ use PHPUnit\Framework\Assert;
  */
 trait SchemaConformanceTrait
 {
-    /** @var array<string, \stdClass> the built document per server, registered under {@see documentId()} */
+    /** @var array<string, \stdClass> the built document per server */
     private array $generatedDocuments = [];
 
     /**
@@ -169,14 +170,11 @@ trait SchemaConformanceTrait
     {
         $decoded = \json_decode($body, false, 512, \JSON_THROW_ON_ERROR);
 
-        $document = $this->generatedDocument($server);
-        $normalized = SparseFieldsetSchema::normalize($fieldsets ?? []);
-        if ($normalized !== []) {
-            $document = SparseFieldsetSchema::relax($document, $normalized);
-        }
-
-        $schemas = $document->components->schemas ?? null;
-        if (!$schemas instanceof \stdClass || !isset($schemas->{$component})) {
+        $validator = GeneratedSchemaValidator::for(
+            $this->generatedDocument($server),
+            SparseFieldsetSchema::normalize($fieldsets ?? []),
+        );
+        if (!$validator->has($component)) {
             Assert::fail(\sprintf(
                 'The generated document has no "%s" schema, because no operation answers with it. '
                 . 'A document keeps only the schema components something references.',
@@ -184,12 +182,7 @@ trait SchemaConformanceTrait
             ));
         }
 
-        $validator = new Validator();
-        $resolver = $validator->resolver();
-        \assert($resolver !== null);
-        $resolver->registerRaw($document, self::documentId());
-
-        $result = $validator->validate($decoded, self::documentId() . ComponentNaming::schemaRef($component));
+        $result = $validator->validate($decoded, $component);
         $envelopeFailure = $result->isValid() ? null : $this->describeErrors($result->error());
 
         $included = $decoded instanceof \stdClass ? ($decoded->included ?? null) : null;
@@ -197,19 +190,18 @@ trait SchemaConformanceTrait
             return $envelopeFailure;
         }
 
-        $schemas = $document->components->schemas ?? null;
         $failures = [];
         foreach ($included as $index => $resource) {
             $type = $resource instanceof \stdClass ? ($resource->type ?? null) : null;
-            if (!\is_string($type) || !$schemas instanceof \stdClass) {
+            if (!\is_string($type)) {
                 continue;
             }
             $resourceComponent = ComponentNaming::base($type) . 'Resource';
-            if (!isset($schemas->{$resourceComponent})) {
+            if (!$validator->has($resourceComponent)) {
                 continue;
             }
 
-            $result = $validator->validate($resource, self::documentId() . ComponentNaming::schemaRef($resourceComponent));
+            $result = $validator->validate($resource, $resourceComponent);
             if (!$result->isValid()) {
                 $failures[] = \sprintf("/included/%d does not validate against \"%s\":\n%s", $index, $resourceComponent, $this->describeErrors($result->error()));
             }
@@ -260,11 +252,6 @@ trait SchemaConformanceTrait
         Assert::assertInstanceOf(DocumentFactory::class, $factory);
 
         return $factory;
-    }
-
-    private static function documentId(): string
-    {
-        return 'urn:haddowg:json-api:openapi:conformance';
     }
 
     /**
