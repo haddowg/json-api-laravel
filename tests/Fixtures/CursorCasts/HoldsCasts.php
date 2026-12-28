@@ -22,9 +22,10 @@ final class HoldsCasts
         'tags' => 'array',
         'note' => 'encrypted',
         'fee' => PriceCast::class,
+        'released' => 'date',
     ];
 
-    public const array COLUMNS = ['live', 'plays', 'gain', 'price', 'speed', 'number', 'tags', 'note', 'title', 'fee'];
+    public const array COLUMNS = ['live', 'plays', 'gain', 'price', 'speed', 'number', 'tags', 'note', 'title', 'fee', 'released'];
 
     public static function columns(Blueprint $table): void
     {
@@ -34,6 +35,7 @@ final class HoldsCasts
         $table->decimal('price', 8, 2)->nullable();
         $table->integer('speed')->nullable();
         $table->integer('fee')->nullable();
+        $table->date('released')->nullable();
         foreach (['number', 'tags', 'note', 'title'] as $text) {
             $table->text($text)->nullable();
         }
@@ -60,6 +62,7 @@ final class HoldsCasts
             'tags' => \json_encode(['live', $rank], \JSON_THROW_ON_ERROR),
             'note' => Crypt::encryptString('note ' . $rank),
             'fee' => $rank * 250,
+            'released' => \sprintf('2026-03-%02d', $rank),
             'title' => $rank === 1 ? 'untitled' : 'Track ' . $rank,
         ];
     }

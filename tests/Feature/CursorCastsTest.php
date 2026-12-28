@@ -186,10 +186,36 @@ final class CursorCastsTest extends Orchestra
         self::assertSame([$expected, $expected], $this->walk($path . '1'));
     }
 
+    #[Test]
+    public function aNonsenseCursorNeverFails(): void
+    {
+        $this->seedTracks();
+        $values = [null, 'nonsense', '', 7, 1.5, '99999999999999999999', true, "a\0b", "\u{1}", "\u{1}[1]", "\u{1}\"x\"", "\u{2}*", "\u{2}eA=="];
+        $problems = [];
+        foreach (HoldsCasts::COLUMNS as $column) {
+            foreach ($values as $value) {
+                foreach ([true, false] as $descending) {
+                    $status = $this->get($this->earlier($column, $value, 2, $descending), ['Accept' => 'application/vnd.api+json'])->getStatusCode();
+                    if (!\in_array($status, [200, 400], true)) {
+                        $problems[] = \sprintf('%s %s: %d', $column, \var_export($value, true), $status);
+                    }
+                }
+            }
+        }
+        foreach ([null, 'nonsense', 1.5, "a\0b"] as $id) {
+            $status = $this->get($this->earlier('plays', 7, $id, false), ['Accept' => 'application/vnd.api+json'])->getStatusCode();
+            if (!\in_array($status, [200, 400], true)) {
+                $problems[] = \sprintf('id %s: %d', \var_export($id, true), $status);
+            }
+        }
+
+        self::assertSame([], $problems);
+    }
+
     /**
      * The path of the page after a cursor holding `$value` as the attribute gave it.
      */
-    private function earlier(string $column, string|int|float|bool|null $value, int $id, bool $descending): string
+    private function earlier(string $column, string|int|float|bool|null $value, string|int|float|null $id, bool $descending): string
     {
         $token = (new CursorCodec())->encode(new CursorBoundary([$column => $value, 'id' => $id], true, [$column => $descending, 'id' => $descending]));
 
